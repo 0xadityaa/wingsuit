@@ -1,0 +1,136 @@
+import AppKit
+import ApplicationServices
+import WingsuitCore
+
+/// Mouse and keyboard, by posting the same low-level events real hardware
+/// produces. Every event carries a tag so the safety tap can tell the
+/// agent's input from the person's.
+public final class Hands {
+    /// "WING" in ASCII. Stamped on every synthetic event.
+    public static let tag: Int64 = 0x57494E47
+    private let source = CGEventSource(stateID: .combinedSessionState)
+
+    public init() {}
+
+    private func post(_ event: CGEvent?) {
+        guard let event else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: Self.tag)
+        event.post(tap: .cghidEventTap)
+    }
+
+    public func move(to point: CGPoint) {
+        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
+    }
+
+    public func click(at point: CGPoint, button: MouseButton = .left, count: Int = 1) {
+        let (down, up, cgButton): (CGEventType, CGEventType, CGMouseButton) =
+            button == .left ? (.leftMouseDown, .leftMouseUp, .left) : (.rightMouseDown, .rightMouseUp, .right)
+        move(to: point)
+        for n in 1...max(count, 1) {
+            for type in [down, up] {
+                let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton)
+                event?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+                post(event)
+            }
+        }
+    }
+
+    public func scroll(at point: CGPoint?, direction: ScrollDirection, amount: Int) {
+        if let point { move(to: point) }
+        let (dy, dx): (Int32, Int32) = switch direction {
+        case .up: (Int32(amount), 0)
+        case .down: (-Int32(amount), 0)
+        case .left: (0, Int32(amount))
+        case .right: (0, -Int32(amount))
+        }
+        post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+    }
+
+    /// Type text as Unicode, a chunk per event, so it works on any keyboard
+    /// layout and is not limited to keys that exist. Newlines become Return.
+    public func type(_ text: String) throws {
+        for (index, piece) in text.components(separatedBy: "\n").enumerated() {
+            if index > 0 { try key("return") }
+            var units = Array(piece.utf16)
+            while !units.isEmpty {
+                let chunk = Array(units.prefix(20))
+                units.removeFirst(chunk.count)
+                for isDown in [true, false] {
+                    let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown)
+                    event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                    post(event)
+                }
+            }
+        }
+    }
+
+    public func key(_ combo: String) throws {
+        var flags: CGEventFlags = []
+        var keyName = ""
+        for part in combo.lowercased().split(separator: "+").map(String.init) {
+            switch part {
+            case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "alt", "option", "opt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "fn": flags.insert(.maskSecondaryFn)
+            default: keyName = part
+            }
+        }
+        guard let code = Self.keyCodes[keyName] else { throw WingsuitError("unknown key \"\(keyName)\" in \(combo)") }
+        for isDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: isDown)
+            event?.flags = flags
+            post(event)
+        }
+    }
+
+    /// ANSI virtual key codes.
+    static let keyCodes: [String: CGKeyCode] = {
+        var map: [String: CGKeyCode] = [
+            "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+            "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
+            "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+            "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+            "-": 27, "minus": 27, "=": 24, "plus": 24, "[": 33, "]": 30, "\\": 42, ";": 41, "'": 39,
+            ",": 43, "comma": 43, ".": 47, "period": 47, "/": 44, "slash": 44, "`": 50,
+        ]
+        let letters: [(String, CGKeyCode)] = [
+            ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8),
+            ("v", 9), ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17),
+            ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("9", 25), ("7", 26),
+            ("8", 28), ("0", 29), ("o", 31), ("u", 32), ("i", 34), ("p", 35), ("l", 37), ("j", 38),
+            ("k", 40), ("n", 45), ("m", 46),
+        ]
+        for (name, code) in letters { map[name] = code }
+        return map
+    }()
+
+    // MARK: - Accessibility actions (no cursor involved)
+
+    /// Press a control directly. The app receives "this button was pressed"
+    /// rather than a mouse event, so there is no cursor travel and no chance
+    /// of missing a target that moved.
+    public func press(_ element: AXUIElement) -> Bool {
+        AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+    }
+
+    /// Write a text field's value in one call instead of one event per
+    /// character. Returns false if the field did not take it, so the caller
+    /// can fall back to real typing.
+    public func setValue(_ element: AXUIElement, _ text: String) -> Bool {
+        var settable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+              settable.boolValue,
+              AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success
+        else { return false }
+        var readBack: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &readBack)
+        return (readBack as? String) == text
+    }
+
+    public func focus(_ element: AXUIElement) {
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    }
+}

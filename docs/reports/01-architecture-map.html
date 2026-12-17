@@ -1,0 +1,731 @@
+<title>Wingsuit Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Wingsuit reports: shared design system.
+   Layout concept: an instrument logbook. One reading column for prose, with
+   wide "bench" panels that break out of it for anything you operate. */
+:root {
+  --paper: #f2f5f6;        /* page ground, cool grey biased toward the accent */
+  --panel: #ffffff;        /* raised working surface */
+  --sunk: #e6ecee;         /* wells, code, tracks */
+  --ink: #0f1f27;          /* text */
+  --ink-2: #48606b;        /* secondary text */
+  --ink-3: #7d939c;        /* captions, axis labels */
+  --rule: #cfdadf;         /* hairlines and borders */
+  --air: #0a86a3;          /* accent: the wingsuit path, links, live state */
+  --air-soft: #d5eef4;     /* accent wash */
+  --drag: #c2541d;         /* the slow path: classic loop, cost, warnings */
+  --drag-soft: #f8e2d6;
+  --ok: #1d7f52;
+  --ok-soft: #d9f0e4;
+  --stop: #b3263a;
+  --stop-soft: #f8dadf;
+  --hold: #8a6a00;
+  --hold-soft: #f6ebc4;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --measure: 66ch;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+    --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+    --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+    --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+  --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+  --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+  --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1080px; margin: 0 auto; padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+section { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.prose { max-width: var(--measure); display: flex; flex-direction: column; gap: 14px; }
+.prose p { margin: 0; }
+
+/* Type scale: 13 / 14 / 16 / 20 / 28 / 44 */
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
+h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.08; }
+h2 { font-size: 28px; line-height: 1.15; }
+h3 { font-size: 20px; line-height: 1.25; }
+.lede { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 60ch; margin: 0; }
+.kicker {
+  font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--air); margin: 0;
+}
+small, .caption { font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+a { color: var(--air); text-underline-offset: 3px; }
+code, .mono { font-family: var(--mono); font-size: 0.9em; }
+:not(pre) > code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+pre {
+  margin: 0; background: var(--sunk); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+/* Masthead shared by every report */
+.masthead { display: flex; flex-direction: column; gap: 16px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.series {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--mono); font-size: 13px; color: var(--ink-3);
+}
+.series b { color: var(--ink); font-weight: 500; }
+
+/* Bench: the one raised surface per section, for things you operate */
+.bench {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0;
+}
+.bench-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.bench-head h3 { font-size: 16px; font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.grid-2 > * { min-width: 0; }
+
+/* Controls */
+button, .btn {
+  font: 500 14px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 9px 14px; cursor: pointer;
+}
+button:hover { border-color: var(--air); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--air); outline-offset: 2px;
+}
+button.primary { background: var(--air); border-color: var(--air); color: var(--panel); }
+button[aria-pressed="true"] { background: var(--air-soft); border-color: var(--air); }
+input[type="range"] { accent-color: var(--air); width: 100%; }
+select, input[type="text"], input[type="number"] {
+  font: 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 7px 10px; max-width: 100%;
+}
+label { font-size: 14px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field output { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+
+/* Status chips: state shown in form as well as colour */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); white-space: nowrap;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.chip.hold { color: var(--hold); background: var(--hold-soft); border-color: transparent; }
+.chip.stop { color: var(--stop); background: var(--stop-soft); border-color: transparent; }
+.chip.air { color: var(--air); background: var(--air-soft); border-color: transparent; }
+.chip.drag { color: var(--drag); background: var(--drag-soft); border-color: transparent; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Provenance note: where a number came from */
+.note {
+  font-size: 14px; color: var(--ink-2); background: var(--sunk); border-radius: var(--radius);
+  padding: 12px 14px; max-width: var(--measure);
+}
+.note b { color: var(--ink); }
+
+.sources { font-size: 14px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+footer { border-top: 1px solid var(--rule); padding-top: 20px; font-size: 13px; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (max-width: 520px) { .bench { padding: 14px; } h2 { font-size: 24px; } .lede { font-size: 18px; } }
+
+
+/* ---- Report 1: page-specific rules. Tokens only. ---- */
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+.fact { padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; min-width: 0; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin: 0 -1px -1px 0; }
+.fact .big { font-family: var(--display); font-weight: 600; font-size: 28px; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fact .what { font-size: 14px; color: var(--ink-2); }
+
+/* Race */
+.lane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lane-head { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; justify-content: space-between; }
+.lane-name { font-family: var(--mono); font-size: 13px; font-weight: 500; }
+.lane-name.classic { color: var(--drag); }
+.lane-name.fast { color: var(--air); }
+.lane-clock { font-family: var(--mono); font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 34px; background: var(--sunk); border-radius: 4px; overflow: hidden; }
+.seg { position: absolute; top: 0; bottom: 0; }
+.seg.observe { background: var(--ink-3); }
+.seg.model { background: var(--air); }
+.seg.act { background: var(--ok); }
+.seg.settle { background: var(--drag); }
+.seg.recheck { background: var(--hold); }
+.seg.overlap { top: 0; height: 9px; bottom: auto; background: var(--air); opacity: 0.55; }
+.cover { position: absolute; top: 0; bottom: 0; right: 0; background: var(--sunk); }
+.turns { position: relative; height: 18px; }
+.turn-tick { position: absolute; top: 0; font-family: var(--mono); font-size: 11px; color: var(--ink-3); border-left: 1px solid var(--rule); padding-left: 3px; white-space: nowrap; line-height: 18px; }
+.axis { position: relative; height: 18px; border-top: 1px solid var(--rule); }
+.axis span { position: absolute; top: 2px; font-family: var(--mono); font-size: 11px; color: var(--ink-3); transform: translateX(-50%); }
+.axis span:first-child { transform: none; }
+.axis span:last-child { transform: translateX(-100%); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.phase-table td, .phase-table th { padding: 7px 12px; font-size: 13px; }
+
+/* Layer stack */
+.stack-layout { display: grid; grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.stack-wrap { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; }
+.rail { writing-mode: vertical-rl; transform: rotate(180deg); padding: 12px 0; text-align: center; font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); background: var(--sunk); }
+.rail[aria-pressed="true"] { color: var(--air); }
+.layers { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.layer { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: center; text-align: left; padding: 10px 12px; width: 100%; }
+.layer .glyph { width: 26px; height: 26px; color: var(--ink-3); }
+.layer[aria-pressed="true"] .glyph { color: var(--air); }
+.layer .lname { font-weight: 600; font-size: 14px; display: block; line-height: 1.3; }
+.layer .lsub { font-size: 12px; color: var(--ink-3); display: block; line-height: 1.35; font-weight: 400; }
+.layer.core { border-width: 2px; }
+.detail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.detail h3 { font-size: 22px; }
+.detail p { margin: 0; }
+.io { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); gap: 8px; align-items: stretch; }
+.io > div { background: var(--sunk); border-radius: var(--radius); padding: 10px 12px; font-size: 13px; min-width: 0; }
+.io .arrow { background: none; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--ink-3); font-family: var(--mono); }
+.io b { display: block; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 3px; }
+.vs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.vs > div { border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px; font-size: 14px; min-width: 0; }
+.vs b { display: block; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 4px; }
+.vs .theirs b { color: var(--drag); }
+.vs .ours b { color: var(--air); }
+.idea { border-left: 3px solid var(--air); padding: 2px 0 2px 12px; font-size: 15px; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; }
+.files code { font-size: 12px; overflow-wrap: anywhere; }
+.status-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; color: var(--ink-2); }
+
+/* Stepper */
+.dots { display: flex; flex-wrap: wrap; gap: 6px; }
+.dot { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-family: var(--mono); font-size: 12px; }
+.dot[aria-pressed="true"] { background: var(--air); border-color: var(--air); color: var(--panel); }
+.step-grid { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.mini { display: flex; flex-direction: column; gap: 4px; }
+.mini span { font-family: var(--mono); font-size: 12px; padding: 5px 9px; border-radius: 4px; border: 1px solid var(--rule); color: var(--ink-3); }
+.mini span.on { background: var(--air-soft); border-color: var(--air); color: var(--air); font-weight: 500; }
+.step-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.step-body h3 { font-size: 20px; }
+.step-body p { margin: 0; }
+.why { font-size: 15px; color: var(--ink-2); }
+.why b { color: var(--ink); }
+button:disabled { opacity: 0.45; cursor: default; }
+#decisions table { min-width: 760px; }
+#proof table { min-width: 560px; }
+
+@media (max-width: 760px) {
+  .stack-layout, .step-grid { grid-template-columns: minmax(0, 1fr); }
+  .mini { flex-direction: row; flex-wrap: wrap; }
+  .io { grid-template-columns: minmax(0, 1fr); }
+  .io .arrow { transform: rotate(90deg); height: 14px; }
+}
+</style>
+
+<div class="page">
+
+<header class="masthead">
+  <p class="kicker">An open computer-use agent for macOS</p>
+  <h1>Wingsuit Architecture</h1>
+  <p class="lede">How a model can operate a Mac quickly and cheaply: eight layers, what each one does, and where the speed comes from.</p>
+  <div class="series"><span>Wingsuit deep dive</span><span>·</span><span><b>Report 1 of 4</b></span><span>·</span><span>Architecture map</span><span>·</span><span>next: Latency and cost lab</span></div>
+</header>
+
+<section id="what">
+  <h2>What this is</h2>
+  <div class="prose">
+    <p>On December 14, 2026 OpenAI announced Skydive, a way to run your Mac by talking or typing to it. Three things in the announcement explain the speed. First, the model no longer asks for a screenshot, waits, acts, and asks again. It receives a live video feed of the whole desktop and keeps seeing while its actions run. Second, your voice goes into the model directly as audio tokens, with no separate transcription step. Third, OpenAI rebuilt the software between the model and the computer for real-time control, with safety checks that can stop an action before it happens.</p>
+    <p>OpenAI published results. It did not publish an architecture, a protocol, or an API. Wingsuit is a clean-room design: it starts from those public claims and from what is available to anyone today, and it makes its own choices. It is not a copy of Skydive, and where the two differ this report says so.</p>
+  </div>
+  <div class="facts" aria-label="Numbers OpenAI states for Skydive">
+    <div class="fact"><span class="big">over 10×</span><span class="what">faster than ChatGPT's earlier computer use</span><small>OpenAI-stated</small></div>
+    <div class="fact"><span class="big">17× / 26×</span><span class="what">faster response time on the Default and Fastest tiers, against GPT-6.1 Terra on its Fast tier</span><small>OpenAI-stated</small></div>
+    <div class="fact"><span class="big">2 vs 11 min</span><span class="what">per task on OSWorld 2.1, at similar accuracy</span><small>OpenAI-stated, approximate</small></div>
+  </div>
+  <p class="note"><b>Reading the numbers in this report.</b> Every figure is marked as one of three kinds. <b>Vendor-stated</b> comes from a company's own page. <b>Simulated</b> comes from wingsuit's built-in fake desktop and fake model, where the timings are inputs. <b>Measured here</b> comes from running real code on the build machine. No design goal is presented as a result.</p>
+</section>
+
+<section id="idea">
+  <h2>The one idea</h2>
+  <div class="prose">
+    <p>A classic computer-use agent works in a strict cycle. Take a screenshot. Send it to the model. Wait for one action. Perform it. Sleep for a fixed time in case the screen is still changing. Repeat. Every action costs a full round trip to the model, and every round trip carries a picture.</p>
+    <p>Wingsuit changes the shape of that cycle in three ways. It describes the screen as text whenever it can. It lets one model reply carry several actions, and runs each one the moment its line arrives. And it watches the screen to learn when an action has finished, so it waits only as long as it needs to. The race below runs the same five-action task both ways.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head">
+      <h3>Task: "Email Sam about lunch" · 5 actions</h3>
+      <div class="row">
+        <button id="race-play" class="primary" type="button">Play</button>
+        <button id="race-reset" type="button">Reset</button>
+      </div>
+    </div>
+    <div class="lane">
+      <div class="lane-head"><span class="lane-name classic">Classic loop · 6 turns · 13,000 input tokens</span><span class="lane-clock" id="clock-classic">8.9 s</span></div>
+      <div class="turns" id="turns-classic"></div>
+      <div class="track" id="track-classic"></div>
+    </div>
+    <div class="lane">
+      <div class="lane-head"><span class="lane-name fast">Wingsuit loop · 3 turns · 2,363 input tokens</span><span class="lane-clock" id="clock-fast">2.4 s</span></div>
+      <div class="turns" id="turns-fast"></div>
+      <div class="track" id="track-fast"></div>
+    </div>
+    <div class="axis" id="race-axis"></div>
+    <div class="legend">
+      <span><i style="background:var(--ink-3)"></i>observe the screen</span>
+      <span><i style="background:var(--air)"></i>wait on the model</span>
+      <span><i style="background:var(--ok)"></i>act</span>
+      <span><i style="background:var(--drag)"></i>wait for the screen</span>
+      <span><i style="background:var(--hold)"></i>local recheck</span>
+    </div>
+    <div class="table-wrap">
+      <table class="phase-table">
+        <thead><tr><th>Phase</th><th class="num">Classic</th><th class="num">Wingsuit</th><th>What changed</th></tr></thead>
+        <tbody>
+          <tr><td>Observe</td><td class="num">532 ms ×6</td><td class="num">84 ms ×3</td><td>Text tree, no screenshot to capture and encode</td></tr>
+          <tr><td>Wait on the model</td><td class="num">3,074 ms ×6</td><td class="num">1,524 ms ×3</td><td>Three replies instead of six</td></tr>
+          <tr><td>Act</td><td class="num">59 ms ×5</td><td class="num">61 ms ×5</td><td>Same five actions</td></tr>
+          <tr><td>Wait for the screen</td><td class="num">5,202 ms ×5</td><td class="num">617 ms ×5</td><td>Settle detection instead of a fixed 1 s sleep</td></tr>
+          <tr><td>Local recheck</td><td class="num">none</td><td class="num">85 ms ×3</td><td>Re-read the tree between batched actions</td></tr>
+          <tr><td><b>Wall time</b></td><td class="num"><b>8,875 ms</b></td><td class="num"><b>2,376 ms</b></td><td>3.7× faster, 5.5× fewer input tokens</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="caption">Simulated. Output of <code>wingsuit demo</code> on the build machine: a fake mail app and a fake model that always knows the right action, set to 450 ms to first token and 150 tokens per second. Both runs do identical work, so this shows what the shape of the loop is worth. It does not show real-world speed. Phase totals are from the run; the split of each total across turns in the drawing is even.</p>
+  </div>
+</section>
+
+<section id="layers">
+  <h2>The layer stack</h2>
+  <div class="prose">
+    <p>Wingsuit is one Swift package with a target per layer. Dependencies point one way: the command-line tool uses the Mac, voice and model layers, and all of them use the core. The core contains no macOS interface code, which is why the loop can be tested with no permissions and no network. Pick a layer to see what it does.</p>
+  </div>
+  <div class="bench">
+    <div class="stack-layout">
+      <div class="stack-wrap">
+        <button class="rail" id="layer-trace" type="button" aria-pressed="false" title="Trace: a stopwatch on every phase">Trace · times every phase</button>
+        <div class="layers" id="layer-list"></div>
+      </div>
+      <div class="detail" id="layer-detail" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section id="walk">
+  <h2>Follow one command through the system</h2>
+  <div class="prose">
+    <p>The same email task, one step at a time. The data shown is what the code produces against the simulated mail app, in the format the model really sees.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head">
+      <div class="dots" id="step-dots"></div>
+      <div class="row">
+        <button id="step-prev" type="button">Prev</button>
+        <button id="step-next" class="primary" type="button">Next</button>
+      </div>
+    </div>
+    <div class="step-grid">
+      <div class="mini" id="step-mini"></div>
+      <div class="step-body" aria-live="polite">
+        <span class="chip air" id="step-layer">Voice</span>
+        <h3 id="step-title"></h3>
+        <p id="step-text"></p>
+        <pre id="step-data"></pre>
+        <p class="why" id="step-why"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="decisions">
+  <h2>Decisions, side by side</h2>
+  <div class="prose"><p>The Skydive column uses public information only. "Not published" means OpenAI has not said.</p></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Decision</th><th>Skydive</th><th>Wingsuit</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><b>Perception</b></td><td>A live video feed of the entire desktop, sent to the model continuously.</td><td>The accessibility tree as text. A screenshot only when the tree is too sparse or the model asks.</td><td>No public API takes desktop video at that rate. Gemini's Live API accepts at most one frame per second (vendor-stated). Text is also several times cheaper than pictures.</td></tr>
+        <tr><td><b>Voice</b></td><td>Audio tokens straight into the model.</td><td>On-device transcription with Parakeet, then text to the model.</td><td>Free, private, and works with any text model. The cost is one short transcription step after you stop speaking.</td></tr>
+        <tr><td><b>Action format</b></td><td>Not published.</td><td>One short line of text per action, such as <code>click 12</code>.</td><td>A line is about 4 to 8 output tokens. A JSON tool call for the same action is roughly 25 to 40. Output tokens are the slowest part of a turn.</td></tr>
+        <tr><td><b>Turn structure</b></td><td>Not published. OpenAI says it often starts the first step while you are still describing the task.</td><td>Many actions per reply, each run as its line arrives, with a local recheck between them.</td><td>Most model round trips disappear. Only a real surprise on screen costs a new turn.</td></tr>
+        <tr><td><b>Waiting</b></td><td>Not published. OpenAI notes it still waits for apps and websites to respond.</td><td>Settle detection: continue once the screen has been still for 120 ms.</td><td>A fixed sleep is either too long or too short. The operating system already reports which frames changed.</td></tr>
+        <tr><td><b>Safety</b></td><td>A two-step system: fast first-tier probes that escalate to a second-tier reasoning system, run synchronously. A pause of a few seconds before actions like sending or deleting.</td><td>Local rules first. A decision model (Gemini Decision or Jev) only for unclear cases. Explicit approval with Option+Y.</td><td>Rules cost nothing and settle most actions. A decision model answers in about a tenth of a second (vendor-stated). Wingsuit asks for a yes because silence is not consent.</td></tr>
+        <tr><td><b>Model choice</b></td><td>GPT-6.1 Terra, per its system card. Default and Fastest tiers.</td><td>Any model that streams text. Default <code>claude-haiku-5-5</code> with thinking off; any Chat Completions server also works.</td><td>The loop needs short, quick replies. Keeping the model swappable lets you trade speed, price and accuracy yourself.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="proof">
+  <h2>What is proven and what is not</h2>
+  <div class="prose"><p>The build session had no Accessibility or Screen Recording permission and no API keys. That limits what could be run. The table is exact about it.</p></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Part</th><th>Status</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr><td>Core loop, action format, tree text and diff, safety gate rules, fast path</td><td><span class="chip ok">tested</span></td><td>22 unit tests pass. <code>wingsuit demo</code> runs end to end on the simulated desktop.</td></tr>
+        <tr><td>Planner clients: Anthropic, OpenAI-compatible</td><td><span class="chip hold">built, not yet run against the live API</span></td><td>Written from current vendor documentation. No keys were available in the build session.</td></tr>
+        <tr><td>Decision clients: Gemini Decision, Jev</td><td><span class="chip hold">built, not yet run against the live API</span></td><td>Request and response shapes follow the vendors' published examples. The gate's use of them is unit tested with a stand-in.</td></tr>
+        <tr><td>Accessibility reader, screen watcher, hands, watchdog, overlay</td><td><span class="chip hold">compiles, not yet run live</span></td><td>The build session had no Accessibility or Screen Recording permission. Expect small fixes on first real use.</td></tr>
+        <tr><td>Voice</td><td><span class="chip ok">transcription measured</span></td><td>Measured on the build machine (Apple M2): a 4.1 s spoken command, synthesized with the macOS say tool, was transcribed word for word in 120 to 146 ms. First launch took 84 s to download and compile the model; later launches load it in 0.3 s. Live microphone capture and the push-to-talk key have not been run yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="prose">
+    <h3>To run it live</h3>
+    <p>Build with <code>swift build</code>. Then grant the three permissions and set one model key.</p>
+  </div>
+  <pre>wingsuit doctor --request        # opens the macOS permission prompts
+                                 # Accessibility, Screen Recording, Input Monitoring
+
+export ANTHROPIC_API_KEY=...     # uses claude-haiku-5-5
+# or
+export OPENAI_API_KEY=...        # any Chat Completions server
+export WINGSUIT_MODEL=...        # the model id that server expects
+
+wingsuit see                     # print what the agent perceives, with timings
+wingsuit run "open Safari"       # fast path, no model call
+wingsuit run "..." --trace t.json</pre>
+  <p class="caption">Permissions are granted to the app that launches wingsuit, usually your terminal. Screen Recording is optional: without it the agent works from the accessibility tree alone.</p>
+</section>
+
+<section id="sources">
+  <h2>Sources</h2>
+  <ul class="sources">
+    <li><a href="https://openai.com/index/meet-skydive/">OpenAI: Meet Skydive</a>. The announcement and all Skydive numbers quoted here.</li>
+    <li><a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive">OpenAI: Skydive appendix of the GPT-6.1 Terra system card</a>. The two-step safeguard design.</li>
+    <li><a href="https://github.com/FluidInference/FluidAudio">FluidAudio</a>. The on-device speech package (Parakeet on Core ML).</li>
+    <li><a href="https://aistudio.google.com/docs/decisions-api">Google: Decisions API</a>. Gemini Decision request and response format.</li>
+    <li><a href="https://docs.typesafe.ai/api">TypeSafe AI: Jev API</a>. System One request and response format.</li>
+  </ul>
+  <footer>Wingsuit is an independent open-source project. It is not affiliated with OpenAI, and it contains no OpenAI code.</footer>
+</section>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function byId(id) { return document.getElementById(id); }
+
+  /* ---------- Race ---------- */
+  var TOTAL = 8875;
+  // [phase, ms]. Phase totals come from `wingsuit demo`; the per-turn split is even.
+  function classicSegs() {
+    var s = [], turns = [], t = 0;
+    for (var i = 1; i <= 6; i++) {
+      turns.push([i, t]);
+      s.push(["observe", 89], ["model", 512]); t += 601;
+      if (i <= 5) { s.push(["act", 12], ["settle", 1040]); t += 1052; }
+    }
+    return { segs: s, turns: turns, wall: 8875 };
+  }
+  function fastSegs() {
+    var s = [], turns = [];
+    turns.push([1, 0]);
+    s.push(["observe", 28], ["model", 508], ["act", 12], ["settle", 123]);
+    turns.push([2, 671]);
+    s.push(["observe", 28], ["model", 500]);
+    for (var i = 0; i < 4; i++) {
+      s.push(["act", 12], ["settle", 124]);
+      if (i < 3) s.push(["recheck", 28]);
+    }
+    turns.push([3, 671 + 1156]);
+    s.push(["observe", 28], ["model", 521]);
+    return { segs: s, turns: turns, wall: 2376 };
+  }
+  var lanes = [
+    { key: "classic", data: classicSegs() },
+    { key: "fast", data: fastSegs() }
+  ];
+  lanes.forEach(function (lane) {
+    var track = byId("track-" + lane.key), turns = byId("turns-" + lane.key), t = 0;
+    lane.data.segs.forEach(function (seg) {
+      var d = el("div", "seg " + seg[0]);
+      d.style.left = (t / TOTAL * 100) + "%";
+      d.style.width = (seg[1] / TOTAL * 100) + "%";
+      d.title = seg[0] + " " + seg[1] + " ms";
+      track.appendChild(d);
+      t += seg[1];
+    });
+    lane.end = t;
+    lane.cover = el("div", "cover");
+    lane.cover.style.left = "100%";
+    track.appendChild(lane.cover);
+    lane.data.turns.forEach(function (turn) {
+      var tick = el("span", "turn-tick", "t" + turn[0]);
+      tick.style.left = (turn[1] / TOTAL * 100) + "%";
+      turns.appendChild(tick);
+    });
+    lane.clock = byId("clock-" + lane.key);
+  });
+  var axis = byId("race-axis");
+  [0, 2, 4, 6, 8].forEach(function (sec) {
+    var s = el("span", null, sec + " s");
+    s.style.left = (sec * 1000 / TOTAL * 100) + "%";
+    axis.appendChild(s);
+  });
+
+  var raf = null, playBtn = byId("race-play");
+  function paint(ms) {
+    lanes.forEach(function (lane) {
+      var shown = Math.min(ms, lane.data.wall);
+      lane.cover.style.left = (ms >= TOTAL ? 100 : Math.min(ms, TOTAL) / TOTAL * 100) + "%";
+      var done = ms >= lane.data.wall;
+      lane.clock.textContent = (shown / 1000).toFixed(1) + " s" + (done && ms < TOTAL ? " · done" : "");
+    });
+  }
+  function rest() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = null;
+    paint(TOTAL);
+    lanes.forEach(function (lane) { lane.clock.textContent = (lane.data.wall / 1000).toFixed(1) + " s"; });
+    playBtn.textContent = "Play";
+  }
+  function play() {
+    if (raf) cancelAnimationFrame(raf);
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) { rest(); return; }
+    var start = null, speed = 1.5; // 8.9 s of task plays in about 6 s
+    playBtn.textContent = "Replay";
+    function frame(now) {
+      if (start === null) start = now;
+      var ms = (now - start) * speed;
+      if (ms >= TOTAL) { rest(); playBtn.textContent = "Replay"; return; }
+      paint(ms);
+      raf = requestAnimationFrame(frame);
+    }
+    raf = requestAnimationFrame(frame);
+  }
+  playBtn.addEventListener("click", play);
+  byId("race-reset").addEventListener("click", rest);
+  rest();
+
+  /* ---------- Layers ---------- */
+  var ICON = {
+    voice: '<path d="M13 4v18M8 9v8M18 8v10M3 12v2M23 11v4"/>',
+    eye: '<path d="M2 13s4-7 11-7 11 7 11 7-4 7-11 7S2 13 2 13z"/><circle cx="13" cy="13" r="3"/>',
+    loop: '<path d="M21 13a8 8 0 1 1-2.5-5.8"/><path d="M21 4v5h-5"/>',
+    brain: '<rect x="4" y="5" width="18" height="16" rx="2"/><path d="M8 10h10M8 14h7M8 18h4"/>',
+    gate: '<path d="M13 3l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V6z"/><path d="M9.5 13l2.5 2.5 4.5-5"/>',
+    person: '<circle cx="13" cy="8" r="4"/><path d="M5 23c0-4.5 3.5-8 8-8s8 3.5 8 8"/>',
+    hand: '<path d="M7 3l14 11-6 1 3 6-3 1.5-3-6-5 4z"/>',
+    overlay: '<rect x="3" y="5" width="20" height="16" rx="2" stroke-dasharray="3 3"/><circle cx="13" cy="13" r="4"/>',
+    trace: '<circle cx="13" cy="14" r="8"/><path d="M13 14V9M10 3h6"/>'
+  };
+  var TESTED = ["ok", "tested"], API = ["hold", "built, not yet run against the live API"], LIVE = ["hold", "compiles, not yet run live"];
+  var LAYERS = [
+    { id: "voice", icon: "voice", name: "Voice", sub: "speech to a task, on this Mac",
+      does: "Records while you hold Right Option and turns the audio into text when you let go. It uses NVIDIA's Parakeet model through the FluidAudio package, running on the Mac's own chip.",
+      inp: "Microphone audio, resampled to 16 kHz mono", out: "The task as a string",
+      idea: "Nothing is uploaded and there is no per-minute price. While you are still speaking, the agent already reads the screen once, so apps have their element trees built by the time your words arrive.",
+      theirs: "\"Your voice goes straight into the model as a stream of audio tokens.\" No transcription step.",
+      ours: "Transcribe locally, send text. This works with any text model and costs nothing per use. The price is one short transcription step after you stop talking.",
+      files: ["Sources/WingsuitVoice/VoiceInput.swift"], status: ["ok", "transcription measured"], note: "Measured on the build machine (Apple M2): a 4.1 s spoken command, synthesized with the macOS say tool, was transcribed word for word in 120 to 146 ms. First launch took 84 s to download and compile the model; later launches load it in 0.3 s. Live microphone capture and the push-to-talk key have not been run yet." },
+    { id: "perception", icon: "eye", name: "Perception", sub: "the screen as text, pictures on demand",
+      does: "Reads the frontmost window through the accessibility tree, the structured list of buttons, fields and text that macOS keeps for screen readers. It also keeps a continuous screen stream open, used for screenshots and for knowing when the screen has stopped changing.",
+      inp: "The frontmost app; the display", out: "A numbered element list, and a JPEG only when needed",
+      idea: "A tree of about 80 elements is roughly 600 tokens. A screenshot is about 1,100 to 2,200 tokens depending on the model (vendor-stated image pricing). The tree also gives exact positions, so the model does not have to find a button inside a picture. That finding step is called grounding, and it is where vision models make most of their mistakes.",
+      theirs: "\"Sends a live video feed of the entire desktop so the model can see the screen continuously, including while actions are running.\"",
+      ours: "Text first. The video stream stays on the Mac and does two local jobs: a frame is always ready, and the system reports which frames changed. No public model API accepts desktop video at Skydive's rate today.",
+      files: ["Sources/WingsuitMac/AXReader.swift", "Sources/WingsuitMac/ScreenWatcher.swift", "Sources/WingsuitCore/TreeText.swift"],
+      status: LIVE, note: "Tree text, stable ids and diffing are unit tested. The macOS reader and the screen stream compile but need permissions the build session did not have." },
+    { id: "core", icon: "loop", name: "Core loop (Pilot)", sub: "observe, plan, act, repeat", core: true,
+      does: "Runs the cycle that turns a task into actions. It shows the model the screen, reads the reply line by line, and for each line checks it, clears it with the safety gate, performs it, and waits for the screen to settle.",
+      inp: "A task, an environment, a planner", out: "Actions on the machine, and an outcome: done, asked, stopped or failed",
+      idea: "Three ideas live here. Lines run as they arrive, so acting overlaps with the model still writing. One reply can carry many actions, so most round trips disappear. Between actions the tree is re-read locally, with no model call, to confirm the next line still has its target.",
+      theirs: "OpenAI says it \"rebuilt the software that connects the model to your computer with an emphasis on speed and real-time control\" and that Skydive often starts the first step while you are still describing the task. No detail is published.",
+      ours: "A streamed, batched text loop with a rule-based fast path. \"open Safari\" never reaches a model at all.",
+      files: ["Sources/WingsuitCore/Pilot.swift", "Sources/WingsuitCore/Action.swift", "Sources/WingsuitCore/Prompt.swift", "Sources/WingsuitCore/Sim.swift"],
+      status: TESTED, note: "22 unit tests pass, covering batching, stale targets, declined approvals, stop, yielding to the person, and the fast path." },
+    { id: "planner", icon: "brain", name: "Planner models", sub: "any model that streams text",
+      does: "Sends the system prompt and the conversation to a model and streams back plain text. It knows nothing about clicking. Actions are just lines, so there is no tool-calling API to depend on.",
+      inp: "System prompt, messages, at most one image", out: "A stream of text chunks and token counts",
+      idea: "Time to first token, the delay before the model's first output arrives, is what you feel on every turn. Wingsuit turns thinking off, asks for low effort, keeps replies to a few short lines, and marks the system prompt for caching so later turns can bill it at a fraction of the input price. When the loop has what it needs it drops the connection, so unused tokens are never generated.",
+      theirs: "GPT-6.1 Terra, per its system card, on an inference stack OpenAI says it optimized to stream audio and images. Default and Fastest tiers.",
+      ours: "Swappable. Anthropic's Messages API with claude-haiku-5-5 by default, or any Chat Completions server: OpenAI, Gemini's compatibility endpoint, Groq, Cerebras, or a local model.",
+      files: ["Sources/WingsuitModels/Planners.swift"], status: API, note: "Written from current vendor documentation. No API keys were present in the build session, so no live request has been made. Very short system prompts may fall under a provider's minimum size for caching." },
+    { id: "gate", icon: "gate", name: "Safety gate", sub: "every action is checked first",
+      does: "Reviews each action before it runs and returns allow, ask the person, or block. Tier 1 is local rules. Tier 2 is a decision model, a model that picks from options you declare and never writes text, asked only when the rules cannot tell.",
+      inp: "The action, the current screen, the task", out: "A verdict, before anything happens",
+      idea: "Rules take microseconds and settle most actions, so safety adds almost nothing to a normal step. A decision model answers in roughly 100 to 200 ms and bills input tokens only (vendor-stated). Two questions ride on one request: is this hard to undo, and is it part of what the person asked for.",
+      theirs: "\"A faster two-step system that monitors responses and computer actions in real time.\" First-tier probes escalate to a second-tier reasoning system. Checks run synchronously so they can intervene first.",
+      ours: "The same two-tier shape, built from parts anyone can use: rules, then Gemini Decision or Jev. Hard rules, such as a delete shortcut, cannot be waved through by a model. A failed check becomes a question to the person, never a pass.",
+      files: ["Sources/WingsuitCore/Gate.swift", "Sources/WingsuitModels/Deciders.swift"],
+      status: TESTED, note: "Gate rules and verdict logic are unit tested with a stand-in decision model. The Gemini Decision and Jev clients are built, not yet run against the live API." },
+    { id: "watchdog", icon: "person", name: "Watchdog", sub: "the person always wins",
+      does: "Listens to your real mouse and keyboard across the system. Any input from you makes the agent yield; Escape twice stops the run; Option+Y approves a waiting step.",
+      inp: "System-wide input events", out: "Stop, pause and approval signals the loop checks before every action",
+      idea: "The agent stamps a tag on every event it posts. The watchdog ignores tagged events, so the agent's own clicks never look like you taking over. It only listens. It never changes or blocks your input.",
+      theirs: "\"Skydive will always prioritize user inputs over agent inputs, so you can take control at any time by moving your mouse.\" Escape twice, or a stop button, ends a session.",
+      ours: "The same rule, implemented with a listen-only event tap. After you go quiet for a second the agent looks at the screen again before continuing, since you may have changed it.",
+      files: ["Sources/WingsuitMac/Watchdog.swift", "Sources/WingsuitCore/Trace.swift"], status: LIVE,
+      note: "The pause and stop logic in the loop is unit tested. The event tap needs Input Monitoring permission and has not been run live." },
+    { id: "action", icon: "hand", name: "Action (hands)", sub: "press, fill, type, scroll",
+      does: "Carries out one action. It prefers accessibility actions, which tell an app directly that a control was pressed or a field was set. When those are not available it posts the same low-level mouse and keyboard events real hardware produces.",
+      inp: "One action and the element it names", out: "A short result note: pressed, set, typed, or a failure",
+      idea: "A direct press has no cursor travel and cannot miss a target that moved. Setting a field's value is one call instead of one event per character. Afterwards the loop does not sleep for a fixed time. It waits for the screen to settle, meaning no meaningful change for 120 ms.",
+      theirs: "It clicks, types and navigates apps, with an adjustable cursor speed. How it posts input is not published.",
+      ours: "Accessibility first, synthetic events as the fallback, typed as Unicode so it works on any keyboard layout.",
+      files: ["Sources/WingsuitMac/Hands.swift", "Sources/WingsuitMac/MacEnvironment.swift"], status: LIVE,
+      note: "Compiles. Needs Accessibility permission, which the build session did not have." },
+    { id: "overlay", icon: "overlay", name: "Overlay", sub: "shows what the agent is doing",
+      does: "A transparent window over the whole screen that lets clicks pass through. The agent rings the spot it is about to act on and shows a status line, including approval prompts.",
+      inp: "A point and a label, or a caption", out: "Drawing on screen",
+      idea: "The screen stream leaves this window out of its picture, so the agent never reads its own annotations.",
+      theirs: "Skydive draws text, drawings, annotations and circles on an overlay, for example circling where to click when teaching a tool.",
+      ours: "A ring and a caption today. Richer drawing is future work.",
+      files: ["Sources/WingsuitMac/Overlay.swift"], status: LIVE, note: "Compiles. Not yet seen on a real screen." },
+    { id: "trace", icon: "trace", name: "Trace", sub: "a stopwatch on every phase", rail: true,
+      does: "Records how long each phase of each turn takes, and how many tokens went in and out. It prints a summary after every run and can write the full record as JSON.",
+      inp: "Start and end of every observe, model wait, gate, act and settle", out: "Per-phase totals; a JSON trace file",
+      idea: "You cannot make a loop fast without knowing where each millisecond goes. This is built in from the start, and it is the source of every simulated number in these reports.",
+      theirs: "Not published.",
+      ours: "Runs alongside every layer, which is why it is drawn as a rail beside the stack.",
+      files: ["Sources/WingsuitCore/Trace.swift"], status: TESTED, note: "Exercised by every loop test and by wingsuit demo." }
+  ];
+  var list = byId("layer-list"), detail = byId("layer-detail"), railBtn = byId("layer-trace"), buttons = {};
+  function glyph(name) {
+    var wrap = el("span", "glyph");
+    wrap.innerHTML = '<svg viewBox="0 0 26 26" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + "</svg>";
+    return wrap;
+  }
+  LAYERS.forEach(function (layer) {
+    if (layer.rail) { buttons[layer.id] = railBtn; railBtn.addEventListener("click", function () { selectLayer(layer.id); }); return; }
+    var b = el("button", "layer" + (layer.core ? " core" : ""));
+    b.type = "button"; b.id = "layer-" + layer.id; b.setAttribute("aria-pressed", "false");
+    b.appendChild(glyph(layer.icon));
+    var text = el("span");
+    text.appendChild(el("span", "lname", layer.name));
+    text.appendChild(el("span", "lsub", layer.sub));
+    b.appendChild(text);
+    b.addEventListener("click", function () { selectLayer(layer.id); });
+    list.appendChild(b);
+    buttons[layer.id] = b;
+  });
+  function block(cls, head, body) {
+    var d = el("div", cls);
+    d.appendChild(el("b", null, head));
+    d.appendChild(document.createTextNode(body));
+    return d;
+  }
+  function selectLayer(id) {
+    var layer = LAYERS.filter(function (l) { return l.id === id; })[0];
+    Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", k === id ? "true" : "false"); });
+    detail.textContent = "";
+    detail.appendChild(el("h3", null, layer.name));
+    detail.appendChild(el("p", null, layer.does));
+    var io = el("div", "io");
+    io.appendChild(block("", "In", layer.inp));
+    io.appendChild(el("div", "arrow", "->"));
+    io.appendChild(block("", "Out", layer.out));
+    detail.appendChild(io);
+    detail.appendChild(el("p", "idea", layer.idea));
+    var vs = el("div", "vs");
+    vs.appendChild(block("theirs", "Skydive, from public statements", layer.theirs));
+    vs.appendChild(block("ours", "Wingsuit", layer.ours));
+    detail.appendChild(vs);
+    var files = el("div", "files");
+    layer.files.forEach(function (f) { files.appendChild(el("code", null, f)); });
+    detail.appendChild(files);
+    var status = el("div", "status-line");
+    status.appendChild(el("span", "chip " + layer.status[0], layer.status[1]));
+    status.appendChild(el("span", null, layer.note));
+    detail.appendChild(status);
+  }
+  selectLayer("core");
+
+  /* ---------- Stepper ---------- */
+  var MINI = ["Voice", "Perception", "Core loop", "Planner", "Safety gate", "Watchdog", "Action", "Overlay"];
+  var STEPS = [
+    { layer: "Voice", title: "You hold a key and speak",
+      text: "Holding Right Option starts recording. The watchdog sees the key, since it already listens to all input.",
+      data: "[Right Option down]\nmicrophone -> 48 kHz buffers -> resampled to 16 kHz mono\n\n# at the same moment, in the background:\nobserve(image: never)      # read the screen once, to warm it up",
+      why: "Reading the screen while you are still talking costs nothing and means apps have built their element trees before the task arrives." },
+    { layer: "Voice", title: "Your words become a task",
+      text: "On release, the recorded audio goes through the on-device speech model and comes back as text.",
+      data: "[Right Option up]\nheard: \"Email Sam about lunch\"",
+      why: "From here on the task is an ordinary string, so the rest of the system is identical for typed and spoken commands." },
+    { layer: "Core loop", title: "Fast-path check: no match",
+      text: "Before any model is called, a few rules look for commands that need no thinking.",
+      data: "FastPath.match(\"Email Sam about lunch\")   -> nil   # a real task, go to the model\n\n# for comparison, these never reach a model:\nFastPath.match(\"open Safari\")   -> open \"Safari\", done\nFastPath.match(\"github.com\")    -> url \"https://github.com\", done",
+      why: "Opening an app should take as long as opening the app. If a rule guesses wrong and the action fails, the loop falls through to the model." },
+    { layer: "Perception", title: "Observe: the screen as text",
+      text: "The accessibility tree of the frontmost window is turned into a short list. The number in brackets is how the model refers to an element, and it stays the same for as long as that element exists.",
+      data: "Task: Email Sam about lunch\n\napp: Mail | window: Inbox\n [1] button \"New Message\"\n [2] button \"Get Mail\"\n [3] text \"Inbox, 3 unread\"\n [4] link \"Quarterly numbers, from Dana\"\n [5] link \"Lunch Friday?, from Sam\"",
+      why: "This whole view is about 60 tokens. No screenshot is attached, because the tree has enough controls to act on." },
+    { layer: "Planner", title: "The model streams its first line",
+      text: "The model replies with action lines only. It writes one line and stops, because pressing New Message will reveal elements it has not seen yet.",
+      data: "click 1",
+      why: "One short line is a handful of output tokens. Output tokens are the slowest part of a turn, so a terse format is a speed decision." },
+    { layer: "Action", title: "One line: recheck, gate, act, settle",
+      text: "The line is parsed the moment its newline arrives. Its target is confirmed to still exist, the gate clears it, the control is pressed, and the loop waits for the screen to go still.",
+      data: "parse    click 1            -> click(element 1)\nrecheck  element 1 on screen? -> yes\ngate     tier 1: \"New Message\" -> safe, allow\nact      press               -> ok\nsettle   screen still        -> changed: true",
+      why: "The wait ends when the screen stops changing, so a quick app is not held back by a fixed sleep." },
+    { layer: "Perception", title: "Turn 2: a new window, read again",
+      text: "The model is told what happened and shown the screen. The window changed completely, so the full tree is sent.",
+      data: "Results:\nclick 1 -> ok\n\nScreen:\napp: Mail | window: New Message\n [6] textfield \"To\"\n [7] textfield \"Subject\"\n [8] textarea \"Message body\"\n [9] button \"Send\"\n [10] button \"Discard\"",
+      why: "Results come back as plain lines in the same format the model wrote, so it can see exactly which of its lines ran." },
+    { layer: "Planner", title: "A batch: four lines in one reply",
+      text: "Every element the model needs is already visible, so it writes the whole form in one reply. Each line runs as it arrives, while the model is still writing the next.",
+      data: "fill 6 \"sam@example.com\"\nfill 7 \"Lunch Friday\"\nfill 8 \"Noon works for me. See you then.\"\nclick 9",
+      why: "Four actions for one model round trip. Between them the tree is re-read locally to check the next target is still there. No model is involved in that check." },
+    { layer: "Safety gate", title: "\"click 9\" is Send: the gate stops and asks",
+      text: "The label of element 9 contains the word send. Tier 1 marks it unclear. With a decision model configured, tier 2 would be asked whether this is hard to undo and whether it serves the task. With none, the person is asked directly.",
+      data: "gate     tier 1: \"Send\" may send something -> unsure\n         tier 2: no decision model configured -> ask the person\n\nAPPROVAL NEEDED  Approve click 9? \"Send\" may send something\n  Option+Y to allow, Esc to decline (declines by itself in 30 s)\n\n[Option+Y]   -> approved\nact      press -> ok",
+      why: "Nothing risky runs until the check returns. Running out of time counts as a decline, because silence is not consent." },
+    { layer: "Core loop", title: "Turn 3: results in, then done",
+      text: "The model sees that all four lines ran and that the screen now says the message was sent. It ends the run with one sentence.",
+      data: "Results:\nfill 6 \"sam@example.com\" -> ok\nfill 7 \"Lunch Friday\" -> ok\nfill 8 \"Noon works for me. See you then.\" -> ok\nclick 9 -> ok\n\nScreen:\napp: Mail | window: Inbox\n [11] text \"Message sent\"\n [1] button \"New Message\"\n\n-> model:  done \"Sent the email to Sam\"\n\n# when only part of a window changes, the model gets a diff instead:\nChanges:\napp: Mail | window: New Message\n~ [6] textfield \"To\" = \"sam@example.com\"",
+      why: "Three model calls for five actions. When a window mostly stays the same, only the changed lines are sent: \"+\" is new, \"~\" changed, \"- [id]\" is gone." }
+  ];
+  var dots = byId("step-dots"), mini = byId("step-mini"), current = 0, miniEls = {};
+  MINI.forEach(function (name) { var s = el("span", null, name); mini.appendChild(s); miniEls[name] = s; });
+  STEPS.forEach(function (step, i) {
+    var d = el("button", "dot", String(i + 1));
+    d.type = "button"; d.id = "step-dot-" + (i + 1);
+    d.setAttribute("aria-label", "Step " + (i + 1) + ": " + step.title);
+    d.addEventListener("click", function () { showStep(i); });
+    dots.appendChild(d);
+  });
+  function showStep(i) {
+    current = Math.max(0, Math.min(STEPS.length - 1, i));
+    var step = STEPS[current];
+    byId("step-layer").textContent = "Step " + (current + 1) + " of " + STEPS.length + " · " + step.layer;
+    byId("step-title").textContent = step.title;
+    byId("step-text").textContent = step.text;
+    byId("step-data").textContent = step.data;
+    var why = byId("step-why");
+    why.textContent = "";
+    why.appendChild(el("b", null, "Why: "));
+    why.appendChild(document.createTextNode(step.why));
+    Array.prototype.forEach.call(dots.children, function (d, n) { d.setAttribute("aria-pressed", n === current ? "true" : "false"); });
+    Object.keys(miniEls).forEach(function (k) { miniEls[k].className = k === step.layer ? "on" : ""; });
+    byId("step-prev").disabled = current === 0;
+    byId("step-next").disabled = current === STEPS.length - 1;
+  }
+  byId("step-prev").addEventListener("click", function () { showStep(current - 1); });
+  byId("step-next").addEventListener("click", function () { showStep(current + 1); });
+  showStep(0);
+})();
+</script>

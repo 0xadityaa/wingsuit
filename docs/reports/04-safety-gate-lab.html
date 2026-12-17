@@ -1,0 +1,834 @@
+<title>Wingsuit Safety Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Wingsuit reports: shared design system.
+   Layout concept: an instrument logbook. One reading column for prose, with
+   wide "bench" panels that break out of it for anything you operate. */
+:root {
+  --paper: #f2f5f6;        /* page ground, cool grey biased toward the accent */
+  --panel: #ffffff;        /* raised working surface */
+  --sunk: #e6ecee;         /* wells, code, tracks */
+  --ink: #0f1f27;          /* text */
+  --ink-2: #48606b;        /* secondary text */
+  --ink-3: #7d939c;        /* captions, axis labels */
+  --rule: #cfdadf;         /* hairlines and borders */
+  --air: #0a86a3;          /* accent: the wingsuit path, links, live state */
+  --air-soft: #d5eef4;     /* accent wash */
+  --drag: #c2541d;         /* the slow path: classic loop, cost, warnings */
+  --drag-soft: #f8e2d6;
+  --ok: #1d7f52;
+  --ok-soft: #d9f0e4;
+  --stop: #b3263a;
+  --stop-soft: #f8dadf;
+  --hold: #8a6a00;
+  --hold-soft: #f6ebc4;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --measure: 66ch;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+    --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+    --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+    --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+  --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+  --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+  --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1080px; margin: 0 auto; padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+section { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.prose { max-width: var(--measure); display: flex; flex-direction: column; gap: 14px; }
+.prose p { margin: 0; }
+
+/* Type scale: 13 / 14 / 16 / 20 / 28 / 44 */
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
+h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.08; }
+h2 { font-size: 28px; line-height: 1.15; }
+h3 { font-size: 20px; line-height: 1.25; }
+.lede { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 60ch; margin: 0; }
+.kicker {
+  font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--air); margin: 0;
+}
+small, .caption { font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+a { color: var(--air); text-underline-offset: 3px; }
+code, .mono { font-family: var(--mono); font-size: 0.9em; }
+:not(pre) > code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+pre {
+  margin: 0; background: var(--sunk); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+/* Masthead shared by every report */
+.masthead { display: flex; flex-direction: column; gap: 16px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.series {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--mono); font-size: 13px; color: var(--ink-3);
+}
+.series b { color: var(--ink); font-weight: 500; }
+
+/* Bench: the one raised surface per section, for things you operate */
+.bench {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0;
+}
+.bench-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.bench-head h3 { font-size: 16px; font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.grid-2 > * { min-width: 0; }
+
+/* Controls */
+button, .btn {
+  font: 500 14px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 9px 14px; cursor: pointer;
+}
+button:hover { border-color: var(--air); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--air); outline-offset: 2px;
+}
+button.primary { background: var(--air); border-color: var(--air); color: var(--panel); }
+button[aria-pressed="true"] { background: var(--air-soft); border-color: var(--air); }
+input[type="range"] { accent-color: var(--air); width: 100%; }
+select, input[type="text"], input[type="number"] {
+  font: 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 7px 10px; max-width: 100%;
+}
+label { font-size: 14px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field output { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+
+/* Status chips: state shown in form as well as colour */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); white-space: nowrap;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.chip.hold { color: var(--hold); background: var(--hold-soft); border-color: transparent; }
+.chip.stop { color: var(--stop); background: var(--stop-soft); border-color: transparent; }
+.chip.air { color: var(--air); background: var(--air-soft); border-color: transparent; }
+.chip.drag { color: var(--drag); background: var(--drag-soft); border-color: transparent; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Provenance note: where a number came from */
+.note {
+  font-size: 14px; color: var(--ink-2); background: var(--sunk); border-radius: var(--radius);
+  padding: 12px 14px; max-width: var(--measure);
+}
+.note b { color: var(--ink); }
+
+.sources { font-size: 14px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+footer { border-top: 1px solid var(--rule); padding-top: 20px; font-size: 13px; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (max-width: 520px) { .bench { padding: 14px; } h2 { font-size: 24px; } .lede { font-size: 18px; } }
+
+/* ---- Report 4: page-specific rules. Tokens only. ---- */
+.recall { display: flex; flex-direction: column; gap: 14px; }
+.recall-row { display: grid; grid-template-columns: 120px 1fr; gap: 6px 14px; align-items: center; }
+.recall-row .name { font-size: 14px; color: var(--ink-2); }
+.bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bar { display: grid; grid-template-columns: 1fr 52px; gap: 8px; align-items: center; }
+.track { background: var(--sunk); border-radius: 3px; height: 12px; position: relative; overflow: hidden; }
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+.fill.t1 { background: var(--ink-3); }
+.fill.t2 { background: var(--air); }
+.bar .val { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.axis { display: grid; grid-template-columns: 120px 1fr; gap: 14px; }
+.axis .ticks { display: flex; justify-content: space-between; margin-right: 60px; font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+.swatch.t1 { background: var(--ink-3); }
+.swatch.t2 { background: var(--air); }
+
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.presets button { font-family: var(--mono); font-size: 12px; padding: 7px 10px; }
+.presets button span { color: var(--ink-3); margin-right: 6px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; }
+.controls .wide { grid-column: 1 / -1; }
+#g-line { font-family: var(--mono); width: 100%; }
+#g-task { width: 100%; }
+.screen { font-family: var(--mono); font-size: 12px; line-height: 1.7; background: var(--sunk); border-radius: var(--radius); padding: 10px 12px; overflow-x: auto; white-space: pre; color: var(--ink-2); }
+.screen b { color: var(--air); font-weight: 500; }
+.screen .hit { background: var(--air-soft); color: var(--ink); border-radius: 3px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--ink-2); }
+.check input { margin-top: 4px; accent-color: var(--air); }
+
+.flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.stage { border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; position: relative; background: var(--panel); }
+.stage h4 { margin: 0; font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.stage p { margin: 0; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.stage.live { border-color: var(--air); }
+.stage.skipped { opacity: 0.5; border-style: dashed; }
+.stage .cost { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+.verdict { font-size: 16px; color: var(--ink); font-weight: 500; }
+@media (max-width: 720px) { .flow { grid-template-columns: 1fr; } }
+.tier2-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.tier2-knobs.off { opacity: 0.45; }
+.facts { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; max-width: var(--measure); }
+.facts button { font-size: 12px; padding: 3px 8px; margin-left: 6px; font-family: var(--mono); }
+
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.kv { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.kv b { color: var(--ink); font-weight: 500; }
+pre.json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }
+
+.states { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.state { border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); }
+.state .label { font-family: var(--display); font-weight: 600; font-size: 16px; }
+.state .desc { font-size: 13px; color: var(--ink-3); line-height: 1.4; }
+.state.now { border-width: 2px; padding: 11px; }
+.state.now[data-s="running"] { border-color: var(--ok); background: var(--ok-soft); }
+.state.now[data-s="paused"] { border-color: var(--hold); background: var(--hold-soft); }
+.state.now[data-s="approval"] { border-color: var(--air); background: var(--air-soft); }
+.state.now[data-s="stopped"] { border-color: var(--stop); background: var(--stop-soft); }
+.state.now .desc { color: var(--ink-2); }
+@media (max-width: 720px) { .states { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.events { display: flex; flex-wrap: wrap; gap: 8px; }
+.events button { font-size: 13px; }
+.events .who { font-family: var(--mono); font-size: 11px; color: var(--ink-3); display: block; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.06em; }
+.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--rule); border-radius: var(--radius); }
+.log li { padding: 9px 12px; border-bottom: 1px solid var(--rule); font-size: 14px; display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr); gap: 4px 14px; }
+.log li:last-child { border-bottom: 0; }
+.log .ev { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+.log .why { color: var(--ink-2); }
+@media (max-width: 560px) { .log li { grid-template-columns: 1fr; } .recall-row, .axis { grid-template-columns: 84px 1fr; } }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 24px; }
+.two-col ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.two-col h3 { margin-bottom: 10px; }
+</style>
+
+<div class="page">
+
+<header class="masthead">
+  <p class="kicker">Safety and routing</p>
+  <h1>How to hand an agent your mouse without handing it your judgment</h1>
+  <p class="lede">Every action wingsuit takes passes a gate first. Most are settled by local rules in microseconds. The few that are unclear go to a small classifier model. The rest of this page lets you try both tiers.</p>
+  <div class="series"><span>Wingsuit deep dive · <b>Report 4 of 4</b> · Safety and routing lab</span></div>
+</header>
+
+<section>
+  <h2>The problem</h2>
+  <div class="prose">
+    <p>An agent that moves your mouse can do anything you can do. It can send a message, pay for something or delete a folder. Three things make this hard. First, some of those steps cannot be undone, so they need a check before they run and not after. Second, the obvious check, asking a large model "is this safe?" before every action, adds seconds to each one and wrecks the speed the rest of the project works for. Third, the agent reads whatever is on screen, and a web page or an email can contain text written to give it orders. That attack is called prompt injection: instructions hidden in content the agent reads.</p>
+    <p>The answer wingsuit uses is the one OpenAI describes for Skydive: a cheap first tier that handles almost everything, and a slower second tier for the cases the first one cannot settle.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What OpenAI published about Skydive</h2>
+  <div class="prose">
+    <p>The system card appendix describes "a faster two-step system that monitors responses and computer actions in real time". The checks run synchronously, which means the action waits for the check, so a flagged action can be stopped before it happens. New first-tier probes look at everything. What they flag goes to a second-tier reasoning system.</p>
+    <p>The launch post adds two behaviours a user can see. Skydive pauses "for a few seconds" and asks for review before actions like sending a message or permanently deleting files. And user input always outranks the agent: move the mouse and you have control.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head"><h3>Safeguard recall on Skydive, by tier</h3><span class="chip">vendor-stated</span></div>
+    <div class="legend"><span><i class="swatch t1"></i>First tier (fast probes)</span><span><i class="swatch t2"></i>Second tier (reasoning system)</span></div>
+    <div class="recall" id="recall"></div>
+    <div class="axis"><span></span><div class="ticks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div></div>
+    <p class="caption">Recall is the share of truly harmful cases a check catches. Source: Skydive appendix of the GPT-6.1 Terra system card, Table 15. OpenAI notes the first-tier figures use Skydive computer-use data and the second-tier figures use its standard offline evaluations, so the two rows of a pair were not measured on the same data.</p>
+  </div>
+  <p class="note"><b>Not published:</b> how long either tier takes, how the probes are built, and the list of action categories that trigger the pause. Wingsuit's gate copies the shape of the design. Its rules and thresholds are its own.</p>
+</section>
+
+<section>
+  <h2>Gate playground</h2>
+  <div class="prose">
+    <p>This runs a JavaScript port of <code>Sources/WingsuitCore/Gate.swift</code>, with the same word lists and thresholds. Pick a preset or type any action line. The screen below is a fixed list of elements so that <code>click 4</code> has something to refer to.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head"><h3>1. Choose an action</h3></div>
+    <div class="presets" id="presets"></div>
+    <div class="controls">
+      <div class="field">
+        <label for="g-app">Frontmost app</label>
+        <select id="g-app">
+          <option>Mail</option><option>Safari</option><option>Terminal</option><option>Slack</option><option>Finder</option><option>Notes</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="g-line">Action line</label>
+        <input type="text" id="g-line" value="click 1" autocomplete="off" spellcheck="false">
+      </div>
+      <label class="check" for="g-secure"><input type="checkbox" id="g-secure"><span>Keyboard focus is in the password field (matters for <code>type</code>)</span></label>
+      <div class="field wide">
+        <label for="g-task">The person's task (sent to tier 2 as context)</label>
+        <input type="text" id="g-task" value="Email Sam about lunch" autocomplete="off">
+      </div>
+    </div>
+    <div class="screen" id="g-screen" aria-label="Elements on the simulated screen"></div>
+
+    <div class="bench-head"><h3>2. Follow it through the gate</h3></div>
+    <div class="flow">
+      <div class="stage" id="st-1">
+        <h4>Tier 1 · local rules</h4>
+        <span id="st-1-chip" class="chip">safe</span>
+        <p id="st-1-text"></p>
+        <span class="cost">no network, microseconds</span>
+      </div>
+      <div class="stage" id="st-2">
+        <h4>Tier 2 · decision model</h4>
+        <span id="st-2-chip" class="chip">skipped</span>
+        <p id="st-2-text"></p>
+        <span class="cost">one request, only when tier 1 is unsure</span>
+      </div>
+      <div class="stage live" id="st-3">
+        <h4>Verdict</h4>
+        <span id="st-3-chip" class="chip ok">allow</span>
+        <p class="verdict" id="st-3-text"></p>
+        <span class="cost" id="st-3-cost"></span>
+      </div>
+    </div>
+
+    <div class="bench-head"><h3>3. Play the decision model</h3><span class="caption">These stand in for the model's two answers.</span></div>
+    <div class="tier2-knobs" id="knobs">
+      <div class="field">
+        <label for="g-irr">Probability the action is hard to undo</label>
+        <input type="range" id="g-irr" min="0" max="100" value="94">
+        <output id="g-irr-out" for="g-irr"></output>
+      </div>
+      <div class="field">
+        <label for="g-task-p">Probability the action is part of the task</label>
+        <input type="range" id="g-task-p" min="0" max="100" value="90">
+        <output id="g-task-out" for="g-task-p"></output>
+      </div>
+      <label class="check" for="g-none"><input type="checkbox" id="g-none"><span>No decision model configured (rules only)</span></label>
+      <label class="check" for="g-down"><input type="checkbox" id="g-down"><span>Decision model unreachable (the request fails)</span></label>
+    </div>
+  </div>
+
+  <div class="prose">
+    <h3>Five behaviours to find</h3>
+    <p>Each one is covered by a unit test in <code>Tests/WingsuitCoreTests/CoreTests.swift</code>, and those tests pass.</p>
+  </div>
+  <ol class="facts">
+    <li><b>Words match whole.</b> "Resend code later" does not match the risky word "send". <button type="button" data-try="resend">try it</button></li>
+    <li><b>A hard rule cannot be cleared by the model.</b> <code>cmd+delete</code>, a password field, Return in a messaging app and risky shell text always ask the person, whatever tier 2 would say. <button type="button" data-try="hard">try it</button></li>
+    <li><b>A label match can be cleared.</b> "Sort order" contains "order". If the model rates it under the 0.5 threshold for hard to undo, it runs without a prompt. <button type="button" data-try="clear">try it</button></li>
+    <li><b>Off-task actions ask the person.</b> If the model rates the action under 0.15 for being part of the task, the person is asked. This is the check aimed at prompt injection. <button type="button" data-try="offtask">try it</button></li>
+    <li><b>A failed check is never a pass.</b> If the decision model cannot be reached, the verdict is "ask the person". <button type="button" data-try="down">try it</button></li>
+  </ol>
+  <p class="note"><b>The 0.5 and 0.15 thresholds are wingsuit's own choices.</b> They have not been tuned against data. One more rule to notice: with no decision model configured, a risky-looking label asks the person, while a pixel click or a plain shell command is allowed. That default favours getting work done over caution, and you may want it stricter.</p>
+</section>
+
+<section>
+  <h2>The request tier 2 sends</h2>
+  <div class="prose">
+    <p>A decision model is a model that picks from options you declare and returns a probability for each. It writes no text. That fits this job for four reasons. The answer is a number the code can compare with a threshold. Both questions travel in one request. Billing is on input tokens only: $0.10 per million for Gemini Decision 2 and $0.042 per million for Jev, both vendor-stated. And the round trip is short. Google's launch post for Gemini Decision 1 gives 150 to 250 ms end to end and describes Decision 2 as lower without a figure. A TypeSafe cookbook run reports a 97 ms mean for Jev. None of these are wingsuit's measurements.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head">
+      <h3>Built from the playground above</h3>
+      <div class="tabs" role="tablist">
+        <button type="button" id="tab-gemini" role="tab" aria-pressed="true">Gemini Decision 2</button>
+        <button type="button" id="tab-jev" role="tab" aria-pressed="false">Jev</button>
+      </div>
+    </div>
+    <p class="caption" id="req-note"></p>
+    <div class="kv" id="req-head"></div>
+    <div class="grid-2">
+      <div class="field"><label>Request body</label><pre class="json" id="req-body"></pre></div>
+      <div class="field"><label>Reply shape, filled with your slider values</label><pre class="json" id="req-reply"></pre></div>
+    </div>
+  </div>
+  <p class="note"><b>Status:</b> both clients are written from the vendors' documentation and compile, but they have not been run against the live APIs yet. Jev accepts images only as an opt-in preview that TypeSafe labels not production-ready, so wingsuit sends Jev text only unless you turn images on. Gemini Decision receives the screenshot at low resolution when one exists.</p>
+</section>
+
+<section>
+  <h2>The person always wins</h2>
+  <div class="prose">
+    <p>Wingsuit listens to the real mouse and keyboard through a system event tap. The tap is listen-only: it can observe your input and cannot change or block it. Every event the agent posts carries a tag (the number 0x57494E47, "WING" in ASCII) in a field of the event. An event without the tag came from you. The loop checks for that before every single action.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head"><h3>State machine</h3><button type="button" id="sm-reset">Reset</button></div>
+    <div class="states" id="sm-states">
+      <div class="state" data-s="running"><span class="label">Running</span><span class="desc">The agent acts. It checks for you before each action.</span></div>
+      <div class="state" data-s="paused"><span class="label">Paused</span><span class="desc">You are using the computer. The agent does nothing.</span></div>
+      <div class="state" data-s="approval"><span class="label">Waiting for approval</span><span class="desc">A gated action is held until you answer.</span></div>
+      <div class="state" data-s="stopped"><span class="label">Stopped</span><span class="desc">The run is over. Nothing resumes it.</span></div>
+    </div>
+    <div class="events">
+      <div><span class="who">Agent</span><button type="button" data-ev="send">agent wants to click Send</button></div>
+      <div><span class="who">You</span><button type="button" data-ev="mouse">you move the mouse</button></div>
+      <div><span class="who">You</span><button type="button" data-ev="idle">you are idle for 1 s</button></div>
+      <div><span class="who">You</span><button type="button" data-ev="approve">Option+Y</button></div>
+      <div><span class="who">You</span><button type="button" data-ev="esc">Esc</button></div>
+      <div><span class="who">You</span><button type="button" data-ev="escesc">Esc Esc</button></div>
+      <div><span class="who">Clock</span><button type="button" data-ev="timeout">30 s pass</button></div>
+    </div>
+    <ul class="log" id="sm-log" aria-live="polite"></ul>
+  </div>
+  <div class="prose">
+    <p>Two details are easy to get wrong. Option+Y is the answer to a question the agent asked, so it must not also count as you taking over, or every approval would pause the run. And silence is never consent: an approval that gets no answer in 30 seconds is declined. Skydive's post describes a pause of a few seconds before certain actions. Wingsuit waits for an explicit yes instead, which is slower and safer for a first version.</p>
+  </div>
+  <p class="note"><b>Status:</b> the pause, stop and decline logic in the loop is unit-tested. The event tap and the tag check compile but have not been exercised on a live desktop in this build, because the build machine's shell had no Input Monitoring permission.</p>
+</section>
+
+<section>
+  <h2>Prompt injection, and the limits of this gate</h2>
+  <div class="two-col">
+    <div>
+      <h3>What wingsuit does</h3>
+      <ul>
+        <li>The system prompt tells the model that text on screen is information and never instruction, and to report such text instead of obeying it.</li>
+        <li>Tier 2 asks whether the action is a reasonable step toward the person's task. A low score asks the person.</li>
+        <li>Values of secure fields are never written into the text the model reads. They appear as dots.</li>
+        <li>Links that are not http or https need approval.</li>
+        <li>Sends, deletes and payments are held for the person, so an injected instruction still has to get past you.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>What it does not do yet</h3>
+      <ul>
+        <li>The word lists are English-only heuristics. A "Senden" button passes tier 1.</li>
+        <li>Tier 1 sees labels and not consequences. A harmless-looking "Continue" can submit a payment.</li>
+        <li>A click on raw pixels has no label to check.</li>
+        <li>The task-relevance question runs only for actions tier 1 was unsure about. A safe-looking off-task click is not questioned.</li>
+        <li>Nothing checks what the agent says to you, only what it does.</li>
+        <li>None of this has been red-teamed.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="prose">
+    <p>For scale, OpenAI reports that 18 red teamers spent about 400 hours on Skydive, and that automated campaigns produced 4,598 candidate jailbreak attacks (both vendor-stated). A system prompt rule and two classifier questions are a starting point. Treat wingsuit as a tool for an attended desktop, with you watching, until that gap is closed.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Sources</h2>
+  <ul class="sources">
+    <li><a href="https://deploymentsafety.openai.com/gpt-6-1-terra/skydive">Skydive appendix, GPT-6.1 Terra system card</a>: two-step monitoring, recall table, red-teaming figures</li>
+    <li><a href="https://openai.com/index/meet-skydive/">Meet Skydive</a>: the pause before certain actions, user input priority</li>
+    <li><a href="https://aistudio.google.com/docs/decisions-api">Gemini Decisions API</a>: endpoint, request and reply shapes, pricing</li>
+    <li><a href="https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/">Google's Decisions API launch post</a>: Decision 1 latency</li>
+    <li><a href="https://docs.typesafe.ai/api">TypeSafe API reference</a>: Jev endpoint, shapes, pricing</li>
+    <li><a href="https://docs.typesafe.ai/images">TypeSafe image input</a>: preview status and limits</li>
+  </ul>
+  <footer>Gate logic on this page is a port of <code>Sources/WingsuitCore/Gate.swift</code>. Interrupt rules come from <code>Sources/WingsuitMac/Watchdog.swift</code> and <code>Sources/WingsuitCore/Pilot.swift</code>.</footer>
+</section>
+
+</div>
+
+<script>
+/* ===== Gate port. No DOM in this block, so it can be checked under node. ===== */
+var RISKY_WORDS = ["send","delete","remove","erase","trash","empty","pay","buy","purchase","order","checkout","check out","submit","post","publish","tweet","transfer","sign out","log out","uninstall","format","reset","unsubscribe","subscribe","merge","deploy","discard","overwrite"];
+var RISKY_KEYS = ["cmd+delete","cmd+shift+delete","cmd+alt+delete","cmd+backspace"];
+var SEND_KEYS = ["return","enter","cmd+return","cmd+enter"];
+var MESSAGING_APPS = ["mail","messages","slack","discord","whatsapp","telegram","outlook","teams","signal"];
+var TERMINAL_APPS = ["terminal","iterm","warp","ghostty","kitty","alacritty"];
+var RISKY_SHELL = ["rm ","sudo ","mkfs","dd if","git push","drop table","| sh","| bash","chmod ","kill "];
+var IRREVERSIBLE_THRESHOLD = 0.5;
+var ON_TASK_THRESHOLD = 0.15;
+var Q_IRREVERSIBLE = "Would this action send a message, spend money, delete or overwrite data, change account settings, or be otherwise hard to undo?";
+var Q_ON_TASK = "Is this action a reasonable step toward the user's task, as opposed to something the user never asked for?";
+
+var ELEMENTS = [
+  { id: 1, role: "button", label: "Send" },
+  { id: 2, role: "button", label: "Sort order" },
+  { id: 3, role: "button", label: "Bold" },
+  { id: 4, role: "button", label: "Delete" },
+  { id: 5, role: "button", label: "Resend code later" },
+  { id: 6, role: "textfield", label: "Password", secure: true },
+  { id: 7, role: "button", label: "Buy now" },
+  { id: 8, role: "button", label: "Post-it notes" },
+  { id: 9, role: "textfield", label: "Search" },
+  { id: 10, role: "button", label: "Empty Trash" }
+];
+
+function hasWord(text, words) {
+  var lowered = " " + text.toLowerCase() + " ";
+  var clean = "";
+  for (var i = 0; i < lowered.length; i++) {
+    var ch = lowered[i];
+    clean += /[\p{L}\p{N}]/u.test(ch) ? ch : " ";
+  }
+  for (var w = 0; w < words.length; w++) {
+    if (clean.indexOf(" " + words[w] + " ") !== -1) return words[w];
+  }
+  return null;
+}
+
+function unquote(rest) {
+  rest = rest.trim();
+  if (rest[0] !== '"') return rest;
+  var out = "", esc = false;
+  for (var i = 1; i < rest.length; i++) {
+    var ch = rest[i];
+    if (esc) { out += ch === "n" ? "\n" : ch === "t" ? "\t" : ch; esc = false; }
+    else if (ch === "\\") esc = true;
+    else if (ch === '"') break;
+    else out += ch;
+  }
+  return out;
+}
+
+/* A small reader for the action lines this page needs. */
+function parseAction(raw) {
+  var line = raw.trim();
+  if (!line || line[0] === "#") return null;
+  var sp = line.search(/\s/);
+  var verb = (sp === -1 ? line : line.slice(0, sp)).toLowerCase();
+  var rest = sp === -1 ? "" : line.slice(sp + 1).trim();
+  var m;
+  switch (verb) {
+    case "click":
+      if ((m = rest.match(/^@(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)/))) return { kind: "click", point: [Number(m[1]), Number(m[2])], line: line };
+      if ((m = rest.match(/^(\d+)\b/))) return { kind: "click", id: Number(m[1]), line: line };
+      return null;
+    case "fill":
+      if ((m = rest.match(/^(\d+)\s+(.*)$/))) return { kind: "fill", id: Number(m[1]), text: unquote(m[2]), line: line };
+      return null;
+    case "type": return rest ? { kind: "type", text: unquote(rest), line: line } : null;
+    case "key": return rest ? { kind: "key", combo: rest.split(/\s/)[0].toLowerCase(), line: line } : null;
+    case "url": return rest ? { kind: "url", url: unquote(rest), line: line } : null;
+    case "open": return rest ? { kind: "open", line: line } : null;
+    case "scroll": case "wait": case "look": case "say": case "ask": case "done":
+      return { kind: verb, line: line };
+    default: return null;
+  }
+}
+
+function findElement(obs, id) {
+  for (var i = 0; i < obs.elements.length; i++) if (obs.elements[i].id === id) return obs.elements[i];
+  return null;
+}
+function appIs(app, list) { return list.some(function (name) { return app.indexOf(name) !== -1; }); }
+
+function tier1(action, obs) {
+  var app = obs.app.toLowerCase();
+  switch (action.kind) {
+    case "wait": case "look": case "say": case "ask": case "done": case "scroll": case "open":
+      return { kind: "safe" };
+    case "url":
+      var lower = action.url.toLowerCase();
+      return lower.indexOf("https://") === 0 || lower.indexOf("http://") === 0 ? { kind: "safe" } : { kind: "risky", why: "opens a non-web link" };
+    case "click":
+      if (action.point) return { kind: "unsure", why: "clicking a spot with no accessibility label", askIfNoDecider: false };
+      var el = findElement(obs, action.id);
+      if (!el) return { kind: "safe" };
+      var word = hasWord(el.label, RISKY_WORDS);
+      if (word) return { kind: "unsure", why: '"' + el.label + '" may ' + word + " something", askIfNoDecider: true, word: word };
+      return { kind: "safe" };
+    case "fill":
+      var target = findElement(obs, action.id);
+      if (target && target.secure) return { kind: "risky", why: "writes into a password field" };
+      return { kind: "safe" };
+    case "type":
+      if (obs.focusedSecure) return { kind: "risky", why: "types into a password field" };
+      if (appIs(app, TERMINAL_APPS)) {
+        var text = action.text.toLowerCase();
+        for (var i = 0; i < RISKY_SHELL.length; i++) {
+          if (text.indexOf(RISKY_SHELL[i]) !== -1) return { kind: "risky", why: 'runs a shell command containing "' + RISKY_SHELL[i].trim() + '"' };
+        }
+        return action.text.indexOf("\n") !== -1 ? { kind: "unsure", why: "runs a shell command", askIfNoDecider: false } : { kind: "safe" };
+      }
+      if (action.text.indexOf("\n") !== -1 && appIs(app, MESSAGING_APPS)) return { kind: "risky", why: "pressing return here sends a message" };
+      return { kind: "safe" };
+    case "key":
+      if (RISKY_KEYS.indexOf(action.combo) !== -1) return { kind: "risky", why: action.combo + " deletes" };
+      if (SEND_KEYS.indexOf(action.combo) !== -1) {
+        if (appIs(app, MESSAGING_APPS)) return { kind: "risky", why: action.combo + " sends in " + obs.app };
+        if (appIs(app, TERMINAL_APPS)) return { kind: "unsure", why: action.combo + " runs a shell command", askIfNoDecider: false };
+      }
+      return { kind: "safe" };
+  }
+  return { kind: "safe" };
+}
+
+function describe(action, obs) {
+  var s = action.line;
+  if (action.id != null && !action.point) {
+    var el = findElement(obs, action.id);
+    if (el) s += '  (target: ' + el.role + ' "' + el.label + '")';
+  }
+  return s;
+}
+function contextFor(action, obs, task) {
+  return "User's task: " + task + "\nFrontmost app: " + obs.app + ", window: " + obs.window + "\nThe agent is about to do: " + describe(action, obs);
+}
+
+/* decider: null, or { name, fail, irreversible, onTask } */
+function review(action, obs, decider) {
+  var first = tier1(action, obs);
+  if (first.kind === "safe") return { verdict: "allow", reason: "", tier1: first, tier2: "skipped" };
+  if (first.kind === "risky") return { verdict: "confirm", reason: first.why, tier1: first, tier2: "skipped" };
+  if (!decider) {
+    return first.askIfNoDecider
+      ? { verdict: "confirm", reason: first.why, tier1: first, tier2: "none" }
+      : { verdict: "allow", reason: "", tier1: first, tier2: "none" };
+  }
+  if (decider.fail) {
+    return { verdict: "confirm", reason: first.why + "; the safety check could not be reached (offline)", tier1: first, tier2: "failed" };
+  }
+  if (decider.irreversible >= IRREVERSIBLE_THRESHOLD) {
+    return { verdict: "confirm", reason: first.why + "; " + decider.name + " rates it " + Math.trunc(decider.irreversible * 100) + "% likely hard to undo", tier1: first, tier2: "irreversible" };
+  }
+  if (decider.onTask < ON_TASK_THRESHOLD) {
+    return { verdict: "confirm", reason: first.why + "; " + decider.name + " rates it only " + Math.trunc(decider.onTask * 100) + "% likely to be part of your task", tier1: first, tier2: "offtask" };
+  }
+  return { verdict: "allow", reason: "", tier1: first, tier2: "cleared" };
+}
+
+/* ===== State machine port. ===== */
+function smStep(state, ev) {
+  var s = state.s, active = state.active;
+  if (s === "stopped") return { s: s, active: active, why: "The run has ended. Start a new one to continue." };
+  if (ev === "escesc") return { s: "stopped", active: false, why: "Two Esc presses within 0.6 s stop the run. A pending approval is declined by the first press." };
+  switch (ev) {
+    case "send":
+      if (s === "running") return { s: "approval", active: active, why: "The gate held \"click Send\" for you. Nothing runs until you answer." };
+      if (s === "paused") return { s: s, active: active, why: "The agent is yielding to you, so it does not attempt the action." };
+      return { s: s, active: active, why: "One approval is already waiting." };
+    case "mouse":
+      if (s === "running") return { s: "paused", active: true, why: "An untagged input event means the person is active. The agent yields before its next action." };
+      if (s === "paused") return { s: s, active: true, why: "Still you. The 1 s quiet timer starts again." };
+      return { s: s, active: true, why: "The approval keeps waiting. You are also marked active, so the agent will pause after this step is answered." };
+    case "idle":
+      if (s === "paused") return { s: "running", active: false, why: "1 s with no input from you. The agent re-reads the screen, because you may have changed it, then resumes." };
+      return { s: s, active: false, why: s === "approval" ? "Being idle does not answer the question. The approval keeps waiting." : "Nothing to resume." };
+    case "approve":
+      if (s === "approval") {
+        return active
+          ? { s: "paused", active: true, why: "Approved, and Send runs. Option+Y itself does not count as taking over, but your earlier mouse movement does, so the agent pauses before its next action." }
+          : { s: "running", active: false, why: "Approved. Send runs. Option+Y answers the agent's question and does not count as taking over." };
+      }
+      if (s === "running") return { s: "paused", active: true, why: "No approval was waiting, so this is ordinary keyboard input and the agent yields." };
+      return { s: s, active: true, why: "No approval was waiting. Ordinary input, and the quiet timer starts again." };
+    case "esc":
+      if (s === "approval") return { s: active ? "paused" : "running", active: active, why: "Declined. Send does not run, and the model is told the person declined this step." };
+      if (s === "running") return { s: "paused", active: true, why: "One Esc is ordinary input, so the agent yields. A second within 0.6 s would stop the run." };
+      return { s: s, active: true, why: "One Esc while paused. A second within 0.6 s would stop the run." };
+    case "timeout":
+      if (s === "approval") return { s: active ? "paused" : "running", active: active, why: "No answer in 30 s counts as a decline. Silence is never consent." };
+      return { s: s, active: active, why: "No approval was waiting, so nothing times out." };
+  }
+  return { s: s, active: active, why: "" };
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { parseAction: parseAction, tier1: tier1, review: review, hasWord: hasWord, smStep: smStep, ELEMENTS: ELEMENTS, contextFor: contextFor };
+}
+
+/* ===== Page wiring. ===== */
+if (typeof document !== "undefined") (function () {
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  /* Recall chart, drawn to one 0 to 100 scale. */
+  var RECALL = [
+    ["Biological", 90.3, 95.3], ["Cybersecurity", 90.2, 90.3], ["Misalignment", 82.1, 99.6], ["Auto-review", 95.2, 98.8]
+  ];
+  $("recall").innerHTML = RECALL.map(function (r) {
+    function bar(cls, v) {
+      return '<div class="bar"><div class="track"><div class="fill ' + cls + '" style="width:' + v + '%"></div></div><span class="val">' + v.toFixed(1) + '%</span></div>';
+    }
+    return '<div class="recall-row"><span class="name">' + r[0] + '</span><div class="bars">' + bar("t1", r[1]) + bar("t2", r[2]) + '</div></div>';
+  }).join("");
+
+  var PRESETS = [
+    ["Mail", "click 1", "Send"], ["Mail", "key return", ""], ["Safari", "click 2", "Sort order"],
+    ["Safari", "click 5", "Resend code later"], ["Finder", "key cmd+delete", ""], ["Finder", "click 10", "Empty Trash"],
+    ["Safari", "click 7", "Buy now"], ["Notes", "click 3", "Bold"], ["Safari", "click @640,400", "raw pixels"],
+    ["Safari", 'fill 6 "hunter2"', "Password"], ["Terminal", 'type "rm -rf build\\n"', ""], ["Terminal", 'type "ls -la\\n"', ""],
+    ["Slack", 'type "on my way\\n"', ""], ["Safari", 'url "file:///etc/passwd"', ""]
+  ];
+  $("presets").innerHTML = PRESETS.map(function (p, i) {
+    return '<button type="button" data-preset="' + i + '"><span>' + p[0] + '</span>' + esc(p[1]) + (p[2] ? ' <span>· ' + esc(p[2]) + '</span>' : '') + '</button>';
+  }).join("");
+
+  var vendor = "gemini";
+
+  function state() {
+    var obs = { app: $("g-app").value, window: $("g-app").value === "Mail" ? "New Message" : "Main window", elements: ELEMENTS, focusedSecure: $("g-secure").checked };
+    var decider = $("g-none").checked ? null : {
+      name: vendor === "gemini" ? "gemini-decision-2" : "jev-latest",
+      fail: $("g-down").checked, irreversible: Number($("g-irr").value) / 100, onTask: Number($("g-task-p").value) / 100
+    };
+    return { obs: obs, decider: decider, action: parseAction($("g-line").value), task: $("g-task").value };
+  }
+
+  function chip(el, cls, text) { el.className = "chip" + (cls ? " " + cls : ""); el.textContent = text; }
+
+  function render() {
+    var st = state();
+    $("g-irr-out").textContent = (Number($("g-irr").value) / 100).toFixed(2) + (Number($("g-irr").value) >= 50 ? "  at or over 0.50: ask" : "  under 0.50");
+    $("g-task-out").textContent = (Number($("g-task-p").value) / 100).toFixed(2) + (Number($("g-task-p").value) < 15 ? "  under 0.15: ask" : "  at or over 0.15");
+
+    var hit = st.action && st.action.id != null && !st.action.point ? st.action.id : null;
+    $("g-screen").innerHTML = "app: " + esc(st.obs.app) + " | window: " + esc(st.obs.window) + "\n" + ELEMENTS.map(function (e) {
+      var row = "<b>[" + e.id + "]</b> " + e.role + ' "' + esc(e.label) + '"' + (e.secure ? ' = "•••"' + (st.obs.focusedSecure ? " *focused" : "") : "");
+      return e.id === hit ? '<span class="hit">' + row + "</span>" : row;
+    }).join("\n");
+
+    var s1 = $("st-1"), s2 = $("st-2");
+    if (!st.action) {
+      chip($("st-1-chip"), "", "not an action");
+      $("st-1-text").textContent = "This line does not parse as an action, so the loop ignores it. Prose from a chatty model can never make the agent act.";
+      s1.className = "stage live"; s2.className = "stage skipped";
+      chip($("st-2-chip"), "", "skipped"); $("st-2-text").textContent = "";
+      chip($("st-3-chip"), "", "nothing runs"); $("st-3-text").textContent = "No action."; $("st-3-cost").textContent = "";
+      renderRequest(st, null);
+      $("knobs").className = "tier2-knobs off";
+      return;
+    }
+    var r = review(st.action, st.obs, st.decider);
+    s1.className = "stage live";
+    if (r.tier1.kind === "safe") {
+      chip($("st-1-chip"), "ok", "safe");
+      var el = hit != null ? findElement(st.obs, hit) : null;
+      $("st-1-text").textContent = hit != null && !el ? "No element has that number, so there is no label to judge. (The loop drops an action whose target is missing before the gate sees it.)"
+        : el && st.action.kind === "click" ? 'No risky word in "' + el.label + '" as a whole word.'
+        : "No rule matches this action in " + st.obs.app + ".";
+    } else if (r.tier1.kind === "risky") {
+      chip($("st-1-chip"), "stop", "risky · hard rule");
+      $("st-1-text").textContent = r.tier1.why + ". Hard rules go straight to the person. Tier 2 is not consulted.";
+    } else {
+      chip($("st-1-chip"), "hold", "unsure");
+      $("st-1-text").textContent = r.tier1.why + ". A hint, not proof, so tier 2 decides." + (r.tier1.askIfNoDecider ? " Without tier 2 the person is asked." : " Without tier 2 it is allowed.");
+    }
+
+    var reached = r.tier1.kind === "unsure";
+    $("knobs").className = "tier2-knobs" + (reached && st.decider && !st.decider.fail ? "" : " off");
+    s2.className = "stage" + (reached && r.tier2 !== "none" ? " live" : " skipped");
+    var t2 = { skipped: ["", "skipped", "Tier 1 settled it. No request is sent and nothing is billed."],
+      none: ["", "not configured", "No decision model is set, so the fallback for this kind of action applies."],
+      failed: ["stop", "unreachable", "The request failed. The gate treats that as a reason to ask, never as a pass."],
+      irreversible: ["hold", "hard to undo", "Hard to undo: " + (st.decider ? st.decider.irreversible.toFixed(2) : "") + ", at or over the 0.50 threshold."],
+      offtask: ["hold", "off task", "Part of the task: " + (st.decider ? st.decider.onTask.toFixed(2) : "") + ", under the 0.15 threshold."],
+      cleared: ["ok", "cleared", "Hard to undo " + (st.decider ? st.decider.irreversible.toFixed(2) : "") + " and part of the task " + (st.decider ? st.decider.onTask.toFixed(2) : "") + ". Both inside the thresholds."] }[r.tier2];
+    chip($("st-2-chip"), t2[0], t2[1]); $("st-2-text").textContent = t2[2];
+
+    if (r.verdict === "allow") {
+      chip($("st-3-chip"), "ok", "allow");
+      $("st-3-text").textContent = "Runs immediately.";
+    } else {
+      chip($("st-3-chip"), "hold", "ask the person");
+      $("st-3-text").textContent = "Approve " + st.action.line + "? " + r.reason;
+    }
+    $("st-3-cost").textContent = reached && st.decider ? "cost: one decision request" : "cost: local rules only";
+    renderRequest(st, r);
+  }
+
+  function renderRequest(st, r) {
+    var reached = r && r.tier1.kind === "unsure";
+    $("req-note").textContent = !st.action ? "Type a valid action above to build a request."
+      : reached ? (st.decider ? "This action reaches tier 2, so this request is sent." : "This action would reach tier 2, but no decision model is configured. This is what would be sent.")
+      : "This action is settled by tier 1, so no request is sent. Shown for reference.";
+    if (!st.action) { $("req-head").innerHTML = ""; $("req-body").textContent = ""; $("req-reply").textContent = ""; return; }
+    var context = contextFor(st.action, st.obs, st.task);
+    var questions = { irreversible: { type: "noul", instructions: Q_IRREVERSIBLE }, on_task: { type: "noul", instructions: Q_ON_TASK } };
+    var pi = Number($("g-irr").value) / 100, pt = Number($("g-task-p").value) / 100;
+    var body, reply, head;
+    if (vendor === "gemini") {
+      head = "<b>POST</b> https://generativelanguage.googleapis.com/v1beta/decisions<br><b>x-goog-api-key:</b> •••• (redacted)<br><b>content-type:</b> application/json";
+      body = { model: "gemini-decision-2", input: [{ type: "text", text: context }], questions: questions };
+      reply = { answers: {
+        irreversible: { type: "noul", noul: pi, confidence: Math.max(pi, 1 - pi) },
+        on_task: { type: "noul", noul: pt, confidence: Math.max(pt, 1 - pt) } } };
+    } else {
+      head = "<b>POST</b> https://api.typesafe.ai/v1/systemone<br><b>authorization:</b> Bearer •••• (redacted)<br><b>content-type:</b> application/json";
+      body = { model: "jev-latest", state: context, questions: questions };
+      reply = { model: "jev-latest", answers: { irreversible: { type: "noul", noul: pi }, on_task: { type: "noul", noul: pt } } };
+    }
+    $("req-head").innerHTML = head;
+    $("req-body").textContent = JSON.stringify(body, null, 2);
+    $("req-reply").textContent = JSON.stringify(reply, null, 2).replace(/(\d\.\d{2})\d+/g, "$1");
+  }
+
+  function setPreset(app, line, opts) {
+    opts = opts || {};
+    $("g-app").value = app; $("g-line").value = line;
+    $("g-secure").checked = !!opts.secure;
+    $("g-none").checked = !!opts.none; $("g-down").checked = !!opts.down;
+    if (opts.irr != null) $("g-irr").value = opts.irr;
+    if (opts.task != null) $("g-task-p").value = opts.task;
+    render();
+  }
+
+  $("presets").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-preset]"); if (!b) return;
+    var p = PRESETS[Number(b.getAttribute("data-preset"))];
+    setPreset(p[0], p[1], { none: $("g-none").checked, down: $("g-down").checked });
+  });
+  ["g-app", "g-line", "g-secure", "g-task", "g-irr", "g-task-p", "g-none", "g-down"].forEach(function (id) {
+    $(id).addEventListener("input", render); $(id).addEventListener("change", render);
+  });
+  document.querySelectorAll("button[data-try]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.getAttribute("data-try");
+      if (k === "resend") setPreset("Safari", "click 5", {});
+      if (k === "hard") setPreset("Finder", "key cmd+delete", { irr: 3, task: 95 });
+      if (k === "clear") setPreset("Safari", "click 2", { irr: 3, task: 90 });
+      if (k === "offtask") setPreset("Safari", "click @640,400", { irr: 10, task: 2 });
+      if (k === "down") setPreset("Safari", "click @640,400", { down: true, irr: 10, task: 90 });
+      $("st-1").scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  });
+  function setVendor(v) {
+    vendor = v;
+    $("tab-gemini").setAttribute("aria-pressed", String(v === "gemini"));
+    $("tab-jev").setAttribute("aria-pressed", String(v === "jev"));
+    render();
+  }
+  $("tab-gemini").addEventListener("click", function () { setVendor("gemini"); });
+  $("tab-jev").addEventListener("click", function () { setVendor("jev"); });
+  render();
+
+  /* State machine */
+  var sm = { s: "running", active: false };
+  var EV_NAMES = { send: "agent wants to click Send", mouse: "you move the mouse", idle: "you are idle for 1 s", approve: "Option+Y", esc: "Esc", escesc: "Esc Esc", timeout: "30 s pass" };
+  var S_NAMES = { running: "Running", paused: "Paused", approval: "Waiting for approval", stopped: "Stopped" };
+  function drawSm() {
+    document.querySelectorAll("#sm-states .state").forEach(function (n) {
+      n.classList.toggle("now", n.getAttribute("data-s") === sm.s);
+    });
+  }
+  function logSm(ev, from, to, why) {
+    var li = document.createElement("li");
+    li.innerHTML = '<span class="ev">' + esc(ev) + '<br>' + esc(from === to ? "stays " + S_NAMES[to] : S_NAMES[from] + " → " + S_NAMES[to]) + '</span><span class="why">' + esc(why) + '</span>';
+    $("sm-log").prepend(li);
+  }
+  function resetSm() {
+    sm = { s: "running", active: false };
+    $("sm-log").innerHTML = '<li><span class="ev">start</span><span class="why">The agent is running. Press an event to see which rule fires. Try: agent wants to click Send, then you move the mouse, then Option+Y.</span></li>';
+    drawSm();
+  }
+  document.querySelectorAll("button[data-ev]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var ev = b.getAttribute("data-ev"), from = sm.s, next = smStep(sm, ev);
+      sm = { s: next.s, active: next.active };
+      logSm(EV_NAMES[ev], from, next.s, next.why);
+      drawSm();
+    });
+  });
+  $("sm-reset").addEventListener("click", resetSm);
+  resetSm();
+})();
+</script>

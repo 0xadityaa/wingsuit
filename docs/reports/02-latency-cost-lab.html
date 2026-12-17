@@ -1,0 +1,842 @@
+<title>Wingsuit Latency Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Wingsuit reports: shared design system.
+   Layout concept: an instrument logbook. One reading column for prose, with
+   wide "bench" panels that break out of it for anything you operate. */
+:root {
+  --paper: #f2f5f6;        /* page ground, cool grey biased toward the accent */
+  --panel: #ffffff;        /* raised working surface */
+  --sunk: #e6ecee;         /* wells, code, tracks */
+  --ink: #0f1f27;          /* text */
+  --ink-2: #48606b;        /* secondary text */
+  --ink-3: #7d939c;        /* captions, axis labels */
+  --rule: #cfdadf;         /* hairlines and borders */
+  --air: #0a86a3;          /* accent: the wingsuit path, links, live state */
+  --air-soft: #d5eef4;     /* accent wash */
+  --drag: #c2541d;         /* the slow path: classic loop, cost, warnings */
+  --drag-soft: #f8e2d6;
+  --ok: #1d7f52;
+  --ok-soft: #d9f0e4;
+  --stop: #b3263a;
+  --stop-soft: #f8dadf;
+  --hold: #8a6a00;
+  --hold-soft: #f6ebc4;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --measure: 66ch;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+    --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+    --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+    --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+  --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+  --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+  --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1080px; margin: 0 auto; padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+section { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.prose { max-width: var(--measure); display: flex; flex-direction: column; gap: 14px; }
+.prose p { margin: 0; }
+
+/* Type scale: 13 / 14 / 16 / 20 / 28 / 44 */
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
+h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.08; }
+h2 { font-size: 28px; line-height: 1.15; }
+h3 { font-size: 20px; line-height: 1.25; }
+.lede { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 60ch; margin: 0; }
+.kicker {
+  font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--air); margin: 0;
+}
+small, .caption { font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+a { color: var(--air); text-underline-offset: 3px; }
+code, .mono { font-family: var(--mono); font-size: 0.9em; }
+:not(pre) > code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+pre {
+  margin: 0; background: var(--sunk); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+/* Masthead shared by every report */
+.masthead { display: flex; flex-direction: column; gap: 16px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.series {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--mono); font-size: 13px; color: var(--ink-3);
+}
+.series b { color: var(--ink); font-weight: 500; }
+
+/* Bench: the one raised surface per section, for things you operate */
+.bench {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0;
+}
+.bench-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.bench-head h3 { font-size: 16px; font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.grid-2 > * { min-width: 0; }
+
+/* Controls */
+button, .btn {
+  font: 500 14px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 9px 14px; cursor: pointer;
+}
+button:hover { border-color: var(--air); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--air); outline-offset: 2px;
+}
+button.primary { background: var(--air); border-color: var(--air); color: var(--panel); }
+button[aria-pressed="true"] { background: var(--air-soft); border-color: var(--air); }
+input[type="range"] { accent-color: var(--air); width: 100%; }
+select, input[type="text"], input[type="number"] {
+  font: 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 7px 10px; max-width: 100%;
+}
+label { font-size: 14px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field output { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+
+/* Status chips: state shown in form as well as colour */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); white-space: nowrap;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.chip.hold { color: var(--hold); background: var(--hold-soft); border-color: transparent; }
+.chip.stop { color: var(--stop); background: var(--stop-soft); border-color: transparent; }
+.chip.air { color: var(--air); background: var(--air-soft); border-color: transparent; }
+.chip.drag { color: var(--drag); background: var(--drag-soft); border-color: transparent; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Provenance note: where a number came from */
+.note {
+  font-size: 14px; color: var(--ink-2); background: var(--sunk); border-radius: var(--radius);
+  padding: 12px 14px; max-width: var(--measure);
+}
+.note b { color: var(--ink); }
+
+.sources { font-size: 14px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+footer { border-top: 1px solid var(--rule); padding-top: 20px; font-size: 13px; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (max-width: 520px) { .bench { padding: 14px; } h2 { font-size: 24px; } .lede { font-size: 18px; } }
+
+/* ---------- Page-specific: latency and cost lab ---------- */
+:root {
+  --seg-observe: var(--hold);
+  --seg-wait: var(--stop);
+  --seg-gen: var(--air);
+  --seg-act: var(--ok);
+  --seg-screen: var(--ink-3);
+}
+.stack { display: flex; width: 100%; height: 30px; gap: 2px; }
+.stack > i { display: block; height: 100%; min-width: 2px; border-radius: 2px; }
+.stack-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 72px; gap: 10px; align-items: center; }
+.stack-row .who { font-family: var(--mono); font-size: 13px; color: var(--ink-2); }
+.stack-row .tot { font-family: var(--mono); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.stack-track { min-width: 0; }
+.axis { display: grid; grid-template-columns: 84px minmax(0, 1fr) 72px; gap: 10px; }
+.axis-line { position: relative; height: 20px; border-top: 1px solid var(--rule); }
+.axis-line span { position: absolute; top: 4px; font-family: var(--mono); font-size: 11px; color: var(--ink-3); transform: translateX(-50%); white-space: nowrap; }
+.axis-line span:first-child { transform: none; }
+.axis-line span:last-child { transform: translateX(-100%); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.s-observe { background: var(--seg-observe); }
+.s-wait { background: var(--seg-wait); }
+.s-gen { background: var(--seg-gen); }
+.s-act { background: var(--seg-act); }
+.s-screen { background: var(--seg-screen); }
+
+.vocab { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px 24px; margin: 0; }
+.vocab div { min-width: 0; }
+.vocab dt { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+.vocab dd { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
+
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 14px; }
+.controls .field input, .controls .field select { width: 100%; }
+.group-title { font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); margin: 0; }
+.tag { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+.tag.warn { color: var(--drag); }
+
+.switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 8px; }
+.switch {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start;
+  padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); cursor: pointer; background: var(--panel);
+}
+.switch input { margin-top: 4px; accent-color: var(--air); width: 16px; height: 16px; }
+.switch b { font-weight: 500; font-size: 14px; color: var(--ink); }
+.switch span { grid-column: 2; font-size: 13px; color: var(--ink-2); line-height: 1.4; }
+.switch.on { border-color: var(--air); background: var(--air-soft); }
+
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.head { border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 16px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.head .pair { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; }
+.big { font-family: var(--display); font-weight: 600; font-size: 34px; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.big.classic { color: var(--drag); }
+.big.now { color: var(--air); }
+.who-label { font-family: var(--mono); font-size: 12px; color: var(--ink-3); display: block; }
+.ratio { font-family: var(--mono); font-size: 13px; color: var(--ink-2); }
+
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 76px; gap: 10px; align-items: center; font-size: 13px; }
+.bar-row .lab { color: var(--ink-2); min-width: 0; }
+.bar-row .val { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.bar-track { background: var(--sunk); border-radius: 2px; height: 16px; min-width: 0; }
+.bar-fill { height: 100%; border-radius: 2px; background: var(--air); min-width: 2px; }
+.bar-fill.classic { background: var(--drag); }
+.bar-fill.mid { background: var(--ink-3); }
+.bar-row .delta { grid-column: 2 / 4; font-family: var(--mono); font-size: 11px; color: var(--ink-3); margin-top: -4px; }
+@media (max-width: 560px) {
+  .bar-row { grid-template-columns: minmax(0, 1fr) 76px; }
+  .bar-row .lab { grid-column: 1 / 3; }
+  .bar-row .delta { grid-column: 1 / 3; }
+  .stack-row, .axis { grid-template-columns: 62px minmax(0, 1fr) 58px; gap: 6px; }
+  .big { font-size: 28px; }
+}
+details { border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 14px; background: var(--panel); }
+details summary { cursor: pointer; font-size: 14px; font-weight: 500; }
+details pre { margin-top: 12px; white-space: pre-wrap; }
+.interp { border-left: 3px solid var(--hold); padding-left: 14px; }
+</style>
+
+<div class="page">
+
+  <header class="masthead">
+    <p class="kicker">Where the time and the money go</p>
+    <h1>Wingsuit Latency Lab</h1>
+    <p class="lede">A computer-use agent is slow for reasons you can count. This page counts them, lets you switch each fix on and off, and shows what every switch is worth in seconds and in dollars.</p>
+    <div class="series"><span>Wingsuit deep dive</span><span>·</span><span><b>Report 2 of 4</b></span><span>·</span><span>Latency and cost lab</span></div>
+  </header>
+
+  <section id="anatomy">
+    <h2>The anatomy of one turn</h2>
+    <div class="prose">
+      <p>A classic agent works in turns. Each turn it takes a screenshot, sends it to a model, waits for an answer, performs one action, and sleeps so the app can catch up. Then it does the whole thing again. The bar below is one such turn, drawn to scale with the simulator's default numbers.</p>
+    </div>
+    <div class="bench">
+      <div class="bench-head"><h3>one classic turn</h3><span class="chip drag">simulated defaults</span></div>
+      <div class="stack-row">
+        <span class="who">1 turn</span>
+        <div class="stack-track"><div class="stack" id="anatomy-bar" role="img" aria-label="One classic turn broken into phases"></div></div>
+        <span class="tot" id="anatomy-total"></span>
+      </div>
+      <div class="axis"><span></span><div class="axis-line" id="anatomy-axis"></div><span></span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Phase</th><th class="num">Time</th><th>What is happening</th></tr></thead>
+          <tbody id="anatomy-table"></tbody>
+        </table>
+      </div>
+    </div>
+    <dl class="vocab">
+      <div><dt>Time to first token (TTFT)</dt><dd>The wait between sending a request and the first piece of the answer arriving. Upload, queueing and reading the prompt all happen inside it.</dd></div>
+      <div><dt>Output tokens per second</dt><dd>How fast the model writes once it has started. A token is about four characters of text.</dd></div>
+      <div><dt>Input tokens</dt><dd>Everything you send: instructions, history and the current screen. Billed every turn, because every turn resends the conversation.</dd></div>
+      <div><dt>Cached input tokens</dt><dd>Input the provider has already seen, byte for byte, on the previous request. Billed at roughly a tenth of the normal input price.</dd></div>
+      <div><dt>Output tokens</dt><dd>What the model writes back. Usually five times the price of input, and the only tokens that cost wall-clock time one by one.</dd></div>
+      <div><dt>Image tokens</dt><dd>What a screenshot costs as input. A 1280×800 screenshot is 1,334 tokens on Claude by Anthropic's published formula.</dd></div>
+    </dl>
+  </section>
+
+  <section id="sim">
+    <h2>The simulator</h2>
+    <div class="prose">
+      <p>Describe a task and a model. The simulator computes how long a classic loop and a tuned loop take to finish it, and what each costs. It is arithmetic, written as a few small functions, and the formulas are listed under the charts.</p>
+      <p>A task has <b>actions</b> (clicks, fills, key presses) and <b>look points</b>. A look point is a moment where the model has to see a new screen before it can go on, such as after a window opens. Sending an email in the demo app is five actions with two look points.</p>
+    </div>
+
+    <div class="bench">
+      <div class="bench-head"><h3>inputs</h3><span class="caption">Change anything. Results update as you type.</span></div>
+
+      <p class="group-title">Task</p>
+      <div class="controls">
+        <div class="field"><label for="in-actions">Actions</label><input type="number" id="in-actions" min="1" max="60" step="1" value="5"></div>
+        <div class="field"><label for="in-looks">Look points</label><input type="number" id="in-looks" min="1" max="60" step="1" value="2"></div>
+        <div class="field"><label for="in-tree">Tree size (tokens)</label><input type="number" id="in-tree" min="20" max="5000" step="10" value="250"></div>
+        <div class="field"><label for="in-ui">App response (ms)</label><input type="number" id="in-ui" min="0" max="5000" step="10" value="120"></div>
+      </div>
+
+      <p class="group-title">Model</p>
+      <div class="controls">
+        <div class="field" style="grid-column: 1 / -1; max-width: 460px;">
+          <label for="in-preset">Preset</label>
+          <select id="in-preset"></select>
+        </div>
+        <div class="field"><label for="in-ttft">TTFT (ms)</label><input type="number" id="in-ttft" min="0" max="20000" step="10" value="450"><span class="tag" id="tag-ttft"></span></div>
+        <div class="field"><label for="in-tps">Output tokens / s</label><input type="number" id="in-tps" min="1" max="5000" step="1" value="150"><span class="tag" id="tag-tps"></span></div>
+        <div class="field"><label for="in-pin">Input $ / M</label><input type="number" id="in-pin" min="0" step="0.01" value="0.10"><span class="tag" id="tag-pin"></span></div>
+        <div class="field"><label for="in-pcache">Cached input $ / M</label><input type="number" id="in-pcache" min="0" step="0.01" value="0.01"><span class="tag" id="tag-pcache"></span></div>
+        <div class="field"><label for="in-pout">Output $ / M</label><input type="number" id="in-pout" min="0" step="0.01" value="0.50"><span class="tag" id="tag-pout"></span></div>
+        <div class="field"><label for="in-img">Image tokens</label><input type="number" id="in-img" min="0" max="10000" step="1" value="1334"><span class="tag" id="tag-img"></span></div>
+      </div>
+      <p class="note" id="preset-note"></p>
+
+      <div class="row" style="justify-content: space-between;">
+        <p class="group-title">Loop switches</p>
+        <div class="row">
+          <button type="button" id="btn-classic">All off: classic</button>
+          <button type="button" id="btn-wingsuit" class="primary">All on: wingsuit</button>
+        </div>
+      </div>
+      <div class="switches" id="switches"></div>
+    </div>
+
+    <div class="bench">
+      <div class="bench-head"><h3>result</h3><span class="chip air" id="state-chip">wingsuit: all 7 on</span></div>
+      <div class="heads">
+        <div class="head">
+          <span class="group-title">Time per task</span>
+          <div class="pair">
+            <div><span class="who-label">classic</span><span class="big classic" id="out-time-classic"></span></div>
+            <div><span class="who-label">your settings</span><span class="big now" id="out-time-now"></span></div>
+          </div>
+          <span class="ratio" id="out-time-ratio"></span>
+        </div>
+        <div class="head">
+          <span class="group-title">Cost per task</span>
+          <div class="pair">
+            <div><span class="who-label">classic</span><span class="big classic" id="out-cost-classic"></span></div>
+            <div><span class="who-label">your settings</span><span class="big now" id="out-cost-now"></span></div>
+          </div>
+          <span class="ratio" id="out-cost-ratio"></span>
+        </div>
+      </div>
+
+      <p class="group-title">Where the time goes (both bars share one scale)</p>
+      <div class="stack-row"><span class="who">classic</span><div class="stack-track"><div class="stack" id="bar-classic" role="img"></div></div><span class="tot" id="tot-classic"></span></div>
+      <div class="stack-row"><span class="who">yours</span><div class="stack-track"><div class="stack" id="bar-now" role="img"></div></div><span class="tot" id="tot-now"></span></div>
+      <div class="axis"><span></span><div class="axis-line" id="bar-axis"></div><span></span></div>
+      <div class="legend">
+        <span><i class="s-observe"></i>observe</span>
+        <span><i class="s-wait"></i>model wait (TTFT)</span>
+        <span><i class="s-gen"></i>generation</span>
+        <span><i class="s-act"></i>act</span>
+        <span><i class="s-screen"></i>wait for screen</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th></th><th class="num">Classic</th><th class="num">Yours</th></tr></thead>
+          <tbody id="detail-table"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="bench">
+      <div class="bench-head"><h3>what each switch buys</h3><span class="caption">Starting from classic, switches are turned on one at a time, top to bottom, and stay on.</span></div>
+      <div class="grid-2">
+        <div>
+          <p class="group-title" style="margin-bottom: 10px;">Time per task</p>
+          <div class="bars" id="wf-time"></div>
+        </div>
+        <div>
+          <p class="group-title" style="margin-bottom: 10px;">Cost per task</p>
+          <div class="bars" id="wf-cost"></div>
+        </div>
+      </div>
+      <p class="caption">The order matters. Streaming is measured here while actions are still 30-token JSON calls; with six-token lines there is much less writing left to overlap. Tree diffs do nothing until the text tree is on. Pick a slower model above and the ranking shifts.</p>
+    </div>
+
+    <details>
+      <summary>The formulas</summary>
+<pre>turns            = look points + 1          (batching on)
+                 = actions + 1              (batching off; the last turn only says "done")
+
+per turn:
+  observe        = 25 ms tree read
+                 + 60 ms screenshot capture and encode   (text tree off)
+                 + 25 ms local re-read before each later action in a batch
+  model wait     = TTFT
+  tokens/action  = 6 (line format) or 30 (JSON tool call)
+  generation     = tokens written / tokens per second
+                   streaming on: only the time the loop is idle waiting for the
+                   next line counts; lines that arrive while an action runs are free
+  act            = 10 ms per action
+  wait for screen= app response + 120 ms of quiet   (settle detection on)
+                 = 1,000 ms fixed sleep             (settle detection off)
+
+input tokens for turn i
+                 = 600 system prompt
+                 + every earlier turn's text and the model's earlier replies
+                 + this turn's screen: tree, or 15% of it as a diff, or nothing
+                 + image tokens for one screenshot  (text tree off; older ones are dropped)
+                 + 8 tokens of result per action run last turn, 30 for the task on turn 1
+
+cached tokens for turn i  (caching on, i &gt; 1)
+                 = all of turn i-1's input          (text tree on)
+                 = system prompt + turns up to i-2  (screenshots: dropping the old
+                                                     image changes the prefix)
+
+cost             = (input - cached) x input price + cached x cached price
+                 + output x output price            all per million tokens</pre>
+    </details>
+
+    <p class="note"><b>Cross-check.</b> The repository's <code>wingsuit demo</code> runs the real loop code against a fake desktop and a fake model, with these same default timings. It printed 8.9 s over 6 turns for the classic loop and 2.4 s over 3 turns for the wingsuit loop. The simulator's defaults give <span id="xcheck"></span>. The gaps have known causes: the demo's classic run used the short line format, and the demo desktop does not add the 120 ms of quiet that the real screen watcher waits for. That demo is itself simulated. It is the only cross-check so far.</p>
+  </section>
+
+  <section id="clock">
+    <h2>Why output tokens are the clock</h2>
+    <div class="prose">
+      <p>Input tokens are read in parallel. Output tokens are written one after another. A model that writes <span id="clock-tps"></span> tokens per second needs a fixed amount of time per action, and that time depends on how many tokens the action takes to say.</p>
+      <p>A JSON tool call spends tokens on braces, quotes, key names and a call id. Wingsuit's actions are plain lines such as <code>click 12</code>. The chart uses about 30 tokens for a JSON call and about 6 for a line. Both figures are assumptions drawn from typical tool-call shapes, and you can check your own provider with a token counter.</p>
+    </div>
+    <div class="bench">
+      <div class="bench-head"><h3>generation time at the selected speed</h3><span class="caption">Follows the tokens / s field above.</span></div>
+      <div class="bars" id="clock-bars"></div>
+    </div>
+  </section>
+
+  <section id="classifier">
+    <h2>Where the classifier fits in the budget</h2>
+    <div class="prose">
+      <p>Wingsuit checks every action before it runs. The first tier is a set of local rules that cost nothing and take microseconds. Only actions the rules cannot settle go to a decision model, which returns probabilities for declared options and writes no text.</p>
+      <p>These models bill input tokens only. A gate check is about 150 tokens of context and questions (assumption). At that size, a thousand checks cost about a cent.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Decision model</th><th class="num">Input $ / M</th><th class="num">1,000 checks</th><th>Latency</th></tr></thead>
+        <tbody id="gate-table"></tbody>
+      </table>
+    </div>
+    <div class="prose">
+      <p>In the five-action email task, the rules pass four actions outright and flag one, the click on Send. With a decision model configured, that is one extra request of roughly 100 to 250 ms for the whole task. Without one, the person is asked directly. Neither path adds a model round trip to the ordinary actions.</p>
+    </div>
+  </section>
+
+  <section id="skydive">
+    <h2>What Skydive's numbers imply</h2>
+    <div class="prose">
+      <p>OpenAI states that Skydive is over 10× faster than ChatGPT's earlier computer use, and that an OSWorld 2.1 task takes about 2 minutes where it took 11 (vendor-stated). It also states that the model receives a live video feed of the desktop and keeps seeing the screen while actions run.</p>
+      <div class="interp">
+        <p><b>Interpretation, not something OpenAI has published.</b> Three of the simulator's phases line up with what that description removes.</p>
+      </div>
+      <p><b>Observe.</b> With a continuous feed there is no request for a screenshot and no upload per turn. In the simulator this is the observe phase and part of the model wait.</p>
+      <p><b>Wait for screen.</b> A model that watches the screen can act the moment it sees the result. Wingsuit gets a local version of this from settle detection: the operating system reports when frames stop changing.</p>
+      <p><b>Model wait and generation.</b> OpenAI says it rebuilt its inference stack for real-time streaming. That is the TTFT and tokens-per-second fields. Wingsuit cannot change a provider's stack. It can pick a fast host and write fewer tokens.</p>
+      <p><b>What wingsuit cannot copy.</b> Feeding video into the model, and having the model understand elapsed time, needs a model trained for it. No public API offers that for desktop control today. Wingsuit's substitute is to avoid turns: batching and local re-checks mean the model is consulted only when the screen holds a real surprise.</p>
+    </div>
+  </section>
+
+  <section id="limits">
+    <h2>Limits of this page</h2>
+    <div class="prose">
+      <p><b>It is arithmetic.</b> Nothing here was measured against a live model. The build session had no API keys, so wingsuit has not yet been timed end to end on a real task.</p>
+      <p><b>Real tasks go wrong.</b> Models click the wrong thing, pages load slowly, and a batch gets cut short when its target disappears. Each of those adds turns. The simulator assumes a model that is right every time.</p>
+      <p><b>Speed figures vary.</b> Tokens per second and TTFT depend on load, region, prompt size and settings. Third-party figures are snapshots. Measure your own before trusting a ranking.</p>
+      <p><b>Caching has a floor.</b> Providers only cache prefixes above a minimum size, and that minimum depends on the model. A 600-token system prompt may be below it, in which case the first turns see no cached tokens.</p>
+      <p><b>Cancelled streams hide usage.</b> When wingsuit has the lines it needs, it closes the connection. Some providers report output tokens only at the end of a stream, so the trace can undercount them.</p>
+    </div>
+    <ul class="sources">
+      <li><b>Sources</b></li>
+      <li><a href="https://openai.com/index/meet-skydive/">OpenAI: Meet Skydive</a> (speed claims, live video feed)</li>
+      <li><a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic pricing</a> (Claude Haiku 5.5 prices, image token formula)</li>
+      <li><a href="https://developers.openai.com/api/docs/pricing">OpenAI API pricing</a> (gpt-6-luna, gpt-6.1-terra)</li>
+      <li><a href="https://aistudio.google.com/docs/pricing">Google AI Studio pricing</a> (Gemini 3.5 Flash-Lite, Gemini Decision 2)</li>
+      <li><a href="https://inference-docs.cerebras.ai/models/overview">Cerebras model overview</a> (qwen-3.8-27b price and speed)</li>
+      <li><a href="https://artificialanalysis.ai/">Artificial Analysis</a> (third-party output speed and first-token figures)</li>
+      <li><a href="https://aistudio.google.com/docs/decisions-api">Gemini Decisions API</a></li>
+      <li><a href="https://docs.typesafe.ai/models">TypeSafe AI: Jev models and pricing</a></li>
+    </ul>
+  </section>
+
+  <footer>Wingsuit is an independent open-source project. It is not affiliated with OpenAI. Prices and speeds were read from the linked pages in December 2026 and will change.</footer>
+</div>
+
+<script>
+// ---------- Model: pure functions, no DOM ----------
+var K = {
+  sys: 600, task: 30, treeRead: 25, shot: 60, act: 10, fixedSleep: 1000, quiet: 120,
+  lineTok: 6, jsonTok: 30, resultTok: 8, diffFrac: 0.15
+};
+var ORDER = ['tree', 'batch', 'stream', 'settle', 'lines', 'cache', 'diff'];
+
+function allSwitches(on) {
+  var s = {};
+  ORDER.forEach(function (k) { s[k] = on; });
+  return s;
+}
+
+// How many actions each turn carries. The final 0 is the turn that only says "done".
+function groupsFor(p, s) {
+  var groups = [];
+  if (s.batch) {
+    var g = Math.max(1, Math.min(p.looks, p.actions));
+    var base = Math.floor(p.actions / g), extra = p.actions % g;
+    for (var i = 0; i < g; i++) groups.push(base + (i < extra ? 1 : 0));
+  } else {
+    for (var j = 0; j < p.actions; j++) groups.push(1);
+  }
+  groups.push(0);
+  return groups;
+}
+
+function simulate(p, s) {
+  var tokPer = s.lines ? K.lineTok : K.jsonTok;
+  var lineMs = tokPer / Math.max(p.tps, 0.001) * 1000;
+  var settle = s.settle ? p.ui + K.quiet : K.fixedSleep;
+  var groups = groupsFor(p, s);
+  var t = { observe: 0, wait: 0, gen: 0, act: 0, screen: 0 };
+  var input = 0, cached = 0, output = 0;
+  var texts = [], outs = [], inputs = [];
+
+  groups.forEach(function (n, i) {
+    var lines = n === 0 ? 1 : n;
+    var out = lines * tokPer;
+    // time
+    t.observe += K.treeRead + (s.tree ? 0 : K.shot);
+    if (s.batch && n > 1) t.observe += (n - 1) * K.treeRead;
+    t.wait += p.ttft;
+    if (n === 0 || !s.stream) {
+      t.gen += lines * lineMs;
+    } else {
+      // Lines keep arriving while actions run. Count only idle time.
+      var clock = 0, idle = 0;
+      for (var k = 1; k <= n; k++) {
+        var arrive = k * lineMs;
+        if (arrive > clock) { idle += arrive - clock; clock = arrive; }
+        if (k > 1 && s.batch) clock += K.treeRead;
+        clock += K.act + settle;
+      }
+      t.gen += idle;
+    }
+    t.act += n * K.act;
+    t.screen += n * settle;
+
+    // tokens
+    var screenText = s.tree ? (i === 0 || !s.diff ? p.tree : p.tree * K.diffFrac) : 0;
+    var text = (i === 0 ? K.task : groups[i - 1] * K.resultTok) + screenText;
+    var history = 0;
+    for (var h = 0; h < i; h++) history += texts[h] + outs[h];
+    var turnInput = K.sys + history + text + (s.tree ? 0 : p.img);
+    var turnCached = 0;
+    if (s.cache && i > 0) {
+      if (s.tree) {
+        turnCached = inputs[i - 1];
+      } else {
+        turnCached = K.sys;
+        for (var c = 0; c <= i - 2; c++) turnCached += texts[c] + outs[c];
+      }
+    }
+    texts.push(text); outs.push(out); inputs.push(turnInput);
+    input += turnInput; cached += turnCached; output += out;
+  });
+
+  var ms = t.observe + t.wait + t.gen + t.act + t.screen;
+  var pCache = (p.pCache === null || isNaN(p.pCache)) ? p.pIn : p.pCache;
+  var cost = ((input - cached) * p.pIn + cached * pCache + output * p.pOut) / 1e6;
+  return {
+    turns: groups.length, ms: ms, parts: t, input: Math.round(input), cached: Math.round(cached),
+    output: Math.round(output), cost: cost
+  };
+}
+
+// Classic, then each switch turned on in order and left on.
+function waterfall(p) {
+  var s = allSwitches(false);
+  var rows = [{ key: 'classic', result: simulate(p, s) }];
+  ORDER.forEach(function (k) {
+    s[k] = true;
+    var copy = {};
+    ORDER.forEach(function (x) { copy[x] = s[x]; });
+    rows.push({ key: k, result: simulate(p, copy) });
+  });
+  return rows;
+}
+
+var DEFAULTS = { actions: 5, looks: 2, tree: 250, ui: 120, ttft: 450, tps: 150, pIn: 0.10, pCache: 0.01, pOut: 0.50, img: 1334 };
+
+if (typeof module !== 'undefined') {
+  module.exports = { simulate: simulate, waterfall: waterfall, allSwitches: allSwitches, DEFAULTS: DEFAULTS, K: K };
+}
+
+// ---------- Page ----------
+var PRESETS = [
+  { id: 'demo', name: 'Demo oracle: simulated speed, Claude Haiku 5.5 prices',
+    ttft: 450, tps: 150, pIn: 0.10, pCache: 0.01, pOut: 0.50, img: 1334,
+    tags: { ttft: 'simulated', tps: 'simulated', price: 'vendor-stated', img: 'vendor formula' },
+    note: 'Speed here is the made-up model that <code>wingsuit demo</code> uses: 450 ms to first token and 150 tokens per second. Prices are Anthropic\'s for Claude Haiku 5.5 (vendor-stated).' },
+  { id: 'haiku', name: 'claude-haiku-5-5',
+    ttft: 450, tps: 228, pIn: 0.10, pCache: 0.01, pOut: 0.50, img: 1334,
+    tags: { ttft: 'assumption, edit me', tps: 'third-party (AA, low effort)', price: 'vendor-stated', img: 'vendor formula' },
+    note: 'Prices are vendor-stated for prompts up to 100k tokens. Output speed is from Artificial Analysis at low effort. Artificial Analysis lists 9.43 s to the first answer token, but that figure includes thinking time. Wingsuit turns thinking off, so it is not used here and TTFT is an assumption. Image tokens are ceil(1280/28) × ceil(800/28) = 1,334.' },
+  { id: 'luna', name: 'gpt-6-luna',
+    ttft: 1700, tps: 116, pIn: 0.10, pCache: 0.01, pOut: 0.50, img: 1200,
+    tags: { ttft: 'third-party (AA)', tps: 'third-party (AA)', price: 'vendor-stated', img: 'assumption, edit me' },
+    note: 'Prices are vendor-stated. Speed and TTFT are Artificial Analysis figures for the non-reasoning configuration. Image tokens are an assumption: OpenAI prices 1280×800 as 1,000 patches times a per-model multiplier, and the multiplier for this model is not published. 1.2 is the multiplier listed for other current models.' },
+  { id: 'terra', name: 'gpt-6.1-terra (the model behind Skydive)',
+    ttft: 2150, tps: 60, pIn: 1.00, pCache: 0.05, pOut: 5.00, img: 1200,
+    tags: { ttft: 'third-party (AA)', tps: 'third-party (AA)', price: 'vendor-stated', img: 'assumption, edit me' },
+    note: 'Prices are vendor-stated. Speed and TTFT are Artificial Analysis figures for the public API in its non-reasoning configuration. They say nothing about the speed of the private stack Skydive runs on. Image tokens are an assumption, as for gpt-6-luna.' },
+  { id: 'flashlite', name: 'gemini-3.5-flash-lite',
+    ttft: 450, tps: 327, pIn: 0.30, pCache: 0.03, pOut: 2.50, img: 1120,
+    tags: { ttft: 'assumption, edit me', tps: 'third-party (AA)', price: 'vendor-stated', img: 'vendor-stated default' },
+    note: 'Prices and the 1,120-token default image size are vendor-stated. Output speed is from Artificial Analysis. Its first-answer-token figure for this model (4.68 s) includes thinking time, so it is not used and TTFT is an assumption.' },
+  { id: 'cerebras', name: 'qwen-3.8-27b on Cerebras',
+    ttft: 450, tps: 1850, pIn: 0.99, pCache: 0.99, pOut: 1.49, img: 1334,
+    tags: { ttft: 'assumption, edit me', tps: 'host-stated', price: 'vendor-stated', cache: 'not published; set to input price', img: 'assumption, edit me' },
+    note: 'Prices and the roughly 1,850 tokens per second are stated by Cerebras. No cached-input price is published, so the cached field is set equal to the input price and the caching switch saves nothing. No TTFT or image token cost is published either. Both are assumptions.' }
+];
+
+var SWITCHES = [
+  { key: 'tree', title: 'Text tree', text: 'Send the screen as a list of elements from the accessibility tree instead of a screenshot every turn.' },
+  { key: 'batch', title: 'Batching', text: 'One reply carries every action up to the next look point. Turns drop from actions + 1 to look points + 1.' },
+  { key: 'stream', title: 'Streamed execution', text: 'Each action runs when its line arrives, while the model is still writing the next one.' },
+  { key: 'settle', title: 'Settle detection', text: 'Wait for the app to respond plus 120 ms of quiet, instead of a fixed 1,000 ms sleep.' },
+  { key: 'lines', title: 'Line format', text: 'About 6 output tokens per action as a plain line, instead of about 30 as a JSON tool call.' },
+  { key: 'cache', title: 'Prompt caching', text: 'Earlier turns are billed at the cached input price.' },
+  { key: 'diff', title: 'Tree diffs', text: 'After the first turn, send only what changed: about 15% of the tree. Needs the text tree.' }
+];
+var WF_LABELS = { classic: 'Classic', tree: '+ text tree', batch: '+ batching', stream: '+ streamed execution',
+  settle: '+ settle detection', lines: '+ line format', cache: '+ prompt caching', diff: '+ tree diffs' };
+var SEGMENTS = [['observe', 's-observe', 'observe'], ['wait', 's-wait', 'model wait'], ['gen', 's-gen', 'generation'],
+  ['act', 's-act', 'act'], ['screen', 's-screen', 'wait for screen']];
+
+var state = allSwitches(true);
+
+function $(id) { return document.getElementById(id); }
+function fmtMs(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : Math.round(ms) + ' ms'; }
+function fmtCost(c) {
+  if (c === 0) return '$0';
+  if (c >= 1) return '$' + c.toFixed(2);
+  if (c >= 0.01) return '$' + c.toFixed(3);
+  if (c >= 0.001) return '$' + c.toFixed(4);
+  return '$' + c.toFixed(5);
+}
+function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
+function fmtRatio(a, b) {
+  if (b <= 0) return '';
+  var r = a / b;
+  return r >= 10 ? r.toFixed(0) + '×' : r.toFixed(1) + '×';
+}
+function num(id, fallback, min) {
+  var v = parseFloat($(id).value);
+  if (isNaN(v)) v = fallback;
+  if (min !== undefined && v < min) v = min;
+  return v;
+}
+function params() {
+  var p = {
+    actions: Math.round(num('in-actions', 5, 1)), looks: Math.round(num('in-looks', 2, 1)),
+    tree: num('in-tree', 250, 0), ui: num('in-ui', 120, 0), ttft: num('in-ttft', 450, 0),
+    tps: num('in-tps', 150, 1), pIn: num('in-pin', 0.1, 0), pCache: num('in-pcache', 0.01, 0),
+    pOut: num('in-pout', 0.5, 0), img: num('in-img', 1334, 0)
+  };
+  if (p.looks > p.actions) p.looks = p.actions;
+  return p;
+}
+
+function stackHTML(parts, scaleMax) {
+  return SEGMENTS.map(function (seg) {
+    var v = parts[seg[0]];
+    if (v <= 0) return '';
+    return '<i class="' + seg[1] + '" style="width:' + (v / scaleMax * 100).toFixed(3) + '%" title="' + seg[2] + ': ' + fmtMs(v) + '"></i>';
+  }).join('');
+}
+function niceMax(v) {
+  var steps = [0.5, 1, 2, 2.5, 5, 10];
+  var pow = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+  for (var i = 0; i < steps.length; i++) { if (steps[i] * pow >= v) return steps[i] * pow; }
+  return 10 * pow;
+}
+function axisHTML(maxMs) {
+  var out = '';
+  for (var i = 0; i <= 4; i++) {
+    out += '<span style="left:' + (i * 25) + '%">' + fmtMs(maxMs * i / 4) + '</span>';
+  }
+  return out;
+}
+
+function renderAnatomy() {
+  var d = DEFAULTS;
+  var rows = [
+    ['s-observe', 'Capture and encode', K.treeRead + K.shot, 'Take the screenshot and turn it into a JPEG to send.'],
+    ['s-wait', 'Wait for the first token', d.ttft, 'Upload the request, then wait while the model reads it. This is TTFT.'],
+    ['s-gen', 'Generate the action', K.jsonTok / d.tps * 1000, 'The model writes one tool call: 30 tokens at 150 tokens per second.'],
+    ['s-act', 'Execute', K.act, 'Post the click or the keystrokes to the operating system.'],
+    ['s-screen', 'Fixed sleep', K.fixedSleep, 'Sleep a set time and hope the app has finished reacting.']
+  ];
+  var total = rows.reduce(function (a, r) { return a + r[2]; }, 0);
+  var max = niceMax(total);
+  $('anatomy-bar').innerHTML = rows.map(function (r) {
+    return '<i class="' + r[0] + '" style="width:' + (r[2] / max * 100).toFixed(3) + '%" title="' + r[1] + ': ' + fmtMs(r[2]) + '"></i>';
+  }).join('');
+  $('anatomy-total').textContent = fmtMs(total);
+  $('anatomy-axis').innerHTML = axisHTML(max);
+  $('anatomy-table').innerHTML = rows.map(function (r) {
+    return '<tr><td><span class="legend"><span><i class="' + r[0] + '"></i>' + r[1] + '</span></span></td><td class="num">' +
+      fmtMs(r[2]) + '</td><td>' + r[3] + '</td></tr>';
+  }).join('');
+}
+
+function renderSwitches() {
+  $('switches').innerHTML = SWITCHES.map(function (sw) {
+    return '<label class="switch' + (state[sw.key] ? ' on' : '') + '" for="sw-' + sw.key + '">' +
+      '<input type="checkbox" id="sw-' + sw.key + '"' + (state[sw.key] ? ' checked' : '') + '>' +
+      '<b>' + sw.title + '</b><span>' + sw.text + '</span></label>';
+  }).join('');
+  SWITCHES.forEach(function (sw) {
+    $('sw-' + sw.key).addEventListener('change', function (e) {
+      state[sw.key] = e.target.checked;
+      e.target.parentNode.classList.toggle('on', e.target.checked);
+      render();
+    });
+  });
+}
+
+function barRows(rows, getValue, format, maxValue) {
+  var prev = null;
+  return rows.map(function (row, i) {
+    var v = getValue(row.result);
+    var cls = i === 0 ? 'classic' : (i === rows.length - 1 ? '' : 'mid');
+    var delta = '';
+    if (prev !== null) {
+      var change = prev > 0 ? (v - prev) / prev * 100 : 0;
+      delta = Math.abs(change) < 0.5 ? 'no change at this step' : (change < 0 ? '−' : '+') + Math.abs(change).toFixed(0) + '% from the row above';
+    }
+    prev = v;
+    return '<div class="bar-row"><span class="lab">' + WF_LABELS[row.key] + '</span>' +
+      '<div class="bar-track"><div class="bar-fill ' + cls + '" style="width:' + (maxValue > 0 ? v / maxValue * 100 : 0).toFixed(2) + '%"></div></div>' +
+      '<span class="val">' + format(v) + '</span>' + (delta ? '<span class="delta">' + delta + '</span>' : '') + '</div>';
+  }).join('');
+}
+
+function render() {
+  var p = params();
+  var classic = simulate(p, allSwitches(false));
+  var now = simulate(p, state);
+  var onCount = ORDER.filter(function (k) { return state[k]; }).length;
+
+  var chip = $('state-chip');
+  chip.className = 'chip ' + (onCount === 0 ? 'drag' : 'air');
+  chip.textContent = onCount === 7 ? 'wingsuit: all 7 on' : (onCount === 0 ? 'classic: all off' : onCount + ' of 7 switches on');
+
+  $('out-time-classic').textContent = fmtMs(classic.ms);
+  $('out-time-now').textContent = fmtMs(now.ms);
+  $('out-time-ratio').textContent = now.ms < classic.ms ? fmtRatio(classic.ms, now.ms) + ' faster than classic'
+    : (now.ms === classic.ms ? 'same as classic' : fmtRatio(now.ms, classic.ms) + ' slower than classic');
+  $('out-cost-classic').textContent = fmtCost(classic.cost);
+  $('out-cost-now').textContent = fmtCost(now.cost);
+  $('out-cost-ratio').textContent = now.cost < classic.cost ? fmtRatio(classic.cost, now.cost) + ' cheaper than classic'
+    : (now.cost === classic.cost ? 'same as classic' : fmtRatio(now.cost, classic.cost) + ' dearer than classic');
+
+  var max = niceMax(Math.max(classic.ms, now.ms));
+  $('bar-classic').innerHTML = stackHTML(classic.parts, max);
+  $('bar-now').innerHTML = stackHTML(now.parts, max);
+  $('bar-classic').setAttribute('aria-label', 'Classic loop, ' + fmtMs(classic.ms));
+  $('bar-now').setAttribute('aria-label', 'Your settings, ' + fmtMs(now.ms));
+  $('tot-classic').textContent = fmtMs(classic.ms);
+  $('tot-now').textContent = fmtMs(now.ms);
+  $('bar-axis').innerHTML = axisHTML(max);
+
+  var lines = [['Turns (model round trips)', classic.turns, now.turns, fmtInt]];
+  SEGMENTS.forEach(function (seg) {
+    lines.push([seg[2].charAt(0).toUpperCase() + seg[2].slice(1), classic.parts[seg[0]], now.parts[seg[0]], fmtMs]);
+  });
+  lines.push(['Input tokens', classic.input, now.input, fmtInt]);
+  lines.push(['of which cached', classic.cached, now.cached, fmtInt]);
+  lines.push(['Output tokens', classic.output, now.output, fmtInt]);
+  lines.push(['Tasks per dollar', classic.cost > 0 ? 1 / classic.cost : 0, now.cost > 0 ? 1 / now.cost : 0, fmtInt]);
+  $('detail-table').innerHTML = lines.map(function (l) {
+    return '<tr><td>' + l[0] + '</td><td class="num">' + l[3](l[1]) + '</td><td class="num">' + l[3](l[2]) + '</td></tr>';
+  }).join('');
+
+  var wf = waterfall(p);
+  var maxMs = Math.max.apply(null, wf.map(function (r) { return r.result.ms; }));
+  var maxCost = Math.max.apply(null, wf.map(function (r) { return r.result.cost; }));
+  $('wf-time').innerHTML = barRows(wf, function (r) { return r.ms; }, fmtMs, maxMs);
+  $('wf-cost').innerHTML = barRows(wf, function (r) { return r.cost; }, fmtCost, maxCost);
+
+  // Section 3
+  $('clock-tps').textContent = fmtInt(p.tps);
+  var clock = [
+    ['1 action, JSON tool call', K.jsonTok, 'classic'], ['1 action, line', K.lineTok, ''],
+    ['5 actions, JSON tool calls', 5 * K.jsonTok, 'classic'], ['5 actions, lines', 5 * K.lineTok, '']
+  ];
+  var clockMax = 5 * K.jsonTok / p.tps * 1000;
+  $('clock-bars').innerHTML = clock.map(function (c) {
+    var ms = c[1] / p.tps * 1000;
+    return '<div class="bar-row"><span class="lab">' + c[0] + ' (' + c[1] + ' tokens)</span><div class="bar-track"><div class="bar-fill ' + c[2] +
+      '" style="width:' + (ms / clockMax * 100).toFixed(2) + '%"></div></div><span class="val">' + fmtMs(ms) + '</span></div>';
+  }).join('');
+}
+
+function renderStatic() {
+  var d = DEFAULTS;
+  var c = simulate(d, allSwitches(false)), w = simulate(d, allSwitches(true));
+  $('xcheck').textContent = fmtMs(c.ms) + ' over ' + c.turns + ' turns and ' + fmtMs(w.ms) + ' over ' + w.turns + ' turns';
+  var checks = 1000, tok = 150;
+  var gates = [
+    ['Tier 1: local rules', null, 'Microseconds. No network.'],
+    ['Gemini Decision 2', 0.10, 'No figure published. Google states it is lower than Decision 1, whose launch post gave 150 to 250 ms end to end (vendor-stated).'],
+    ['Jev (TypeSafe AI)', 0.042, '97 ms mean round trip in one vendor cookbook run (vendor-stated, Jev 1.14).']
+  ];
+  $('gate-table').innerHTML = gates.map(function (g) {
+    var price = g[1] === null ? 'free' : '$' + g[1].toFixed(3);
+    var total = g[1] === null ? '$0' : fmtCost(checks * tok * g[1] / 1e6);
+    return '<tr><td>' + g[0] + '</td><td class="num">' + price + '</td><td class="num">' + total + '</td><td>' + g[2] + '</td></tr>';
+  }).join('');
+}
+
+function applyPreset(id) {
+  var preset = PRESETS.filter(function (x) { return x.id === id; })[0];
+  if (!preset) return;
+  $('in-ttft').value = preset.ttft; $('in-tps').value = preset.tps;
+  $('in-pin').value = preset.pIn.toFixed(2); $('in-pcache').value = preset.pCache.toFixed(2);
+  $('in-pout').value = preset.pOut.toFixed(2); $('in-img').value = preset.img;
+  function tag(el, text) {
+    $(el).textContent = text;
+    $(el).className = 'tag' + (/assumption|not published|simulated/.test(text) ? ' warn' : '');
+  }
+  tag('tag-ttft', preset.tags.ttft); tag('tag-tps', preset.tags.tps);
+  tag('tag-pin', preset.tags.price); tag('tag-pcache', preset.tags.cache || preset.tags.price);
+  tag('tag-pout', preset.tags.price); tag('tag-img', preset.tags.img);
+  $('preset-note').innerHTML = '<b>About these numbers.</b> ' + preset.note;
+  render();
+}
+
+function init() {
+  $('in-preset').innerHTML = PRESETS.map(function (x) { return '<option value="' + x.id + '">' + x.name + '</option>'; }).join('');
+  $('in-preset').addEventListener('change', function (e) { applyPreset(e.target.value); });
+  ['in-actions', 'in-looks', 'in-tree', 'in-ui', 'in-ttft', 'in-tps', 'in-pin', 'in-pcache', 'in-pout', 'in-img'].forEach(function (id) {
+    $(id).addEventListener('input', render);
+  });
+  $('btn-classic').addEventListener('click', function () { state = allSwitches(false); renderSwitches(); render(); });
+  $('btn-wingsuit').addEventListener('click', function () { state = allSwitches(true); renderSwitches(); render(); });
+  renderAnatomy();
+  renderSwitches();
+  renderStatic();
+  applyPreset('demo');
+}
+
+if (typeof document !== 'undefined') init();
+</script>

@@ -1,0 +1,308 @@
+import Foundation
+
+public struct PilotConfig: Sendable {
+    public var maxTurns = 30
+    /// How many actions one model reply may run before the agent looks again.
+    /// 1 reproduces the classic "one action per screenshot" loop.
+    public var maxActionsPerTurn = 8
+    public var imagePolicy: ImagePolicy = .auto
+    public var settleTimeout = 1.5
+    /// How long the person must be idle before the agent resumes.
+    public var humanQuietSeconds = 1.0
+    public var useFastPath = true
+    public init() {}
+}
+
+public enum RunOutcome: Equatable, Sendable {
+    case done(String)
+    case asked(String)
+    case stopped
+    case failed(String)
+}
+
+public enum PilotEvent: Sendable {
+    case turn(Int)
+    case observed(elements: Int, image: Bool, ms: Double)
+    case note(String)
+    case action(Action)
+    case result(String)
+    case confirm(Action, String)
+    case blocked(Action, String)
+    case paused
+    case resumed
+    case said(String)
+}
+
+public struct RunResult: Sendable {
+    public var outcome: RunOutcome
+    public var turns: Int
+    public var actions: Int
+    public var wallMs: Double
+}
+
+/// The loop. One turn is:
+///
+///     observe -> model starts streaming -> for each finished line:
+///         check it still makes sense -> gate -> act -> wait for the screen to settle
+///
+/// The three ideas that make it fast all live in this file:
+///   1. Lines run as they arrive, so acting overlaps with the model writing.
+///   2. One reply can carry many actions, so most model round trips disappear.
+///   3. Between actions the screen is re-read locally (no model) to check the
+///      next line still has its target. Only a real surprise costs a new turn.
+public final class Pilot {
+    public let env: Environment
+    public let planner: Planner
+    public var gate: Gate
+    public let trace: Trace
+    public let interrupt: Interrupt
+    public var config: PilotConfig
+    public var onEvent: (PilotEvent) -> Void = { _ in }
+    /// Called for actions the gate wants approved. Return true to proceed.
+    public var confirm: (Action, String) async -> Bool = { _, _ in false }
+
+    public init(
+        env: Environment, planner: Planner, gate: Gate = Gate(), trace: Trace = Trace(),
+        interrupt: Interrupt = Interrupt(), config: PilotConfig = PilotConfig()
+    ) {
+        self.env = env; self.planner = planner; self.gate = gate; self.trace = trace
+        self.interrupt = interrupt; self.config = config
+    }
+
+    struct TurnState {
+        var task: String
+        /// The freshest local view of the screen. Starts as what the model saw.
+        var current: Observation
+        var modalAtStart: Bool
+        /// The screen changed since `current` was read.
+        var dirty = false
+        var consumed = ""
+        var ran = 0
+        var results: [String] = []
+        var outcome: RunOutcome?
+        var wantImage = false
+        var sawAction = false
+        var planStart: Double
+    }
+
+    public func run(task: String) async -> RunResult {
+        let start = trace.now()
+        var actionsRun = 0
+        var turns = 0
+        func finish(_ outcome: RunOutcome) -> RunResult {
+            RunResult(outcome: outcome, turns: turns, actions: actionsRun, wallMs: trace.now() - start)
+        }
+
+        // Fast path: no model at all for commands a rule can settle.
+        if config.useFastPath, let actions = FastPath.match(task) {
+            let blank = Observation(app: "", window: "", elements: [])
+            var failed = false
+            for action in actions {
+                if case .done(let summary) = action {
+                    return finish(.done(summary))
+                }
+                do {
+                    onEvent(.action(action))
+                    _ = try await trace.measure("act", note: action.line) { try await env.perform(action, in: blank) }
+                    actionsRun += 1
+                } catch {
+                    failed = true
+                    break
+                }
+            }
+            if !failed { return finish(.done("")) }
+            // The rule guessed wrong ("open the pod bay doors"). Let the model handle it.
+        }
+
+        var messages: [ChatMessage] = []
+        var previous: Observation?
+        var results: [String] = []
+        var wantImage = false
+        var emptyTurns = 0
+
+        for turn in 1...max(config.maxTurns, 1) {
+            turns = turn
+            trace.turn = turn
+            onEvent(.turn(turn))
+            if interrupt.isStopped { return finish(.stopped) }
+            await waitForHuman()
+            if interrupt.isStopped { return finish(.stopped) }
+
+            // 1. Observe.
+            let policy: ImagePolicy = wantImage ? .always : config.imagePolicy
+            wantImage = false
+            let observeStart = trace.now()
+            let obs: Observation
+            do {
+                obs = try await env.observe(image: policy)
+            } catch {
+                return finish(.failed("could not read the screen: \(error)"))
+            }
+            trace.record("observe", from: observeStart, note: obs.image == nil ? "tree" : "tree+image")
+            onEvent(.observed(elements: obs.elements.count, image: obs.image != nil, ms: trace.now() - observeStart))
+
+            let text = previous.map { Prompt.nextTurn(results: results, previous: $0, observation: obs) }
+                ?? Prompt.firstTurn(task: task, observation: obs)
+            // Only the newest screenshot is worth its tokens.
+            if obs.image != nil { for i in messages.indices { messages[i].imageJPEG = nil } }
+            messages.append(ChatMessage(role: .user, text: text, imageJPEG: obs.image))
+            previous = obs
+
+            // 2. Plan and act, interleaved.
+            var state = TurnState(task: task, current: obs, modalAtStart: obs.hasModal, planStart: trace.now())
+            var splitter = LineSplitter()
+            var modelWait = 0.0
+            do {
+                var iterator = planner.stream(system: Prompt.system, messages: messages).makeAsyncIterator()
+                var stop = false
+                while !stop {
+                    let waitStart = trace.now()
+                    guard let chunk = try await iterator.next() else { break }
+                    modelWait += trace.now() - waitStart
+                    switch chunk {
+                    case .usage(let usage):
+                        trace.add(usage)
+                    case .text(let piece):
+                        for line in splitter.feed(piece) {
+                            if await step(line, &state) { stop = true; break }
+                        }
+                    }
+                }
+                // Leaving this scope drops the iterator, which cancels the
+                // request: tokens the agent will not use are never generated.
+                if !stop, let rest = splitter.flush() { _ = await step(rest, &state) }
+            } catch {
+                return finish(.failed("model error: \(error)"))
+            }
+            trace.recordDuration("model", ms: modelWait)
+            actionsRun += state.ran
+            messages.append(ChatMessage(role: .assistant, text: state.consumed.isEmpty ? "# (nothing)" : state.consumed))
+
+            if let outcome = state.outcome { return finish(outcome) }
+            results = state.results
+            wantImage = state.wantImage
+            if state.ran == 0 && state.results.isEmpty {
+                emptyTurns += 1
+                if emptyTurns >= 2 { return finish(.failed("the model produced no usable actions twice in a row")) }
+                results = ["No action lines were found in your reply. Reply with action lines only."]
+            } else {
+                emptyTurns = 0
+            }
+        }
+        return finish(.failed("ran out of turns (\(config.maxTurns))"))
+    }
+
+    /// Handle one line from the model. Returns true when the turn should end.
+    private func step(_ line: String, _ s: inout TurnState) async -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return false }
+        s.consumed += trimmed + "\n"
+        if trimmed.hasPrefix("#") {
+            onEvent(.note(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            return false
+        }
+        guard let action = ActionParser.parse(trimmed) else { return false }
+        if !s.sawAction {
+            s.sawAction = true
+            trace.record("first-action", from: s.planStart)
+        }
+
+        // The person always outranks the agent.
+        if interrupt.isStopped { s.outcome = .stopped; return true }
+        if interrupt.humanActive(within: config.humanQuietSeconds) {
+            s.results.append("\(action.line) -> not run: the person took control of the computer")
+            return true
+        }
+
+        switch action {
+        case .done(let summary):
+            onEvent(.action(action)); s.outcome = .done(summary); return true
+        case .ask(let question):
+            onEvent(.action(action)); s.outcome = .asked(question); return true
+        case .say(let message):
+            onEvent(.said(message)); return false
+        case .look:
+            s.wantImage = true
+            s.results.append("look -> screenshot attached below")
+            return true
+        default:
+            break
+        }
+
+        // Re-read the screen locally if an earlier action in this batch changed it.
+        if s.dirty, action.elementID != nil || action.isBlind {
+            let start = trace.now()
+            if let fresh = try? await env.observe(image: .never) { s.current = fresh }
+            trace.record("recheck", from: start)
+            s.dirty = false
+        }
+        if let id = action.elementID, s.current.element(id) == nil {
+            s.results.append("\(action.line) -> not run: element \(id) is no longer on screen")
+            return true
+        }
+        if action.isBlind, s.current.hasModal, !s.modalAtStart {
+            s.results.append("\(action.line) -> not run: a dialog appeared")
+            return true
+        }
+
+        let gateStart = trace.now()
+        let verdict = await gate.review(action, s.current, task: s.task)
+        trace.record("gate", from: gateStart)
+        switch verdict {
+        case .allow:
+            break
+        case .block(let reason):
+            onEvent(.blocked(action, reason))
+            s.results.append("\(action.line) -> blocked: \(reason)")
+            return true
+        case .confirm(let reason):
+            onEvent(.confirm(action, reason))
+            let start = trace.now()
+            let approved = await confirm(action, reason)
+            trace.record("approval", from: start)
+            if !approved {
+                s.results.append("\(action.line) -> not run: the person declined this step")
+                return true
+            }
+        }
+
+        onEvent(.action(action))
+        let actStart = trace.now()
+        do {
+            let note = try await env.perform(action, in: s.current)
+            trace.record("act", from: actStart, note: action.line)
+            s.results.append("\(action.line) -> \(note)")
+            onEvent(.result(note))
+            s.ran += 1
+        } catch {
+            trace.record("act", from: actStart, note: action.line)
+            s.results.append("\(action.line) -> failed: \(error)")
+            onEvent(.result("failed: \(error)"))
+            return true
+        }
+
+        if case .wait = action { return s.ran >= config.maxActionsPerTurn }
+        let settleStart = trace.now()
+        let settled = await env.settle(timeout: config.settleTimeout)
+        trace.record("settle", from: settleStart)
+        if settled.changed { s.dirty = true }
+        return s.ran >= config.maxActionsPerTurn
+    }
+
+    private func waitForHuman() async {
+        var paused = false
+        while interrupt.humanActive(within: config.humanQuietSeconds), !interrupt.isStopped {
+            if !paused { onEvent(.paused); paused = true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if paused { onEvent(.resumed) }
+    }
+}
+
+extension Trace {
+    /// Record time that was accumulated in pieces (waiting on the model
+    /// between lines) rather than in one continuous stretch.
+    public func recordDuration(_ name: String, ms: Double) {
+        record(name, from: now() - ms)
+    }
+}

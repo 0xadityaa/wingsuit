@@ -1,0 +1,1131 @@
+<title>Wingsuit Perception Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Wingsuit reports: shared design system.
+   Layout concept: an instrument logbook. One reading column for prose, with
+   wide "bench" panels that break out of it for anything you operate. */
+:root {
+  --paper: #f2f5f6;        /* page ground, cool grey biased toward the accent */
+  --panel: #ffffff;        /* raised working surface */
+  --sunk: #e6ecee;         /* wells, code, tracks */
+  --ink: #0f1f27;          /* text */
+  --ink-2: #48606b;        /* secondary text */
+  --ink-3: #7d939c;        /* captions, axis labels */
+  --rule: #cfdadf;         /* hairlines and borders */
+  --air: #0a86a3;          /* accent: the wingsuit path, links, live state */
+  --air-soft: #d5eef4;     /* accent wash */
+  --drag: #c2541d;         /* the slow path: classic loop, cost, warnings */
+  --drag-soft: #f8e2d6;
+  --ok: #1d7f52;
+  --ok-soft: #d9f0e4;
+  --stop: #b3263a;
+  --stop-soft: #f8dadf;
+  --hold: #8a6a00;
+  --hold-soft: #f6ebc4;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --measure: 66ch;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+    --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+    --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+    --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb;
+  --ink-3: #6d838c; --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c;
+  --drag-soft: #40241a; --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; --stop-soft: #40161d;
+  --hold: #e0bb45; --hold-soft: #3a3010; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1080px; margin: 0 auto; padding-block: 40px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+section { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.prose { max-width: var(--measure); display: flex; flex-direction: column; gap: 14px; }
+.prose p { margin: 0; }
+
+/* Type scale: 13 / 14 / 16 / 20 / 28 / 44 */
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
+h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.08; }
+h2 { font-size: 28px; line-height: 1.15; }
+h3 { font-size: 20px; line-height: 1.25; }
+.lede { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 60ch; margin: 0; }
+.kicker {
+  font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--air); margin: 0;
+}
+small, .caption { font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+a { color: var(--air); text-underline-offset: 3px; }
+code, .mono { font-family: var(--mono); font-size: 0.9em; }
+:not(pre) > code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+pre {
+  margin: 0; background: var(--sunk); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+/* Masthead shared by every report */
+.masthead { display: flex; flex-direction: column; gap: 16px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.series {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--mono); font-size: 13px; color: var(--ink-3);
+}
+.series b { color: var(--ink); font-weight: 500; }
+
+/* Bench: the one raised surface per section, for things you operate */
+.bench {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0;
+}
+.bench-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.bench-head h3 { font-size: 16px; font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.grid-2 > * { min-width: 0; }
+
+/* Controls */
+button, .btn {
+  font: 500 14px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 9px 14px; cursor: pointer;
+}
+button:hover { border-color: var(--air); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--air); outline-offset: 2px;
+}
+button.primary { background: var(--air); border-color: var(--air); color: var(--panel); }
+button[aria-pressed="true"] { background: var(--air-soft); border-color: var(--air); }
+input[type="range"] { accent-color: var(--air); width: 100%; }
+select, input[type="text"], input[type="number"] {
+  font: 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 7px 10px; max-width: 100%;
+}
+label { font-size: 14px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field output { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+
+/* Status chips: state shown in form as well as colour */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); white-space: nowrap;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.chip.hold { color: var(--hold); background: var(--hold-soft); border-color: transparent; }
+.chip.stop { color: var(--stop); background: var(--stop-soft); border-color: transparent; }
+.chip.air { color: var(--air); background: var(--air-soft); border-color: transparent; }
+.chip.drag { color: var(--drag); background: var(--drag-soft); border-color: transparent; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Provenance note: where a number came from */
+.note {
+  font-size: 14px; color: var(--ink-2); background: var(--sunk); border-radius: var(--radius);
+  padding: 12px 14px; max-width: var(--measure);
+}
+.note b { color: var(--ink); }
+
+.sources { font-size: 14px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+footer { border-top: 1px solid var(--rule); padding-top: 20px; font-size: 13px; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (max-width: 520px) { .bench { padding: 14px; } h2 { font-size: 24px; } .lede { font-size: 18px; } }
+
+/* ---------- Report 3: perception and action lab ---------- */
+textarea {
+  font: 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 7px 10px; max-width: 100%; resize: vertical;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+.bench h4 { margin: 0; font: 500 13px var(--mono); color: var(--ink-3); letter-spacing: 0.06em; text-transform: uppercase; }
+.stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+/* The fake window */
+.win { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper); overflow: hidden; min-width: 0; }
+.win-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--sunk);
+  border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-2);
+}
+.win-dots { display: flex; gap: 5px; }
+.win-dots i { display: block; width: 9px; height: 9px; border-radius: 50%; background: var(--rule); }
+.win-body { position: relative; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 336px; }
+.win-body h4 { font: 600 17px var(--display); color: var(--ink); letter-spacing: -0.01em; text-transform: none; align-self: flex-start; padding: 0 2px; }
+.win-field { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 8px; align-items: center; }
+.win-field > span { font-size: 13px; color: var(--ink-3); }
+.win-field input, .win-field select, .win-field textarea { width: 100%; min-width: 0; }
+.win-check { display: flex; align-items: center; gap: 8px; align-self: flex-start; padding: 2px 4px; color: var(--ink); }
+.win-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inbox-text { margin: 0; color: var(--ink-2); align-self: flex-start; padding: 0 2px; }
+.inbox-row { display: block; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--panel); text-decoration: none; color: var(--ink); }
+.el { border-radius: 4px; }
+.el.hl { outline: 2px solid var(--air); outline-offset: 2px; }
+.sheet {
+  position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding: 20px 14px;
+  background: color-mix(in srgb, var(--sunk) 82%, transparent);
+}
+.sheet-card {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px;
+  display: flex; flex-direction: column; gap: 12px; max-width: 290px;
+}
+.sheet-card p { margin: 0; font-weight: 500; align-self: flex-start; }
+
+/* The tree as text */
+.tree {
+  background: var(--sunk); border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 0;
+  font: 13px/1.6 var(--mono); overflow-x: auto; min-width: 0;
+}
+.tl { padding: 0 14px; white-space: pre; width: max-content; min-width: 100%; }
+.tl.head { color: var(--ink-3); }
+.tl.add { color: var(--ok); }
+.tl.chg { color: var(--hold); }
+.tl.del { color: var(--stop); }
+.tl.hl { background: var(--air-soft); color: var(--ink); }
+.tl:focus-visible { outline-offset: -2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font: 13px var(--mono); color: var(--ink-2); }
+.legend .add { color: var(--ok); } .legend .chg { color: var(--hold); } .legend .del { color: var(--stop); }
+.tally { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; color: var(--ink-2); align-items: baseline; }
+.tally b { font: 500 20px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* A 1280 x 800 screenshot cut into 28 px patches */
+.shot {
+  aspect-ratio: 1280 / 800; width: 100%; max-width: 100%; border: 1px solid var(--rule); border-radius: 4px;
+  background-color: var(--panel);
+  background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+  background-size: 100% calc(100% / 28.5714), calc(100% / 45.7143) 100%;
+  display: flex; align-items: center; justify-content: center;
+}
+.shot span { background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 6px 10px; font: 13px var(--mono); text-align: center; }
+
+/* Token bars, all on one scale (0 to 2,240) */
+.bars { display: grid; grid-template-columns: minmax(0, 10.5rem) minmax(0, 1fr) 3.4rem; gap: 7px 10px; align-items: center; font-size: 13px; }
+.bar-label { color: var(--ink-2); min-width: 0; }
+.bar-track { display: block; height: 12px; background: var(--sunk); border-radius: 3px; min-width: 0; }
+.bar-fill { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--drag); }
+.bar-fill.air { background: var(--air); }
+.bar-num { text-align: right; font-family: var(--mono); color: var(--ink); }
+
+/* Settle timeline */
+.tline { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.lane { display: flex; flex-direction: column; gap: 4px; }
+.lane-name { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font: 13px var(--mono); color: var(--ink-2); }
+.lane-name b { font-weight: 500; color: var(--ink); }
+.track { position: relative; height: 28px; background: var(--sunk); border-radius: 4px; overflow: hidden; }
+.tick { position: absolute; top: 4px; bottom: 4px; width: 2px; margin-left: -1px; background: var(--ink); }
+.tick.noise { top: 16px; background: var(--ink-3); }
+.tick.future { opacity: 0.12; }
+.fillbar { position: absolute; left: 0; top: 0; bottom: 0; box-sizing: border-box; }
+.fillbar.fixed { background: var(--drag-soft); border-right: 3px solid var(--drag); }
+.fillbar.wing { background: var(--air-soft); border-right: 3px solid var(--air); }
+.end-mark { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--ok); }
+.axis { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--ink-3); }
+.playhead { position: absolute; top: 0; bottom: 20px; width: 1px; background: var(--ink-2); pointer-events: none; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--ink-2); }
+.key i { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.key .k-change { width: 2px; height: 14px; background: var(--ink); }
+.key .k-noise { width: 2px; height: 8px; background: var(--ink-3); }
+.key .k-end { width: 0; height: 14px; border-left: 2px dashed var(--ok); }
+
+/* Ways to act */
+.routes td:first-child { font-weight: 500; white-space: nowrap; }
+.routes .rank { font: 12px var(--mono); color: var(--ink-3); display: block; }
+
+/* Action line */
+#line-in { width: 100%; font: 15px var(--mono); padding: 10px 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { font: 13px var(--mono); padding: 6px 10px; }
+dl.parsed { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+dl.parsed dt { font: 12px var(--mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; padding-top: 2px; }
+dl.parsed dd { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.duel { display: grid; grid-template-columns: max-content minmax(0, 1fr) 2.6rem; gap: 6px 10px; align-items: center; font-size: 13px; color: var(--ink-2); }
+
+@media (max-width: 520px) {
+  .bars { grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr) 3rem; }
+  .win-field { grid-template-columns: 58px minmax(0, 1fr); }
+}
+</style>
+<div class="page">
+
+<header class="masthead">
+  <p class="kicker">Perception and action</p>
+  <h1>How the agent sees a screen and touches it</h1>
+  <p class="lede">Wingsuit reads the screen as a short list of text before it looks at any pixels, and it presses controls through the operating system before it moves the mouse. Each piece below is something you can try, with the logic ported line for line from the Swift code.</p>
+  <p class="series">Wingsuit deep dive · <b>Report 3 of 4</b> · Perception and action lab</p>
+</header>
+
+<section>
+  <h2>Two ways to see a screen</h2>
+  <div class="prose">
+    <p>A computer-use agent has to turn a screen into something a language model can read. There are two sources.</p>
+    <p>The first is a screenshot. The model receives the picture cut into small squares, and every square costs input tokens. The model then has to work out where things are in the picture. That step is called <b>grounding</b>: going from "the Send button" to a pixel coordinate.</p>
+    <p>The second is the <b>accessibility tree</b>. Every Mac app already describes its windows to the operating system as a tree of elements. Each element has a role, a name, a value and an exact position. Screen readers depend on it. Wingsuit reads the same tree and sends it to the model as text. Grounding is no longer needed: the model writes <code>click 8</code>, and the agent already knows where element 8 is.</p>
+  </div>
+
+  <div class="bench">
+    <div class="bench-head">
+      <h3>One window, two readings</h3>
+      <div class="row" role="group" aria-label="How to read the window">
+        <button type="button" id="btn-view-tree" aria-pressed="true">As a tree</button>
+        <button type="button" id="btn-view-pixels" aria-pressed="false">As pixels</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="stack">
+        <div class="win" id="win-a"></div>
+        <small>A simplified mail window. It is live: edit a field and the tree changes. Point at a control to find its line.</small>
+      </div>
+      <div class="stack" id="view-tree">
+        <h4>What wingsuit sends the model</h4>
+        <div class="tree" id="tree-a" aria-label="The window as an accessibility tree"></div>
+        <small id="tree-a-count"></small>
+        <small>Format: <code>[number] role "name" = "value"</code>. Point at a line to find the control it describes.</small>
+      </div>
+      <div class="stack" id="view-pixels" hidden>
+        <h4>What a vision model receives</h4>
+        <div class="shot" role="img" aria-label="A 1280 by 800 screenshot divided into 46 by 29 patches"><span>1280 × 800 screenshot<br>46 × 29 patches of 28 px</span></div>
+        <small>Claude's documented rule is one token per 28 px patch: ⌈1280 ÷ 28⌉ × ⌈800 ÷ 28⌉ = 46 × 29 = <b class="num">1,334 tokens</b>. Other vendors use different rules, shown below. Whatever the rule, the model still has to locate each control in the picture before it can act.</small>
+      </div>
+    </div>
+
+    <div class="stack">
+      <h4>Input tokens for one look at the screen</h4>
+      <div class="bars" id="cost-bars"></div>
+      <p class="note"><b>Where these numbers come from.</b> The image rows are vendor-stated for a 1280 × 800 screenshot: Claude's patch formula, Gemini's media-resolution table (low 280, default 1,120, ultra_high 2,240) and Groq's flat 2,048 tokens per image for its hosted Qwen model. The tree row is an estimate (characters ÷ 4) for the small window above and updates as you edit it. Real app windows hold more elements than this one, so expect a bigger tree. Wingsuit stops reading at 220 elements. <code>wingsuit see</code> prints the real count for whatever is in front of you.</p>
+    </div>
+  </div>
+
+  <div class="prose">
+    <p><b>What the tree cannot see.</b> A canvas, a photo, a video, a chart, a game, the visual layout of a page, and any app that did not label its controls. For those the agent needs pixels. Wingsuit attaches a screenshot in three cases: the model asks for one by writing <code>look</code>, the tree has fewer than 5 controls (the <code>auto</code> policy treats that as a sign the app is not describing itself), or you run with <code>--image always</code>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Stable numbers, and sending only what changed</h2>
+  <div class="prose">
+    <p>Each element gets a short number the first time it is seen. The number is tied to the element's identity: its role, its name and where it sits in the tree. Reading the tree again gives the same element the same number. A number is never handed out twice.</p>
+    <p>That buys two things. One reply from the model can hold several actions, and the later ones still point at the right elements after the earlier ones have changed the screen. And from the second turn on, wingsuit can send a diff: only the lines that are new, changed or gone.</p>
+  </div>
+
+  <div class="bench">
+    <div class="bench-head">
+      <h3>Edit the window, watch the next message</h3>
+      <div class="row">
+        <button type="button" id="btn-dialog">Open a dialog</button>
+        <button type="button" id="btn-nav">Navigate away</button>
+        <button type="button" id="btn-turn" class="primary">Start the next turn</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="stack">
+        <div class="win" id="win-b"></div>
+        <small>Type in any field, tick the box, or press Discard to raise the dialog. "Start the next turn" means the model has now seen the current screen, so the diff starts again from here.</small>
+        <small id="id-count"></small>
+      </div>
+      <div class="stack">
+        <div class="row" style="justify-content: space-between">
+          <h4>Next message to the model · <span id="diff-label">Changes:</span></h4>
+          <span class="chip air" id="diff-chip">diff sent</span>
+        </div>
+        <div class="tree" id="tree-diff" aria-live="polite" aria-label="What wingsuit would send next turn"></div>
+        <div class="legend"><span class="add">+ new</span><span class="chg">~ changed</span><span class="del">- [n] gone</span></div>
+        <div class="tally">
+          <span><b id="tok-sent">0</b> tokens in this message</span>
+          <span><b id="tok-full">0</b> tokens if the whole tree were sent</span>
+        </div>
+        <small id="diff-rule"></small>
+        <h4>The whole tree right now</h4>
+        <div class="tree" id="tree-full" aria-label="The full tree"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prose">
+    <p><b>Things to try.</b> Open the dialog: three <code>+</code> lines appear and the header gains <code>dialog open</code>. Start the next turn, then close it: three <code>- [n]</code> lines. Open it again and the same three numbers come back, because the elements are the same. Navigate away: so much changed that a diff would be longer than the screen, and wingsuit sends the full tree instead.</p>
+    <p><b>Why never reusing a number matters.</b> Suppose the model writes five actions against the view it was shown, and the second one closes a panel. Before running the third, wingsuit reads the tree again on your Mac, with no model call. If element 9 is still there, <code>click 9</code> still means the same button. If it is gone, the action is dropped and the model is told. It can never land on some other control that inherited the number.</p>
+    <p><b>The exact rule.</b> A diff is used when the app is the same and the number of changed lines, doubled, is less than the element count (with a floor of 4). Token counts here are estimates, characters ÷ 4.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Knowing when the screen is done</h2>
+  <div class="prose">
+    <p>After an action, the app needs time to react. Acting again too early hits a half-drawn screen. Waiting too long wastes time on every step of every task. Waiting until the screen stops changing is called <b>settling</b>.</p>
+    <p>The common approach is a fixed sleep after each action. Wingsuit keeps a ScreenCaptureKit stream open for the whole session. For every frame, macOS reports whether the content changed or stayed idle, and which regions changed. Those regions are called <b>dirty rectangles</b>. Wingsuit moves on once no significant change has arrived for 120 ms.</p>
+  </div>
+
+  <div class="bench">
+    <div class="bench-head">
+      <h3>One click, two ways to wait</h3>
+      <button type="button" id="btn-play" class="primary">Click Send and replay</button>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="ui-ms">How long the app takes to finish reacting</label>
+        <input type="range" id="ui-ms" min="50" max="1500" step="10" value="180">
+        <output id="ui-ms-out" for="ui-ms">180 ms</output>
+      </div>
+      <label class="row" for="caret-noise"><input type="checkbox" id="caret-noise"> Add a blinking text caret (tiny repaints about twice a second)</label>
+    </div>
+    <div class="tline" id="timeline">
+      <div class="lane">
+        <div class="lane-name"><b>Change events from the screen stream</b><span>one tick per changed frame, 30 per second</span></div>
+        <div class="track" id="track-events"></div>
+      </div>
+      <div class="lane">
+        <div class="lane-name"><b>Fixed sleep</b><span id="fixed-when"></span></div>
+        <div class="track" id="track-fixed"><i class="fillbar fixed" id="fill-fixed"></i><i class="end-mark"></i></div>
+      </div>
+      <div class="lane">
+        <div class="lane-name"><b>Wingsuit: still for 120 ms</b><span id="wing-when"></span></div>
+        <div class="track" id="track-wing"><i class="fillbar wing" id="fill-wing"></i><i class="end-mark"></i></div>
+      </div>
+      <div class="axis" aria-hidden="true"><span>0</span><span>400</span><span>800</span><span>1,200</span><span>1,600 ms</span></div>
+      <i class="playhead" id="playhead" hidden></i>
+    </div>
+    <div class="key"><span><i class="k-change"></i>screen changed</span><span><i class="k-noise"></i>change too small to count</span><span><i class="k-end"></i>app finished reacting</span></div>
+    <p class="note" id="settle-result" aria-live="polite"></p>
+    <small>This timeline is a model of the rule, driven by the slider. It is here to show the logic. It is not a recording of a real app.</small>
+  </div>
+
+  <div class="prose">
+    <p><b>The rule in full.</b> Wingsuit notes the stream's change count just before it posts the action, then checks every 12 ms. If nothing has changed at all after 120 ms, it moves on and reports "no change". If something changed, it waits for 120 ms of stillness. It gives up at 1,500 ms either way.</p>
+    <p><b>Small changes do not count.</b> A blinking caret or a ticking clock repaints a few hundred pixels. A frame whose dirty rectangles cover less than 0.04% of the screen is ignored, so the 120 ms clock is not restarted by it. A video or a spinner that never stops is larger than that, which is what the 1,500 ms cap is for.</p>
+    <p><b>Without Screen Recording permission</b> there is no stream. Wingsuit then reads the accessibility tree every 70 ms and moves on when two reads in a row match.</p>
+    <p><b>How this relates to Skydive.</b> OpenAI says Skydive "sends a live video feed of the entire desktop" to its model. Wingsuit keeps the same kind of feed, but on your Mac. It is used for timing, and to have a screenshot already in memory when one is needed. Frames go to a model only when the tree is not enough.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Four ways to act, cheapest first</h2>
+  <div class="prose">
+    <p>Wingsuit has two accessibility routes that ask the app to do the thing, and two synthetic routes that post the same low-level events a real mouse and keyboard produce. It tries the accessibility route first and falls back when the app refuses.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head">
+      <h3>What gets sent for each route</h3>
+      <div class="field">
+        <label for="char-count">Characters to enter</label>
+        <input type="number" id="char-count" min="1" max="2000" value="30">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="routes">
+        <thead><tr><th>Route</th><th>Used for</th><th>What is sent</th><th>Cursor moves</th><th>When it does not work</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="rank">1 · accessibility</span>Press</td>
+            <td><code>click 12</code> on a button, link, checkbox, tab, menu item or popup</td>
+            <td>One call: "this control was pressed"</td>
+            <td>No</td>
+            <td>The control does not support a press, or it is a right-click or double-click. Wingsuit then uses a synthetic click.</td>
+          </tr>
+          <tr>
+            <td><span class="rank">2 · accessibility</span>Set value</td>
+            <td><code>fill 7 "…"</code> for <span id="chars-echo">30</span> characters</td>
+            <td>One call that writes the whole value, then one read to check it stuck</td>
+            <td>No</td>
+            <td>The field ignores a direct write. This is common in web inputs. <span id="fallback-events"></span></td>
+          </tr>
+          <tr>
+            <td><span class="rank">3 · synthetic</span>Click</td>
+            <td>Anything with a position, including <code>click @640,400</code></td>
+            <td>3 events: move, button down, button up</td>
+            <td>Yes</td>
+            <td>The target moved between reading the screen and clicking. The local re-read before each targeted action keeps that window short.</td>
+          </tr>
+          <tr>
+            <td><span class="rank">4 · synthetic</span>Type</td>
+            <td><code>type "…"</code> into whatever has focus</td>
+            <td id="type-events"></td>
+            <td>No</td>
+            <td>Focus is somewhere unexpected. A batch of typing stops if a dialog appears.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <small>Typing sends Unicode text inside the key event, up to 20 UTF-16 units per event pair, so it works on any keyboard layout and for characters that have no key. Counts here are counts of calls and events, taken from the code. No timings are claimed, because none have been measured yet.</small>
+  </div>
+  <div class="prose">
+    <p><b>Telling the agent from the person.</b> Every synthetic event carries a tag in its user-data field: <code>0x57494E47</code>, the letters "WING" in ASCII. A separate listener, the watchdog, hears all mouse and keyboard input system-wide. An event with the tag is the agent. An event without it is you, and the agent stops what it is doing until you have been idle for a second.</p>
+  </div>
+</section>
+
+<section>
+  <h2>One action, one line</h2>
+  <div class="prose">
+    <p>The model does not call tools through a JSON interface. It writes plain lines of text, one action per line, and each line runs the moment it is complete, while the model is still writing the next one. Output tokens are the slowest part of every turn, since they are generated one after another. A shorter action format is less to wait for.</p>
+  </div>
+  <div class="bench">
+    <div class="bench-head"><h3>Type a line, see how wingsuit reads it</h3><span class="chip ok" id="parse-status">action</span></div>
+    <div class="field">
+      <label for="line-in">Action line</label>
+      <input type="text" id="line-in" value="fill 7 &quot;sam@example.com&quot;" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="chips" aria-label="Examples">
+      <button type="button" data-line="click 12">click 12</button>
+      <button type="button" data-line="fill 7 &quot;sam@example.com&quot;">fill 7 "sam@example.com"</button>
+      <button type="button" data-line="key cmd+t">key cmd+t</button>
+      <button type="button" data-line="scroll 4 down 5">scroll 4 down 5</button>
+      <button type="button" data-line="click @640,400 double">click @640,400 double</button>
+      <button type="button" data-line="done &quot;Sent&quot;">done "Sent"</button>
+      <button type="button" data-line="# the form is ready, sending now"># a note</button>
+      <button type="button" data-line="I will now click the Send button.">prose</button>
+    </div>
+    <div class="grid-2">
+      <div class="stack">
+        <h4>Parsed</h4>
+        <dl class="parsed" id="parse-out"></dl>
+      </div>
+      <div class="stack">
+        <h4>As a wingsuit line</h4>
+        <pre class="wrap" id="line-canon"></pre>
+        <h4>The same action as a compact JSON tool call</h4>
+        <pre class="wrap" id="json-out"></pre>
+        <div class="duel">
+          <span>line</span><span class="bar-track"><span class="bar-fill air" id="bar-line"></span></span><span class="bar-num num" id="tok-line">0</span>
+          <span>JSON</span><span class="bar-track"><span class="bar-fill" id="bar-json"></span></span><span class="bar-num num" id="tok-json">0</span>
+        </div>
+        <small>Output tokens, estimated as characters ÷ 4. The JSON shape is a generic example, before any wrapper a particular API adds around it.</small>
+      </div>
+    </div>
+  </div>
+  <div class="prose">
+    <p>The parser is deliberately forgiving about form and strict about meaning. <code>type hello world</code> works without quotes, and a leading "- " is dropped. A sentence that merely mentions clicking is ignored. The full set of verbs, as the model is told them:</p>
+  </div>
+<pre>click 12                 press an element (add `right` or `double`)
+click @640,400           click a point in the screenshot, only when no element fits
+fill 7 "text"            set a text field's contents directly; faster than typing
+type "text"              type into whatever has focus; "\n" presses return
+key cmd+t                press a key or shortcut (cmd, shift, alt, ctrl + a key name)
+scroll 12 down 5         scroll an element, or the window if you leave the number out
+open "Safari"            launch or switch to an app
+url "https://…"          open a link in the default browser
+wait 1                   pause, in seconds, for something slow
+look                     end this turn and get a screenshot next turn
+say "…"                  tell the person something without stopping
+ask "…"                  stop and ask the person a question you cannot answer yourself
+done "…"                 stop; one sentence on what was accomplished</pre>
+</section>
+
+<section>
+  <h2>What has been checked</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Piece</th><th>Status</th><th>Detail</th></tr></thead>
+      <tbody>
+        <tr><td>Tree text, diffs, stable numbers, action parser</td><td><span class="chip ok">tested</span></td><td>Covered by the unit tests in <code>Tests/WingsuitCoreTests</code>. All 22 tests in the suite pass. The JavaScript on this page is a port of that code and was run against the same expectations.</td></tr>
+        <tr><td>Accessibility reader, screen watcher, mouse and keyboard</td><td><span class="chip hold">compiles, not run live</span></td><td><code>Sources/WingsuitMac</code> builds cleanly. It has not been run against real apps yet, because the session that built it had no Accessibility or Screen Recording permission.</td></tr>
+        <tr><td>How long a real tree read takes</td><td><span class="chip hold">not measured</span></td><td>No timing exists yet. <code>wingsuit see</code> prints the element count, the token estimate and the median read time once Accessibility is granted.</td></tr>
+        <tr><td>The 120 ms, 0.04% and 1,500 ms settings</td><td><span class="chip hold">starting values</span></td><td>Chosen by reasoning, not tuned on real apps. Expect them to move once there are traces to tune against.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Sources</h3>
+  <ul class="sources">
+    <li><a href="https://developer.apple.com/documentation/screencapturekit">Apple: ScreenCaptureKit</a> (the screen stream, frame status and dirty rectangles)</li>
+    <li><a href="https://developer.apple.com/documentation/applicationservices/axuielement_h">Apple: AXUIElement</a> (the accessibility tree and its actions)</li>
+    <li><a href="https://platform.claude.com/docs/en/build-with-claude/vision">Anthropic: vision</a> (image token formula)</li>
+    <li><a href="https://aistudio.google.com/docs/media-resolution">Google: media resolution</a> (image token table)</li>
+    <li><a href="https://console.groq.com/docs/vision">Groq: vision</a> (tokens per image)</li>
+    <li><a href="https://openai.com/index/meet-skydive/">OpenAI: Meet Skydive</a> (the "live video feed" this layer answers)</li>
+  </ul>
+</section>
+
+<footer>Wingsuit is an independent open-source project. It is not affiliated with OpenAI, and nothing here describes how Skydive works internally beyond what OpenAI has published.</footer>
+
+</div>
+<script>
+(function () {
+"use strict";
+
+/* ---------- Ports of the Swift core (TreeText, IdRegistry, ActionParser) ---------- */
+
+function utf8len(s) { return new TextEncoder().encode(s).length; }
+function tokens(text) { return Math.max(1, Math.floor(utf8len(text) / 4)); }
+
+function clip(s, max) {
+  var flat = String(s).split("\n").join(" ");
+  var chars = Array.from(flat);
+  return chars.length > max ? chars.slice(0, max).join("") + "…" : flat;
+}
+
+function treeLine(e) {
+  var s = " ".repeat(Math.min(e.depth || 0, 6)) + "[" + e.id + "] " + e.role;
+  if (e.label) s += ' "' + clip(e.label, 60) + '"';
+  if (e.value != null && e.value !== "" && e.value !== e.label) {
+    s += ' = "' + (e.secure ? "•••" : clip(e.value, 60)) + '"';
+  }
+  if (e.focused) s += " *focused";
+  if (e.enabled === false) s += " (disabled)";
+  return s;
+}
+
+function header(o) {
+  return "app: " + o.app + " | window: " + clip(o.window, 60) + (o.hasModal ? " | dialog open" : "");
+}
+
+function fullTree(o) { return [header(o)].concat(o.elements.map(treeLine)).join("\n"); }
+
+function trimSpaces(s) { return s.replace(/^[ \t]+|[ \t]+$/g, ""); }
+
+/* Changes since `old`, or null when a diff would not be shorter than the whole tree. */
+function treeDiff(old, neu) {
+  if (old.app !== neu.app) return null;
+  var before = new Map(), after = new Map();
+  old.elements.forEach(function (e) { if (!before.has(e.id)) before.set(e.id, treeLine(e)); });
+  neu.elements.forEach(function (e) { if (!after.has(e.id)) after.set(e.id, treeLine(e)); });
+  var out = [];
+  old.elements.forEach(function (e) { if (!after.has(e.id)) out.push("- [" + e.id + "]"); });
+  neu.elements.forEach(function (e) {
+    var now = after.get(e.id);
+    if (!before.has(e.id)) out.push("+ " + trimSpaces(now));
+    else if (before.get(e.id) !== now) out.push("~ " + trimSpaces(now));
+  });
+  if (out.length === 0) return header(neu) + "\n(no change)";
+  if (!(out.length * 2 < Math.max(neu.elements.length, 4))) return null;
+  return header(neu) + "\n" + out.join("\n");
+}
+
+function Registry() { this.ids = new Map(); this.next = 1; }
+Registry.prototype.idFor = function (key) {
+  if (this.ids.has(key)) return this.ids.get(key);
+  var id = this.next++;
+  this.ids.set(key, id);
+  return id;
+};
+Registry.prototype.assign = function (elements) {
+  var seen = new Map(), self = this;
+  return elements.map(function (el) {
+    var e = Object.assign({}, el);
+    var n = seen.get(e.key) || 0;
+    seen.set(e.key, n + 1);
+    if (n > 0) e.key += "#" + (n + 1);
+    e.id = self.idFor(e.key);
+    return e;
+  });
+};
+
+function tokenize(line) {
+  var out = [], cur = "", inQuote = false, escaped = false, wasQuoted = false;
+  Array.from(line).forEach(function (ch) {
+    if (inQuote) {
+      if (escaped) { cur += ch === "n" ? "\n" : ch === "t" ? "\t" : ch; escaped = false; }
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inQuote = false;
+      else cur += ch;
+    } else if (ch === '"' && cur === "") {
+      inQuote = true; wasQuoted = true;
+    } else if (ch === " " || ch === "\t") {
+      if (cur !== "" || wasQuoted) out.push({ text: cur, quoted: wasQuoted });
+      cur = ""; wasQuoted = false;
+    } else cur += ch;
+  });
+  if (cur !== "" || wasQuoted) out.push({ text: cur, quoted: wasQuoted });
+  return out;
+}
+
+function toInt(s) { return /^[+-]?\d+$/.test(s) ? parseInt(s, 10) : null; }
+function toDouble(s) { return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? Number(s) : null; }
+
+/* Parse one line. Returns null for blanks, comments and prose. */
+function parseAction(raw) {
+  var line = trimSpaces(String(raw));
+  if (line.indexOf("- ") === 0) line = line.slice(2);
+  if (line === "" || line[0] === "#" || line.indexOf("```") === 0) return null;
+  var toks = tokenize(line);
+  if (!toks.length || toks[0].quoted) return null;
+  var verb = toks[0].text.toLowerCase();
+  var args = toks.slice(1);
+
+  function target(tok) {
+    if (!tok || tok.quoted) return null;
+    if (tok.text[0] === "@") {
+      var parts = tok.text.slice(1).split(",").filter(function (p) { return p !== ""; });
+      if (parts.length !== 2) return null;
+      var x = toDouble(parts[0]), y = toDouble(parts[1]);
+      return x === null || y === null ? null : { x: x, y: y };
+    }
+    var id = toInt(tok.text);
+    return id === null ? null : { element: id };
+  }
+  function text(i) {
+    if (i >= args.length) return null;
+    if (args[i].quoted) return args[i].text;
+    return args.slice(i).map(function (t) { return t.text; }).join(" ");
+  }
+  var t, id, flags;
+  switch (verb) {
+    case "click":
+      t = target(args[0]);
+      if (!t) return null;
+      flags = args.slice(1).map(function (a) { return a.text.toLowerCase(); });
+      return { verb: "click", target: t, button: flags.indexOf("right") >= 0 ? "right" : "left",
+               count: flags.indexOf("double") >= 0 ? 2 : 1 };
+    case "fill":
+      if (args.length < 2 || args[0].quoted) return null;
+      id = toInt(args[0].text);
+      if (id === null) return null;
+      return { verb: "fill", id: id, text: text(1) };
+    case "type":
+      t = text(0);
+      return t === null ? null : { verb: "type", text: t };
+    case "key":
+      if (!args.length || args[0].quoted) return null;
+      return { verb: "key", combo: args[0].text.toLowerCase() };
+    case "scroll":
+      var rest = args.slice(), tgt = null;
+      if (rest.length) { var p = target(rest[0]); if (p) { tgt = p; rest.shift(); } }
+      if (!rest.length) return null;
+      var dir = rest[0].text.toLowerCase();
+      if (["up", "down", "left", "right"].indexOf(dir) < 0) return null;
+      var amount = 3;
+      if (rest.length > 1) { var n = toInt(rest[1].text); amount = n === null ? 3 : n; }
+      return { verb: "scroll", target: tgt, dir: dir, amount: Math.max(1, Math.min(amount, 50)) };
+    case "open": t = text(0); return t === null ? null : { verb: "open", text: t };
+    case "url": t = text(0); return t === null ? null : { verb: "url", text: t };
+    case "wait":
+      var secs = args.length ? toDouble(args[0].text) : null;
+      return { verb: "wait", seconds: Math.min(Math.max(secs === null ? 0.5 : secs, 0), 10) };
+    case "look": return { verb: "look" };
+    case "say": t = text(0); return t === null ? null : { verb: "say", text: t };
+    case "ask": t = text(0); return t === null ? null : { verb: "ask", text: t };
+    case "done": t = text(0); return { verb: "done", text: t === null ? "" : t };
+    default: return null;
+  }
+}
+
+/* The canonical one-line form. */
+function toLine(a) {
+  function q(s) { return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"'; }
+  function t(tg) { return "element" in tg ? String(tg.element) : "@" + Math.trunc(tg.x) + "," + Math.trunc(tg.y); }
+  switch (a.verb) {
+    case "click": return "click " + t(a.target) + (a.button === "right" ? " right" : "") + (a.count === 2 ? " double" : "");
+    case "fill": return "fill " + a.id + " " + q(a.text);
+    case "type": return "type " + q(a.text);
+    case "key": return "key " + a.combo;
+    case "scroll": return "scroll " + (a.target ? t(a.target) + " " : "") + a.dir + " " + a.amount;
+    case "open": return "open " + q(a.text);
+    case "url": return "url " + q(a.text);
+    case "wait": return "wait " + (Number.isInteger(a.seconds) ? a.seconds.toFixed(1) : String(a.seconds));
+    case "look": return "look";
+    default: return a.verb + " " + q(a.text);
+  }
+}
+
+/* The same action as a compact JSON tool call, for comparison. */
+function toJSONCall(a) {
+  var args = {};
+  if (a.verb === "click") {
+    if ("element" in a.target) args.element_id = a.target.element; else { args.x = a.target.x; args.y = a.target.y; }
+    args.button = a.button; args.click_count = a.count;
+  } else if (a.verb === "fill") { args.element_id = a.id; args.text = a.text; }
+  else if (a.verb === "key") args.keys = a.combo;
+  else if (a.verb === "scroll") {
+    if (a.target) { if ("element" in a.target) args.element_id = a.target.element; else { args.x = a.target.x; args.y = a.target.y; } }
+    args.direction = a.dir; args.amount = a.amount;
+  } else if (a.verb === "wait") args.seconds = a.seconds;
+  else if (a.verb === "open") args.app_name = a.text;
+  else if (a.verb === "url") args.url = a.text;
+  else if (a.verb === "done") args.summary = a.text;
+  else if (a.verb === "ask") args.question = a.text;
+  else if (a.verb === "say") args.message = a.text;
+  else if (a.verb === "type") args.text = a.text;
+  return JSON.stringify({ type: "tool_call", name: a.verb, arguments: args });
+}
+
+/* The settle rule from ScreenWatcher.settle, on a made-up stream of change events. */
+function settleModel(R, noise) {
+  var frames = [], step = 1000 / 30, t;
+  for (t = step; t < R - 0.5; t += step) frames.push(t);
+  frames.push(R);
+  var poll = 12, quiet = 120, cap = 1500, proceed = cap, capped = true;
+  for (t = poll; t <= cap; t += poll) {
+    var last = null;
+    for (var i = 0; i < frames.length; i++) if (frames[i] <= t) last = frames[i];
+    if (last === null) { if (t >= quiet) { proceed = t; capped = false; break; } continue; }
+    if (t - last >= quiet) { proceed = t; capped = false; break; }
+  }
+  return { frames: frames, noise: noise ? [265, 795, 1325] : [], proceed: proceed, capped: capped, fixed: 1000, R: R };
+}
+
+if (typeof document === "undefined") {
+  module.exports = { tokens: tokens, treeLine: treeLine, fullTree: fullTree, treeDiff: treeDiff, Registry: Registry,
+                     parseAction: parseAction, toLine: toLine, toJSONCall: toJSONCall, settleModel: settleModel };
+  return;
+}
+
+/* ---------- The page ---------- */
+
+function $(id) { return document.getElementById(id); }
+function fmt(n) { return Math.round(n).toLocaleString("en-US"); }
+function el(tag, cls, text) {
+  var n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+var registry = new Registry();
+var S = { screen: "compose", dialog: false, focus: "textfield|To", from: "me@example.com",
+          to: "", subject: "", body: "", copy: false };
+
+function elementsFor(s) {
+  function e(role, label, value, depth) {
+    var key = role + "|" + label;
+    return { key: key, role: role, label: label, value: value == null ? null : value, depth: depth || 1,
+             focused: key === s.focus, enabled: true };
+  }
+  if (s.screen !== "compose") {
+    return [e("button", "New Message"), e("button", "Get Mail"), e("text", "Inbox, 3 unread"),
+            e("link", "Quarterly numbers, from Dana"), e("link", "Lunch Friday?, from Sam")];
+  }
+  var list = [e("heading", "New Message"), e("popup", "From", s.from), e("textfield", "To", s.to),
+              e("textfield", "Subject", s.subject), e("textarea", "Message body", s.body),
+              e("checkbox", "Send me a copy", s.copy ? "1" : "0"), e("button", "Attach"),
+              e("button", "Send"), e("button", "Discard")];
+  if (s.dialog) {
+    list.push(e("text", "Discard this draft?", null, 2), e("button", "Keep Editing", null, 2),
+              e("button", "Discard Draft", null, 2));
+  }
+  return list;
+}
+
+function observe(s) {
+  var compose = s.screen === "compose";
+  return { app: "Mail", window: compose ? "New Message" : "Inbox", hasModal: compose && s.dialog,
+           elements: registry.assign(elementsFor(s)) };
+}
+
+/* What the model saw last turn. Starts as the empty compose window. */
+var baseline = observe(S);
+S.to = "sam@example.com";
+
+var mounts = [];
+
+function windowHTML(p) {
+  if (S.screen !== "compose") {
+    return '<div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mail · Inbox</span></div>' +
+      '<div class="win-body">' +
+      '<div class="win-actions"><button type="button" class="el" id="' + p + '-new" data-key="button|New Message" data-act="new">New Message</button>' +
+      '<button type="button" class="el" id="' + p + '-get" data-key="button|Get Mail" data-act="none">Get Mail</button></div>' +
+      '<p class="el inbox-text" data-key="text|Inbox, 3 unread">Inbox, 3 unread</p>' +
+      '<a class="el inbox-row" href="#" data-act="none" data-key="link|Quarterly numbers, from Dana">Quarterly numbers, from Dana</a>' +
+      '<a class="el inbox-row" href="#" data-act="none" data-key="link|Lunch Friday?, from Sam">Lunch Friday?, from Sam</a>' +
+      '</div>';
+  }
+  var sheet = S.dialog
+    ? '<div class="sheet"><div class="sheet-card"><p class="el" data-key="text|Discard this draft?">Discard this draft?</p>' +
+      '<div class="win-actions"><button type="button" class="el" id="' + p + '-keep" data-key="button|Keep Editing" data-act="keep">Keep Editing</button>' +
+      '<button type="button" class="el" id="' + p + '-drop" data-key="button|Discard Draft" data-act="drop">Discard Draft</button></div></div></div>'
+    : "";
+  return '<div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mail · New Message</span></div>' +
+    '<div class="win-body">' +
+    '<h4 class="el" data-key="heading|New Message">New Message</h4>' +
+    '<label class="win-field"><span>From</span><select class="el" id="' + p + '-from" data-key="popup|From" data-bind="from"><option>me@example.com</option><option>work@example.com</option></select></label>' +
+    '<label class="win-field"><span>To</span><input class="el" type="text" id="' + p + '-to" data-key="textfield|To" data-bind="to" autocomplete="off" spellcheck="false"></label>' +
+    '<label class="win-field"><span>Subject</span><input class="el" type="text" id="' + p + '-subject" data-key="textfield|Subject" data-bind="subject" autocomplete="off"></label>' +
+    '<label class="win-field"><span>Message</span><textarea class="el" rows="3" id="' + p + '-body" data-key="textarea|Message body" data-bind="body"></textarea></label>' +
+    '<label class="win-check el" data-key="checkbox|Send me a copy"><input type="checkbox" id="' + p + '-copy" data-bind="copy"> Send me a copy</label>' +
+    '<div class="win-actions"><button type="button" class="el" id="' + p + '-attach" data-key="button|Attach" data-act="none">Attach</button>' +
+    '<button type="button" class="el primary" id="' + p + '-send" data-key="button|Send" data-act="send">Send</button>' +
+    '<button type="button" class="el" id="' + p + '-discard" data-key="button|Discard" data-act="discard">Discard</button></div>' +
+    sheet + '</div>';
+}
+
+function renderWindow(m, obs) {
+  var struct = S.screen + "|" + S.dialog;
+  if (m.root.dataset.struct !== struct) {
+    m.root.innerHTML = windowHTML(m.prefix);
+    m.root.dataset.struct = struct;
+  }
+  m.root.querySelectorAll("[data-bind]").forEach(function (input) {
+    var v = S[input.dataset.bind];
+    if (input.type === "checkbox") { if (input.checked !== v) input.checked = v; }
+    else if (input !== document.activeElement && input.value !== v) input.value = v;
+  });
+  var ids = new Map();
+  obs.elements.forEach(function (e) { ids.set(e.key, e.id); });
+  m.root.querySelectorAll("[data-key]").forEach(function (node) {
+    if (ids.has(node.dataset.key)) node.dataset.id = ids.get(node.dataset.key);
+  });
+}
+
+function mountWindow(root, prefix) {
+  var m = { root: root, prefix: prefix };
+  mounts.push(m);
+  root.addEventListener("input", function (ev) {
+    var b = ev.target.dataset.bind;
+    if (!b) return;
+    S[b] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+    update();
+  });
+  root.addEventListener("focusin", function (ev) {
+    var t = ev.target;
+    if (t.dataset.bind && t.type !== "checkbox" && S.focus !== t.dataset.key) { S.focus = t.dataset.key; update(); }
+    var k = t.closest("[data-id]");
+    if (k) highlight(k.dataset.id);
+  });
+  root.addEventListener("focusout", function () { highlight(null); });
+  root.addEventListener("mouseover", function (ev) {
+    var k = ev.target.closest("[data-id]");
+    highlight(k ? k.dataset.id : null);
+  });
+  root.addEventListener("mouseleave", function () { highlight(null); });
+  root.addEventListener("click", function (ev) {
+    var a = ev.target.closest("[data-act]");
+    if (!a) return;
+    if (a.tagName === "A") ev.preventDefault();
+    var act = a.dataset.act;
+    if (act === "send") { S.screen = "inbox"; S.dialog = false; }
+    else if (act === "discard") S.dialog = true;
+    else if (act === "keep") S.dialog = false;
+    else if (act === "drop") { S.dialog = false; S.to = ""; S.subject = ""; S.body = ""; }
+    else if (act === "new") S.screen = "compose";
+    else return;
+    update();
+  });
+}
+
+function highlight(id) {
+  document.querySelectorAll("[data-id].hl").forEach(function (n) { n.classList.remove("hl"); });
+  if (id == null) return;
+  document.querySelectorAll('[data-id="' + id + '"]').forEach(function (n) { n.classList.add("hl"); });
+}
+
+function renderLines(box, textBlock) {
+  box.textContent = "";
+  textBlock.split("\n").forEach(function (line, i) {
+    var first = line.trim()[0];
+    var cls = "tl" + (i === 0 ? " head" : first === "+" ? " add" : first === "~" ? " chg" : first === "-" ? " del" : "");
+    var row = el("div", cls, line);
+    var m = i > 0 && /\[(\d+)\]/.exec(line);
+    if (m) { row.dataset.id = m[1]; row.tabIndex = 0; }
+    box.appendChild(row);
+  });
+}
+
+function wireTree(box) {
+  box.addEventListener("mouseover", function (ev) {
+    var r = ev.target.closest("[data-id]");
+    highlight(r ? r.dataset.id : null);
+  });
+  box.addEventListener("mouseleave", function () { highlight(null); });
+  box.addEventListener("focusin", function (ev) { if (ev.target.dataset.id) highlight(ev.target.dataset.id); });
+  box.addEventListener("focusout", function () { highlight(null); });
+}
+
+var IMAGE_COSTS = [
+  { label: "Gemini, low", n: 280 }, { label: "Gemini, default", n: 1120 },
+  { label: "Claude (formula)", n: 1334 }, { label: "Qwen on Groq", n: 2048 },
+  { label: "Gemini, ultra_high", n: 2240 }
+];
+
+function renderBars(treeTokens) {
+  var box = $("cost-bars");
+  box.textContent = "";
+  var rows = [{ label: "This window as a tree", n: treeTokens, air: true }].concat(IMAGE_COSTS);
+  rows.forEach(function (r) {
+    box.appendChild(el("span", "bar-label", r.label));
+    var track = el("span", "bar-track");
+    var fill = el("span", "bar-fill" + (r.air ? " air" : ""));
+    fill.style.width = (r.n / 2240 * 100).toFixed(2) + "%";
+    track.appendChild(fill);
+    box.appendChild(track);
+    box.appendChild(el("span", "bar-num num", fmt(r.n)));
+  });
+}
+
+function update() {
+  var obs = observe(S);
+  mounts.forEach(function (m) { renderWindow(m, obs); });
+  var full = fullTree(obs);
+  var fullTok = tokens(full);
+  renderLines($("tree-a"), full);
+  renderLines($("tree-full"), full);
+  $("tree-a-count").textContent = obs.elements.length + " elements, about " + fmt(fullTok) + " tokens (estimate: characters ÷ 4)";
+
+  var d = treeDiff(baseline, obs);
+  var sent = d === null ? full : d;
+  renderLines($("tree-diff"), sent);
+  var chip = $("diff-chip");
+  chip.className = "chip " + (d === null ? "drag" : "air");
+  chip.textContent = d === null ? "full tree sent" : "diff sent";
+  $("diff-label").textContent = d === null ? "Screen:" : "Changes:";
+  $("tok-full").textContent = fmt(fullTok);
+  $("tok-sent").textContent = fmt(tokens(sent));
+  var changed = d === null ? null : Math.max(0, d.split("\n").length - 1 - (d.indexOf("(no change)") >= 0 ? 1 : 0));
+  $("diff-rule").textContent = d === null
+    ? "Too much changed for a diff to be shorter. Rule: changed lines × 2 must be less than the element count (" + obs.elements.length + " here)."
+    : changed + " changed " + (changed === 1 ? "line" : "lines") + " × 2 is less than " + Math.max(obs.elements.length, 4) + " elements, so the diff is used.";
+  $("id-count").textContent = "Numbers handed out so far: " + (registry.next - 1) + ". The next new element gets [" + registry.next + "].";
+  $("btn-dialog").textContent = S.dialog ? "Close the dialog" : "Open a dialog";
+  $("btn-dialog").disabled = S.screen !== "compose";
+  $("btn-nav").textContent = S.screen === "compose" ? "Navigate away" : "Back to compose";
+  renderBars(fullTok);
+}
+
+/* --- section 1: view switch --- */
+function setView(v) {
+  $("view-tree").hidden = v !== "tree";
+  $("view-pixels").hidden = v !== "pixels";
+  $("btn-view-tree").setAttribute("aria-pressed", String(v === "tree"));
+  $("btn-view-pixels").setAttribute("aria-pressed", String(v === "pixels"));
+}
+
+/* --- section 3: settle timeline --- */
+var SPAN = 1600, playT = Infinity, raf = 0, model = null;
+function pct(ms) { return (ms / SPAN * 100).toFixed(3) + "%"; }
+
+function buildTimeline() {
+  var R = Number($("ui-ms").value), noise = $("caret-noise").checked;
+  model = settleModel(R, noise);
+  $("ui-ms-out").textContent = fmt(R) + " ms";
+  var tr = $("track-events");
+  tr.textContent = "";
+  model.frames.forEach(function (t) { var k = el("i", "tick"); k.style.left = pct(t); k.dataset.t = t; tr.appendChild(k); });
+  model.noise.forEach(function (t) { var k = el("i", "tick noise"); k.style.left = pct(t); k.dataset.t = t; tr.appendChild(k); });
+  ["track-fixed", "track-wing"].forEach(function (id) { $(id).querySelector(".end-mark").style.left = pct(R); });
+  var p = model.proceed, text;
+  $("fixed-when").textContent = "proceeds at 1,000 ms";
+  $("wing-when").textContent = "proceeds at " + fmt(p) + " ms" + (model.capped ? " (cap)" : "");
+  if (model.capped) {
+    text = "The screen is still changing at " + fmt(R) + " ms. Wingsuit hits its 1,500 ms cap and moves on. The cap is a guess too. The loop covers for it by reading the tree again before the next action that names an element. The fixed sleep moved on at 1,000 ms, " + fmt(R - 1000) + " ms before the screen was done.";
+  } else if (R > 1000) {
+    text = "The fixed sleep proceeds at 1,000 ms. The screen keeps changing until " + fmt(R) + " ms, so the next action is aimed at a half-drawn screen. Wingsuit waits until " + fmt(p) + " ms, which is 120 ms of stillness after the last change.";
+  } else if (p > 1000) {
+    text = "The screen finishes at " + fmt(R) + " ms. The fixed sleep proceeds at 1,000 ms with " + fmt(1000 - R) + " ms of margin, by luck. Wingsuit proceeds at " + fmt(p) + " ms, " + fmt(p - 1000) + " ms later, because it insists on 120 ms of stillness.";
+  } else {
+    text = "The screen finishes at " + fmt(R) + " ms. Wingsuit proceeds at " + fmt(p) + " ms. The fixed sleep proceeds at 1,000 ms. That is " + fmt(1000 - p) + " ms saved on this one action, and an agent takes many actions per task.";
+  }
+  if (noise) text += " The three short ticks are caret blinks. Each repaints far less than 0.04% of the frame, so they do not restart the 120 ms clock.";
+  $("settle-result").textContent = text;
+  paintTimeline();
+}
+
+function paintTimeline() {
+  var t = playT;
+  document.querySelectorAll("#timeline .tick").forEach(function (k) { k.classList.toggle("future", Number(k.dataset.t) > t); });
+  $("fill-fixed").style.width = pct(Math.min(t, model.fixed));
+  $("fill-wing").style.width = pct(Math.min(t, model.proceed));
+  $("fill-fixed").classList.toggle("arrived", t >= model.fixed);
+  $("fill-wing").classList.toggle("arrived", t >= model.proceed);
+  var head = $("playhead");
+  head.hidden = !isFinite(t);
+  if (isFinite(t)) head.style.left = pct(Math.min(t, SPAN));
+}
+
+function playTimeline() {
+  cancelAnimationFrame(raf);
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { playT = Infinity; paintTimeline(); return; }
+  var start = performance.now();
+  (function frame(now) {
+    playT = now - start;
+    if (playT >= SPAN) { playT = Infinity; paintTimeline(); return; }
+    paintTimeline();
+    raf = requestAnimationFrame(frame);
+  })(start);
+}
+
+/* --- section 4: event counts --- */
+function updateActs() {
+  var n = Math.max(1, Math.min(2000, parseInt($("char-count").value, 10) || 1));
+  var pairs = Math.ceil(n / 20);
+  $("chars-echo").textContent = fmt(n);
+  $("type-events").textContent = pairs + " key-down and " + pairs + " key-up " + (pairs === 1 ? "event" : "events") + " (" + (pairs * 2) + " in all), each pair carrying up to 20 characters";
+  $("fallback-events").textContent = "If the field refuses: 1 click (3 events), a 60 ms pause, Cmd+A (2 events), then the typing route (" + (pairs * 2) + " events)";
+}
+
+/* --- section 5: action line --- */
+var VERB_HELP = {
+  click: "Press an element, or click a point in the screenshot.", fill: "Set a text field's contents directly.",
+  type: "Type into whatever has focus.", key: "Press a key or shortcut.", scroll: "Scroll an element or the window.",
+  open: "Launch or switch to an app.", url: "Open a link in the default browser.", wait: "Pause, in seconds (0 to 10).",
+  look: "End this turn and get a screenshot next turn.", say: "Tell the person something without stopping.",
+  ask: "Stop and ask the person a question.", done: "Stop and report what was accomplished."
+};
+
+function describeTarget(t) {
+  return "element" in t ? "element " + t.element + " from the tree" : "point " + t.x + ", " + t.y + " in screenshot pixels";
+}
+
+function updateLine() {
+  var raw = $("line-in").value;
+  var a = parseAction(raw);
+  var out = $("parse-out");
+  out.textContent = "";
+  function row(k, v) { out.appendChild(el("dt", null, k)); out.appendChild(el("dd", "mono", v)); }
+  var status = $("parse-status");
+  if (!a) {
+    var trimmed = raw.trim();
+    status.className = "chip hold";
+    status.textContent = "ignored";
+    row("why", trimmed === "" ? "Empty line." : trimmed[0] === "#" ? "A line starting with # is a note the model wrote to itself. It is logged and never run."
+      : "Not an action. Prose cannot make the agent do anything, so a chatty reply is harmless.");
+    $("line-canon").textContent = "(nothing runs)";
+    $("json-out").textContent = "(no call)";
+    $("tok-line").textContent = "0"; $("tok-json").textContent = "0";
+    $("bar-line").style.width = "0%"; $("bar-json").style.width = "0%";
+    return;
+  }
+  status.className = "chip ok";
+  status.textContent = "action";
+  row("verb", a.verb + "  ·  " + VERB_HELP[a.verb]);
+  if (a.verb === "click") { row("target", describeTarget(a.target)); row("button", a.button); row("clicks", String(a.count)); }
+  if (a.verb === "fill") { row("target", "element " + a.id + " from the tree"); row("text", JSON.stringify(a.text)); }
+  if (a.verb === "scroll") { row("target", a.target ? describeTarget(a.target) : "the window under the cursor"); row("direction", a.dir); row("lines", String(a.amount)); }
+  if (a.verb === "key") row("keys", a.combo);
+  if (a.verb === "wait") row("seconds", String(a.seconds));
+  if ("text" in a && a.verb !== "fill") row("text", JSON.stringify(a.text));
+  if (a.verb === "type" || a.verb === "key") row("note", "Goes to whatever has focus. The loop stops a batch of these if a dialog appears.");
+  if (a.verb === "done" || a.verb === "ask") row("note", "Ends the run.");
+  var canon = toLine(a), json = toJSONCall(a);
+  $("line-canon").textContent = canon;
+  $("json-out").textContent = json;
+  var tl = tokens(canon), tj = tokens(json), max = Math.max(tl, tj);
+  $("tok-line").textContent = fmt(tl); $("tok-json").textContent = fmt(tj);
+  $("bar-line").style.width = (tl / max * 100) + "%"; $("bar-json").style.width = (tj / max * 100) + "%";
+}
+
+/* --- boot --- */
+mountWindow($("win-a"), "wa");
+mountWindow($("win-b"), "wb");
+wireTree($("tree-a")); wireTree($("tree-full")); wireTree($("tree-diff"));
+$("btn-view-tree").addEventListener("click", function () { setView("tree"); });
+$("btn-view-pixels").addEventListener("click", function () { setView("pixels"); });
+$("btn-dialog").addEventListener("click", function () { S.dialog = !S.dialog; update(); });
+$("btn-nav").addEventListener("click", function () { S.screen = S.screen === "compose" ? "inbox" : "compose"; S.dialog = false; update(); });
+$("btn-turn").addEventListener("click", function () { baseline = observe(S); update(); });
+$("ui-ms").addEventListener("input", function () { cancelAnimationFrame(raf); playT = Infinity; buildTimeline(); });
+$("caret-noise").addEventListener("change", function () { cancelAnimationFrame(raf); playT = Infinity; buildTimeline(); });
+$("btn-play").addEventListener("click", playTimeline);
+$("char-count").addEventListener("input", updateActs);
+$("line-in").addEventListener("input", updateLine);
+document.querySelectorAll("[data-line]").forEach(function (b) {
+  b.addEventListener("click", function () { $("line-in").value = b.dataset.line; updateLine(); });
+});
+setView("tree");
+update();
+buildTimeline();
+updateActs();
+updateLine();
+})();
+</script>
