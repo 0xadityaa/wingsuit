@@ -14,11 +14,18 @@ let usage = """
       doctor [--request]      Show which permissions and API keys are in place.
       see [--image out.jpg]   Print what the agent perceives right now, with timings.
       run "task"              Carry out a task on this Mac.
-            --app NAME        bring this app to the front first
+            --app NAME        work on this app (launched if needed) instead of whatever is in front
+            --background      leave the app where it is: do not take your keyboard, pointer or focus
+            --no-recipe       ignore any saved recipe and ask the model
+            --model SPEC      provider:model, e.g. claude-cli:haiku, anthropic:claude-haiku-5-5, ollama:name
             --image MODE      never | auto | always   (default auto)
             --batch N         max actions per model reply (default 8)
             --trace FILE      write per-phase timings as JSON
       listen                  Hold Right Option, speak a task, release.
+      bench                   Run the benchmark. --suite hangar|apps  --models a,b  --modes m1,m2
+                              --runs N  --tasks t1,t2  --foreground  --out FILE
+      recipes                 List saved recipes. `recipes clear` deletes them.
+      audit [verify]          Print the audit log, or check that nobody edited it.
       transcribe FILE         Run the on-device speech model on an audio file.
 
     Models are chosen with environment variables; `wingsuit doctor` lists them.
@@ -168,8 +175,14 @@ final class Session {
     let decider: Decider?
     var config = PilotConfig()
 
+    let store = RecipeStore()
+    let audit = AuditLog()
+    var useRecipes = true
+    var appName = ""
+
     init(args: [String]) throws {
-        planner = try ModelConfig.planner()
+        planner = try option("--model", in: args).map { try ModelConfig.planner(spec: $0) } ?? ModelConfig.planner()
+        useRecipes = !args.contains("--no-recipe")
         decider = ModelConfig.decider()
         if let mode = option("--image", in: args).flatMap(ImagePolicy.init(rawValue:)) { config.imagePolicy = mode }
         if let batch = option("--batch", in: args).flatMap(Int.init) { config.maxActionsPerTurn = max(1, batch) }
@@ -192,6 +205,11 @@ final class Session {
 
     func run(_ task: String, traceFile: String?) async -> RunResult {
         let pilot = Pilot(env: env, planner: planner, gate: Gate(decider: decider), interrupt: interrupt, config: config)
+        let audit = self.audit
+        pilot.onJournal = { audit.append(task: task, $0) }
+        if appName.isEmpty { appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "" }
+        let recipe = useRecipes ? store.load(task: task, app: appName) : nil
+        if let recipe { out("replaying a saved recipe (\(recipe.steps.count) steps, no model); --no-recipe to skip") }
         let overlay = self.overlay
         let watchdog = self.watchdog
         pilot.onEvent = { event in
@@ -226,8 +244,12 @@ final class Session {
             out("  APPROVAL NEEDED  \(prompt)\n    type y and Return to allow, anything else to decline:")
             return await Task.detached { readLine()?.lowercased() == "y" }.value
         }
-        let result = await pilot.run(task: task)
+        let result = await pilot.run(task: task, recipe: recipe)
         await MainActor.run { overlay?.caption(nil) }
+        if case .done = result.outcome, result.source != "recipe", result.source != "rule" {
+            let learned = Recipe(task: task, app: appName, journal: pilot.journal, recordedWith: planner.name)
+            if learned.isReplayable, (try? store.save(learned)) != nil { out("saved as a recipe: the same task will now replay with no model") }
+        }
         switch result.outcome {
         case .done(let summary): out("done: \(summary)")
         case .asked(let question): out("wingsuit asks: \(question)")
@@ -249,8 +271,26 @@ func runTask(_ args: [String]) async -> Int32 {
     do {
         let session = try Session(args: args)
         if let app = option("--app", in: args) {
-            _ = try? await session.env.perform(.open(app), in: Observation(app: "", window: "", elements: []))
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            let background = args.contains("--background")
+            func find() -> NSRunningApplication? {
+                NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == app.lowercased() }
+            }
+            if find() == nil {
+                let open = Process()
+                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                open.arguments = (background ? ["-g"] : []) + ["-a", app]
+                try? open.run()
+                open.waitUntilExit()
+                for _ in 0..<50 where find() == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            guard let running = find() else { out("error: could not find or start \(app)"); return 1 }
+            session.env.target = running.processIdentifier
+            session.env.background = background
+            session.appName = running.localizedName ?? app
+            // Behind your back, your own typing is not a reason to pause.
+            if background { session.config.humanQuietSeconds = 0 }
+            else { AXUIElementSetAttributeValue(AXUIElementCreateApplication(running.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+            try? await Task.sleep(nanoseconds: 400_000_000)
         }
         await session.start()
         let result = await session.run(task, traceFile: option("--trace", in: args))
@@ -349,6 +389,26 @@ case "demo", "see", "transcribe", "bench":
     dispatchMain()
 case "doctor":
     exit(doctor(rest))
+case "recipes":
+    let store = RecipeStore()
+    if rest.first == "clear" {
+        try? FileManager.default.removeItem(at: store.directory)
+        out("recipes cleared")
+    } else {
+        let all = store.all()
+        if all.isEmpty { out("no saved recipes yet. They are saved after a task succeeds.") }
+        for recipe in all { out("\(recipe.app.padding(toLength: 18, withPad: " ", startingAt: 0)) \(recipe.steps.count) steps  \(recipe.task)") }
+    }
+    exit(0)
+case "audit":
+    let log = AuditLog()
+    if rest.first == "verify" {
+        let (count, broken) = AuditLog.verify(log.url)
+        out(broken.map { "BROKEN at line \($0): the log was edited after it was written" } ?? "\(count) records, chain intact")
+        exit(broken == nil ? 0 : 1)
+    }
+    out((try? String(contentsOf: log.url, encoding: .utf8)) ?? "no audit log yet")
+    exit(0)
 default:
     out(usage)
     exit(command == "help" || command == "--help" || command == "-h" ? 0 : 2)

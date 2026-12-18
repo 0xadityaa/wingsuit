@@ -31,13 +31,15 @@ public final class Watchdog: @unchecked Sendable {
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         let callback: CGEventTapCallBack = { _, type, event, refcon in
-            if let refcon {
-                Unmanaged<Watchdog>.fromOpaque(refcon).takeUnretainedValue().handle(type, event)
+            if let refcon, Unmanaged<Watchdog>.fromOpaque(refcon).takeUnretainedValue().handle(type, event) {
+                // An answer to the agent's question. It must not also be
+                // typed into whatever app has focus.
+                return nil
             }
             return Unmanaged.passUnretained(event)
         }
         guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
         self.tap = tap
@@ -49,36 +51,41 @@ public final class Watchdog: @unchecked Sendable {
 
     public var isListening: Bool { tap != nil }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) {
+    /// Returns true when the event should be swallowed.
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return
+            return false
         }
         // The agent's own events are tagged. They are not the person.
-        if event.getIntegerValueField(.eventSourceUserData) == Hands.tag { return }
+        if event.getIntegerValueField(.eventSourceUserData) == Hands.tag { return false }
 
         if type == .flagsChanged {
             // 61 is Right Option.
-            guard event.getIntegerValueField(.keyboardEventKeycode) == 61 else { return }
+            guard event.getIntegerValueField(.keyboardEventKeycode) == 61 else { return false }
             let down = event.flags.contains(.maskAlternate)
             if down != talkDown { talkDown = down; onTalkKey?(down) }
-            return
+            return false
         }
         if type == .keyDown {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             if code == 53 {
-                if resolve(false) { return }
+                if resolve(false) { return true }
                 let now = Date()
                 if now.timeIntervalSince(lastEscape) < 0.6 { interrupt.stop() }
                 lastEscape = now
             } else if code == 16, event.flags.contains(.maskAlternate) {
                 // Option+Y approves. It is the answer to a question the agent
                 // asked, so it must not also count as "the person took over".
-                if resolve(true) { return }
+                if resolve(true) { return true }
             }
         }
         interrupt.noteHuman()
+        return false
     }
+
+    /// Answer a pending approval from a button instead of a key.
+    public func answer(_ approved: Bool) { _ = resolve(approved) }
 
     private func resolve(_ approved: Bool) -> Bool {
         lock.lock()

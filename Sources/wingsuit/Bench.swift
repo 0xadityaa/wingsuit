@@ -371,10 +371,14 @@ struct BenchMode {
     var id: String
     var title: String
     var usesModel: Bool
+    /// A screenshot-and-click agent has to own the screen: its clicks and
+    /// keys only land in the frontmost window. Running it behind another
+    /// app would handicap the baseline, so it always runs in front.
+    var needsFront = false
     var configure: (inout PilotConfig) -> Void
 
     static let all: [BenchMode] = [
-        BenchMode(id: "classic", title: "Screenshot only, one action per reply, fixed 1 s wait", usesModel: true) {
+        BenchMode(id: "classic", title: "Screenshot only, one action per reply, fixed 1 s wait", usesModel: true, needsFront: true) {
             $0.showTree = false; $0.imagePolicy = .always; $0.maxActionsPerTurn = 1
             $0.fixedSleep = 1.0; $0.useDiffs = false; $0.streamExecution = false
         },
@@ -441,7 +445,7 @@ func runOne(
     task: Scenario, mode: BenchMode, planner: Planner?, decider: Decider?, recipe: Recipe?,
     background: Bool, run: Int, prices: PriceTable
 ) async throws -> (BenchRecord, Recipe?) {
-    let background = background && !task.front
+    let background = background && !task.front && !mode.needsFront
     let arena = try await task.open(background)
     let env = MacEnvironment(target: arena.pid, background: background)
     var ready = false

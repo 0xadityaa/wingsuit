@@ -12,6 +12,9 @@ public struct Recipe: Codable, Sendable {
         public var role: String?
         public var label: String?
         public var key: String?
+        public init(line: String, role: String? = nil, label: String? = nil, key: String? = nil) {
+            self.line = line; self.role = role; self.label = label; self.key = key
+        }
 
         /// Find this step's element on the current screen: the identical
         /// tree position first, then a unique role-and-label match.
@@ -91,6 +94,15 @@ public struct RecipeStore: Sendable {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(recipe).write(to: url(task: recipe.task, app: recipe.app), options: .atomic)
+    }
+
+    public func all() -> [Recipe] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }
+            .compactMap { try? decoder.decode(Recipe.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.recordedAt > $1.recordedAt }
     }
 
     public func remove(task: String, app: String) { try? FileManager.default.removeItem(at: url(task: task, app: app)) }

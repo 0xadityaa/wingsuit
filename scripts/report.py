@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Build docs/reports/05-benchmark.html from the JSON files `wingsuit bench` writes.
+
+    python3 scripts/report.py bench/results/*.json
+
+Every number on the page is computed in the browser from the embedded runs,
+so the page cannot drift from the data it was built from.
+"""
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+files = [pathlib.Path(p) for p in sys.argv[1:]] or sorted((root / "bench/results").glob("*.json"))
+merged = {"records": [], "tasks": {}, "modes": {}, "files": []}
+for path in files:
+    data = json.loads(path.read_text())
+    merged["files"].append({"name": path.name, "startedAt": data["startedAt"], "machine": data["machine"], "os": data["os"]})
+    for task in data["tasks"]:
+        merged["tasks"][task["id"]] = task
+    for mode in data["modes"]:
+        merged["modes"][mode["id"]] = mode["title"]
+    merged["records"] += data["records"]
+
+css = (root / "docs/reports/_shared.css").read_text()
+template = (root / "scripts/report.template.html").read_text()
+html = template.replace("/*SHARED_CSS*/", css).replace("/*DATA*/", json.dumps(merged, separators=(",", ":")))
+out = root / "docs/reports/05-benchmark.html"
+out.write_text(html)
+print(f"wrote {out} from {len(files)} file(s), {len(merged['records'])} runs")
+
+# A plain-text summary of the same runs, for the README and for diffs.
+ORDER = ["classic", "tree", "settle", "batch", "wingsuit", "replay"]
+
+
+def median(values):
+    values = sorted(values)
+    if not values:
+        return None
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+
+def fmt(value, pattern, missing="n/a"):
+    return missing if value is None else pattern.format(value)
+
+
+records = merged["records"]
+models = sorted({r["model"] for r in records if r["model"] != "none"}, key=lambda m: -sum(r["model"] == m for r in records))
+lines = ["# Benchmark results", "",
+         f"{len(records)} graded runs on {merged['files'][0]['machine']}, {merged['files'][0]['os']}. "
+         "Times and costs are medians over the runs that passed. Rebuild with `python3 scripts/report.py`.", ""]
+for suite, title in [(None, "All tasks"), ("hangar", "Test app (Hangar, 12 tasks)"), ("apps", "Real macOS apps (6 tasks)")]:
+    lines += [f"## {title}", "", "| Mode | What it adds | Model | Passed | Time | Cost | Input tokens | Turns |", "|---|---|---|---|---|---|---|---|"]
+    for mode in ORDER:
+        for model in (models if mode != "replay" else ["none"]):
+            rows = [r for r in records if r["mode"] == mode and r["model"] == model and (suite is None or r["suite"] == suite)]
+            if not rows:
+                continue
+            ok = [r for r in rows if r["success"]]
+            cost = median([r.get("costUSD") or 0 for r in ok])
+            lines.append("| {} | {} | {} | {}/{} | {} | {} | {} | {} |".format(
+                mode, merged["modes"].get(mode, ""), "none" if model == "none" else model, len(ok), len(rows),
+                fmt(median([r["wallMs"] / 1000 for r in ok]), "{:.1f} s"),
+                "$0" if mode == "replay" else ("not reported" if not cost else fmt(cost, "${:.4f}")),
+                fmt(median([r["input"] for r in ok]), "{:,.0f}"), fmt(median([r["turns"] for r in ok]), "{:g}")))
+    lines.append("")
+(root / "bench/RESULTS.md").write_text("\n".join(lines))
+print("wrote bench/RESULTS.md")

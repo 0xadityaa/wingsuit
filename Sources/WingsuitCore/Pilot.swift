@@ -192,7 +192,7 @@ public final class Pilot {
                 completed.append(recorded.line)
             }
             actionsRun += state.ran
-            guard let broke else { return finish(.done("replayed \(completed.count) saved steps")) }
+            guard let broke else { return finish(.done("Replayed \(completed.count) saved steps")) }
             guard config.recipeFallback else { return finish(.failed("recipe stopped fitting: \(broke)")) }
             // The screen no longer matches the recording. Hand over to the model.
             source = "recipe+model"

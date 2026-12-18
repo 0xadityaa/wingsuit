@@ -277,3 +277,92 @@ final class PilotTests: XCTestCase {
         XCTAssertEqual(desktop.log, ["open \"Safari\""])
     }
 }
+
+final class RecipeTests: XCTestCase {
+    func makePilot(script: [[String]] = OraclePlanner.emailScript, approve: Bool = true) -> (Pilot, SimDesktop) {
+        var latency = SimDesktop.Latency()
+        latency.tree = 0; latency.screenshot = 0; latency.act = 0; latency.uiResponse = 0
+        let desktop = SimDesktop(latency: latency)
+        let pilot = Pilot(env: desktop, planner: OraclePlanner(timeToFirstToken: 0, tokensPerSecond: 1_000_000, script: script))
+        pilot.confirm = { _, _ in approve }
+        return (pilot, desktop)
+    }
+
+    func testNewActionsRoundTrip() {
+        for action: Action in [.select(9, "French"), .menu("File > New Folder")] {
+            XCTAssertEqual(ActionParser.parse(action.line), action, action.line)
+        }
+        XCTAssertEqual(Action.fill(3, "x").retargeted(to: 8), .fill(8, "x"))
+        XCTAssertEqual(Action.key("cmd+s").retargeted(to: 8), .key("cmd+s"))
+    }
+
+    func testARecordedRunReplaysWithNoModel() async {
+        let (first, _) = makePilot()
+        let recorded = await first.run(task: "Email Sam about lunch")
+        XCTAssertEqual(recorded.source, "model")
+        let recipe = Recipe(task: "Email Sam about lunch", app: "Mail", journal: first.journal, recordedWith: "oracle")
+        XCTAssertTrue(recipe.isReplayable)
+        XCTAssertEqual(recipe.steps.count, 5)
+
+        // A planner with nothing to say: if the replay asked it, the run would fail.
+        let (second, desktop) = makePilot(script: [])
+        let replayed = await second.run(task: "Email Sam about lunch", recipe: recipe)
+        XCTAssertEqual(replayed.source, "recipe")
+        XCTAssertEqual(replayed.turns, 0)
+        XCTAssertEqual(second.trace.usage.input, 0)
+        XCTAssertEqual(desktop.screen, .sent)
+        XCTAssertEqual(desktop.fields["To"], "sam@example.com")
+    }
+
+    func testReplayStillAsksBeforeSending() async {
+        let (first, _) = makePilot()
+        _ = await first.run(task: "Email Sam about lunch")
+        let recipe = Recipe(task: "Email Sam about lunch", app: "Mail", journal: first.journal, recordedWith: "oracle")
+        let (second, desktop) = makePilot(script: [], approve: false)
+        second.config.recipeFallback = false
+        let result = await second.run(task: "Email Sam about lunch", recipe: recipe)
+        XCTAssertNotEqual(desktop.screen, .sent, "a saved recipe must not skip the approval")
+        if case .failed = result.outcome {} else { XCTFail("expected the replay to stop, got \(result.outcome)") }
+    }
+
+    func testABrokenRecipeHandsOverToTheModel() async {
+        var recipe = Recipe(task: "Email Sam about lunch", app: "Mail", journal: [], recordedWith: "test")
+        recipe.steps = [Recipe.Step(line: "click 0", role: "button", label: "A button that does not exist", key: nil)]
+        let (pilot, desktop) = makePilot()
+        let result = await pilot.run(task: "Email Sam about lunch", recipe: recipe)
+        XCTAssertEqual(result.source, "recipe+model")
+        XCTAssertEqual(desktop.screen, .sent)
+    }
+
+    func testARunThatHadToRecoverIsNotSaved() {
+        let ok = JournalEntry(turn: 1, line: "click 1", role: "button", label: "Go", key: "k", app: "A", verdict: "allow",
+                              approved: nil, result: "pressed", ok: true, atMs: 0, ms: 1, source: "model")
+        var bad = ok
+        bad.ok = false
+        XCTAssertTrue(Recipe(task: "t", app: "A", journal: [ok], recordedWith: "m").isReplayable)
+        XCTAssertFalse(Recipe(task: "t", app: "A", journal: [ok, bad], recordedWith: "m").isReplayable)
+        var point = ok
+        point.line = "click @10,10"; point.key = nil
+        XCTAssertFalse(Recipe(task: "t", app: "A", journal: [point], recordedWith: "m").isReplayable, "raw coordinates do not survive a moved window")
+    }
+
+    func testAuditLogDetectsEditing() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("audit-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = AuditLog(url: url)
+        let entry = JournalEntry(turn: 1, line: "click 4", role: "button", label: "Send", key: "k", app: "Mail",
+                                 verdict: "confirm: sends", approved: true, result: "pressed", ok: true, atMs: 0, ms: 1, source: "model")
+        for _ in 0..<3 { log.append(task: "send it", entry) }
+        XCTAssertEqual(AuditLog.verify(url).count, 3)
+        XCTAssertNil(AuditLog.verify(url).brokenAt)
+
+        // Reopening continues the same chain.
+        AuditLog(url: url).append(task: "again", entry)
+        XCTAssertNil(AuditLog.verify(url).brokenAt)
+
+        var lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+        lines[1] = lines[1].replacingOccurrences(of: "Send", with: "Save")
+        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(AuditLog.verify(url).brokenAt, 2)
+    }
+}

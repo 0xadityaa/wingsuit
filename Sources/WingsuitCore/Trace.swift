@@ -81,6 +81,8 @@ public final class Interrupt: @unchecked Sendable {
     public init() {}
 
     public func stop() { lock.lock(); stopped = true; lock.unlock() }
+    /// Clear a stop so the same signal can serve the next run.
+    public func reset() { lock.lock(); stopped = false; lastHuman = nil; lock.unlock() }
     public var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 
     /// Called when the person touches the mouse or keyboard.

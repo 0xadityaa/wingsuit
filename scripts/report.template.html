@@ -1,0 +1,284 @@
+<title>Wingsuit Benchmark</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/*SHARED_CSS*/
+:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; } }
+:root[data-theme="dark"] { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tile b { font-family: var(--display); font-size: 32px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tile span { font-size: 14px; color: var(--ink-2); }
+.tile small { font-family: var(--mono); font-size: 12px; }
+.ladder { display: flex; flex-direction: column; gap: 14px; }
+.rung { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; cursor: default; }
+.rung-head { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: baseline; }
+.rung-head .name { font-size: 14px; color: var(--ink); }
+.rung-head .name code { color: var(--ink-3); background: none; padding: 0; }
+.rung-head .val { font-family: var(--mono); font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.track { height: 14px; background: var(--sunk); border-radius: 4px; overflow: hidden; display: flex; gap: 2px; }
+.fill { height: 100%; background: var(--air); border-radius: 0 4px 4px 0; min-width: 2px; }
+.fill.none { background: transparent; }
+.seg { height: 100%; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.seg-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+td.cell { cursor: pointer; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+td.cell:hover, td.cell:focus-visible { background: var(--air-soft); }
+td.cell.sel { background: var(--air-soft); box-shadow: inset 0 0 0 1px var(--air); }
+td.cell .mark { display: inline-block; width: 1.6em; }
+td.cell.bad { color: var(--stop); }
+td.cell.part { color: var(--hold); }
+td.na { color: var(--ink-3); font-family: var(--mono); font-size: 12.5px; }
+tr.group td { background: var(--sunk); font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.run { border-top: 1px solid var(--rule); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.run:first-child { border-top: 0; padding-top: 0; }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--ink); color: var(--paper); font-size: 13px; line-height: 1.45; padding: 8px 10px; border-radius: 6px; max-width: 280px; display: none; }
+ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; max-width: var(--measure); }
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <p class="kicker">Wingsuit · report 5 · measured</p>
+    <h1>What each idea is worth, measured on real apps</h1>
+    <p class="lede" id="lede"></p>
+    <div class="series" id="meta"></div>
+  </header>
+
+  <section>
+    <div class="row" role="group" aria-label="Filters">
+      <span class="seg-btns" id="suiteBtns"></span>
+      <span class="seg-btns" id="modelBtns"></span>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <p class="note"><b>Where these numbers come from.</b> Every figure on this page is computed from the runs embedded in it. Each run drove a real macOS app and was graded by reading the app's state, a file on disk or the screen's text, never by asking a model whether it looked right. Time is wall-clock from the task being given to the agent finishing, on the machine named above.</p>
+  </section>
+
+  <section>
+    <div class="prose">
+      <h2>The ladder</h2>
+      <p>Each row adds one idea to the row above it and keeps everything else the same: same model, same tasks, same machine. The gap between two neighbouring rows is what that one idea is worth. The last row uses no model at all: it replays the steps a successful run recorded.</p>
+    </div>
+    <div class="bench">
+      <div class="bench-head">
+        <h3>median per task, successful runs</h3>
+        <span class="seg-btns" id="metricBtns"></span>
+      </div>
+      <div class="ladder" id="ladder"></div>
+      <p class="caption" id="ladderNote"></p>
+    </div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <h2>Where the time goes</h2>
+      <p>The same runs, split by what the agent was doing. Waiting for the model dominates every row that has a model in it, which is why the biggest wins come from asking it fewer times, not from making the local parts faster.</p>
+    </div>
+    <div class="bench">
+      <div class="bench-head"><h3>mean seconds per run, by phase</h3></div>
+      <div class="legend" id="phaseLegend"></div>
+      <div class="ladder" id="phases"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <h2>Every task, every mode</h2>
+      <p>Passes out of runs, then the median time of the passes. Select a cell to see exactly what the agent did in each run.</p>
+    </div>
+    <div class="table-wrap"><table id="grid"></table></div>
+    <div class="bench" id="detail" hidden>
+      <div class="bench-head"><h3 id="detailTitle"></h3><span class="caption" id="detailTask"></span></div>
+      <div id="detailRuns" style="display:flex;flex-direction:column;gap:12px"></div>
+    </div>
+  </section>
+
+  <section id="modelsSection" hidden>
+    <div class="prose">
+      <h2>Other models, same loop</h2>
+      <p>The loop only needs a model that can write lines of text, so any model can drive it. These ran the full wingsuit mode.</p>
+    </div>
+    <div class="table-wrap"><table id="models"></table></div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <h2>What broke the first time it ran for real</h2>
+      <p>The first live run passed 2 of 11 tasks. Each fix below came from a failure, not from a plan, and each is in the code with the reason beside it.</p>
+    </div>
+    <ol class="broke">
+      <li><b>Writing a text field's value through accessibility looks like it works and does not.</b> The field shows the text; the app never hears about it. SwiftUI, React and most web inputs keep their own copy. The fix: focus the field through accessibility, select what is there, and send real key events to that one process.</li>
+      <li><b>The OS's "what changed on screen" report is too coarse to trust.</b> A window changing anywhere marks the whole display dirty, so the agent waited the full timeout after every action. Comparing pixels inside the target window took a six-field form from 9.3 s to 0.9 s.</li>
+      <li><b>A window that is covered cannot be watched through the display.</b> For an app in the background the agent settles on the accessibility tree and takes screenshots of the window itself, not of the screen.</li>
+      <li><b>A popup's options do not exist until it opens</b> in SwiftUI. In AppKit they are always there and can be pressed directly.</li>
+      <li><b>Keyboard shortcuts do not reach an app that is not in front.</b> A shortcut is a menu command with a key attached, so the agent presses the menu command.</li>
+      <li><b>macOS refuses to let one app activate another.</b> Accessibility is allowed to, so raw-point clicks bring the window forward that way and hand focus back.</li>
+      <li><b>A model told it may finish early will report results it has not read.</b> One prompt line saved a turn and cost a wrong answer on the calculator. It was removed.</li>
+      <li><b>The approval shortcut typed "¥" into the app.</b> A listen-only key tap cannot stop the key reaching the app, so approving a send also edited the message. The tap now swallows the answer.</li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="prose">
+      <h2>How to read this, and what it does not show</h2>
+      <p><b>This is our own benchmark.</b> The tasks, the test app and the grading are all in the repository so anyone can rerun or dispute them, but nobody else has. It is not OSWorld, and nothing here should be compared with numbers other projects publish on other tasks.</p>
+      <p><b>The model was reached through a subscription command-line tool, not an API.</b> That adds start-up time to the first turn of every run and its prices are the tool's own estimate at API list prices. Direct API calls should be faster; that is not measured here.</p>
+      <p><b>The screenshot-only row ran in front, the others in the background.</b> A screenshot-and-click agent only works when its window is frontmost, so running it behind another app would have handicapped it. The rows that use the accessibility tree ran without taking the keyboard, the pointer or focus.</p>
+      <p><b>Times are medians of the runs that passed.</b> A mode that fails often can look fast because only its easy runs count; read the pass count next to every time.</p>
+      <p><b>Replay only exists for tasks that passed cleanly once.</b> A run that had to recover from a failed step, or that clicked a raw screen coordinate, is not saved as a recipe, so those tasks have no replay row.</p>
+      <p><b>No other agent was run on these tasks.</b> A comparison with other open runtimes on the same tasks is the next piece of work.</p>
+    </div>
+    <footer>Rebuild with <code>python3 scripts/report.py</code> after <code>wingsuit bench</code>. Source: <a href="https://github.com/0xadityaa/wingsuit">github.com/0xadityaa/wingsuit</a>.</footer>
+  </section>
+</div>
+<div class="tip" id="tip" role="status"></div>
+
+<script>
+const DATA = /*DATA*/;
+const ORDER = ["classic", "tree", "settle", "batch", "wingsuit", "replay"];
+const PHASES = [["model", "Waiting for the model", "--s1"], ["act", "Acting", "--s2"], ["settle", "Waiting for the screen", "--s3"], ["look", "Reading the screen", "--s4"]];
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v); } kids.forEach(k => e.append(k)); return e; };
+const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+const secs = ms => ms == null ? "n/a" : (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + " s";
+const usd = v => v == null ? "n/a" : v === 0 ? "$0" : "$" + v.toFixed(4);
+const count = n => n == null ? "n/a" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(Math.round(n));
+
+const modelsAll = [...new Set(DATA.records.filter(r => r.model !== "none").map(r => r.model))];
+const runsBy = m => DATA.records.filter(r => r.model === m).length;
+const primary = modelsAll.sort((a, b) => runsBy(b) - runsBy(a))[0];
+const state = { suite: "all", model: primary, metric: "time", sel: null };
+const modes = ORDER.filter(m => DATA.records.some(r => r.mode === m));
+
+function rows(mode, opts = {}) {
+  return DATA.records.filter(r => r.mode === mode
+    && (state.suite === "all" || r.suite === state.suite)
+    && (r.model === "none" || r.model === (opts.model || state.model))
+    && (!opts.task || r.task === opts.task));
+}
+function stat(mode, opts) {
+  const all = rows(mode, opts), ok = all.filter(r => r.success);
+  return { all, ok, time: median(ok.map(r => r.wallMs)), cost: median(ok.map(r => r.costUSD ?? 0)),
+           input: median(ok.map(r => r.input)), turns: median(ok.map(r => r.turns)) };
+}
+
+function buttons(host, options, key, after) {
+  host.replaceChildren(...options.map(([value, label]) => {
+    const b = el("button", { type: "button", "aria-pressed": String(state[key] === value), text: label });
+    b.onclick = () => { state[key] = value; render(); };
+    return b;
+  }));
+}
+
+const tip = $("tip");
+function hover(node, html) {
+  node.addEventListener("mousemove", e => { tip.innerHTML = html; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 16) + "px"; });
+  node.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+}
+
+function render() {
+  const suites = [["all", "All tasks"], ...[...new Set(DATA.records.map(r => r.suite))].map(s => [s, s === "hangar" ? "Test app (12)" : "Real apps (" + new Set(DATA.records.filter(r => r.suite === s).map(r => r.task)).size + ")"])];
+  buttons($("suiteBtns"), suites, "suite");
+  const laddered = modelsAll.filter(m => new Set(DATA.records.filter(r => r.model === m).map(r => r.mode)).size > 1);
+  $("modelBtns").hidden = laddered.length < 2;
+  buttons($("modelBtns"), laddered.map(m => [m, m]), "model");
+  buttons($("metricBtns"), [["time", "Time"], ["cost", "Cost"], ["input", "Input tokens"], ["turns", "Model turns"]], "metric");
+
+  const w = stat("wingsuit"), c = modes.includes("classic") ? stat("classic") : null, rp = stat("replay");
+  const tiles = [
+    [w.all.length ? `${w.ok.length}/${w.all.length}` : "n/a", "runs passed, full wingsuit", state.model],
+    [secs(w.time), "median time per task", c && c.time ? `screenshot loop: ${secs(c.time)} (${c.ok.length}/${c.all.length} passed)` : ""],
+    [usd(w.cost), "median cost per task", c && c.cost ? `screenshot loop: ${usd(c.cost)}` : ""],
+    [secs(rp.time), "median replay, no model", rp.all.length ? `${rp.ok.length}/${rp.all.length} replays passed` : ""],
+  ];
+  $("tiles").replaceChildren(...tiles.map(([big, label, small]) => el("div", { class: "tile" }, el("b", { text: big }), el("span", { text: label }), el("small", { text: small }))));
+
+  const first = DATA.files[0] || {};
+  const tasksN = new Set(DATA.records.map(r => r.task)).size;
+  $("lede").textContent = `${tasksN} tasks across a purpose-built test app and ${new Set(DATA.records.filter(r => r.suite === "apps").map(r => r.task)).size} real macOS apps, ${DATA.records.length} graded runs. The same model does the same work in each row; only the shape of the loop changes.`;
+  $("meta").replaceChildren(...[["machine", first.machine], ["os", (first.os || "").replace("Version ", "macOS ")], ["model", primary], ["runs", String(DATA.records.length)], ["date", (first.startedAt || "").slice(0, 10)]]
+    .map(([k, v]) => el("span", { html: `${k} <b>${v || "n/a"}</b>` })));
+
+  // Ladder
+  const key = state.metric, fmt = { time: secs, cost: usd, input: count, turns: v => v == null ? "n/a" : String(v) }[key];
+  const stats = modes.map(m => [m, stat(m)]);
+  const top = Math.max(...stats.map(([, s]) => s[key] || 0), 1e-9);
+  $("ladder").replaceChildren(...stats.map(([m, s]) => {
+    const value = s[key];
+    const rung = el("div", { class: "rung", tabindex: "0" },
+      el("div", { class: "rung-head" },
+        el("span", { class: "name", html: `${DATA.modes[m] || m} <code>${m}</code>` }),
+        el("span", { class: "val", text: `${fmt(value)} · ${s.ok.length}/${s.all.length} passed` })),
+      el("div", { class: "track" }, el("div", { class: "fill" + (value ? "" : " none"), style: `width:${value ? Math.max(0.5, value / top * 100) : 0}%` })));
+    hover(rung, `<b>${m}</b><br>time ${secs(s.time)}<br>cost ${usd(s.cost)}<br>input tokens ${count(s.input)}<br>model turns ${s.turns ?? "n/a"}<br>passed ${s.ok.length} of ${s.all.length}`);
+    return rung;
+  }));
+  const base = c && c[key], full = w[key];
+  $("ladderNote").textContent = base && full ? `Full wingsuit against the screenshot loop: ${(base / full).toFixed(1)}× less ${({ time: "time", cost: "cost", input: "input", turns: "turns" })[key]} per task, on the tasks each of them passed.` : "";
+
+  // Phases
+  $("phaseLegend").replaceChildren(...PHASES.map(([, label, color]) => el("span", {}, el("i", { style: `background:var(${color})` }), label)));
+  const phaseOf = r => { const p = r.phases || {}; return { model: p.model || 0, act: (p.act || 0) + (p.approval || 0), settle: (p.settle || 0) + (p["wait-for"] || 0), look: (p.observe || 0) + (p.recheck || 0) }; };
+  const pstats = modes.map(m => { const ok = stat(m).ok.map(phaseOf); return [m, Object.fromEntries(PHASES.map(([k]) => [k, mean(ok.map(p => p[k])) || 0]))]; });
+  const ptop = Math.max(...pstats.map(([, p]) => Object.values(p).reduce((a, b) => a + b, 0)), 1e-9);
+  $("phases").replaceChildren(...pstats.map(([m, p]) => {
+    const total = Object.values(p).reduce((a, b) => a + b, 0);
+    const track = el("div", { class: "track", style: "background:transparent" });
+    PHASES.forEach(([k, label, color]) => { if (p[k] > 0) { const seg = el("div", { class: "seg", style: `width:${p[k] / ptop * 100}%;background:var(${color});border-radius:2px` }); hover(seg, `<b>${label}</b><br>${secs(p[k])} of ${secs(total)} (${Math.round(p[k] / total * 100)}%)`); track.append(seg); } });
+    return el("div", { class: "rung" }, el("div", { class: "rung-head" }, el("span", { class: "name", html: `<code>${m}</code>` }),
+      el("span", { class: "val", text: PHASES.map(([k]) => `${({ model: "model", act: "act", settle: "settle", look: "read" })[k]} ${secs(p[k])}`).join(" · ") })), track);
+  }));
+
+  // Grid
+  const grid = $("grid");
+  const tasks = Object.values(DATA.tasks).filter(t => state.suite === "all" || t.suite === state.suite);
+  const head = el("tr", {}, el("th", { text: "Task" }), el("th", { text: "App" }), ...modes.map(m => el("th", { text: m })));
+  const body = [];
+  for (const suite of [...new Set(tasks.map(t => t.suite))]) {
+    body.push(el("tr", { class: "group" }, el("td", { colspan: String(modes.length + 2), text: suite === "hangar" ? "Test app (Hangar)" : "Real macOS apps" })));
+    for (const t of tasks.filter(t => t.suite === suite)) {
+      const tr = el("tr", {}, el("td", { text: t.id }), el("td", { text: t.app }));
+      hover(tr.firstChild, `<b>${t.prompt}</b><br>Tests: ${t.probes}`);
+      for (const m of modes) {
+        const s = stat(m, { task: t.id });
+        if (!s.all.length) { tr.append(el("td", { class: "na", text: "–" })); continue; }
+        const all = s.ok.length === s.all.length, none = s.ok.length === 0;
+        const td = el("td", { class: "cell" + (none ? " bad" : all ? "" : " part") + (state.sel && state.sel[0] === t.id && state.sel[1] === m ? " sel" : ""), tabindex: "0", role: "button",
+          "aria-label": `${t.id}, ${m}: ${s.ok.length} of ${s.all.length} passed` });
+        td.append(el("span", { class: "mark", text: all ? "✓" : none ? "✗" : "◐" }), `${s.ok.length}/${s.all.length} · ${secs(s.time)}`);
+        td.onclick = () => { state.sel = [t.id, m]; render(); $("detail").scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+        td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); td.onclick(); } };
+        tr.append(td);
+      }
+      body.push(tr);
+    }
+  }
+  grid.replaceChildren(el("thead", {}, head), el("tbody", {}, ...body));
+
+  // Detail
+  const detail = $("detail");
+  detail.hidden = !state.sel;
+  if (state.sel) {
+    const [taskId, mode] = state.sel, t = DATA.tasks[taskId];
+    $("detailTitle").textContent = `${taskId} · ${mode}`;
+    $("detailTask").textContent = t ? t.prompt : "";
+    $("detailRuns").replaceChildren(...rows(mode, { task: taskId }).map(r => el("div", { class: "run" },
+      el("div", { class: "row" }, el("span", { class: "chip " + (r.success ? "ok" : "stop"), text: r.success ? "passed" : "failed" }),
+        el("span", { class: "mono", text: `run ${r.run} · ${secs(r.wallMs)} · ${r.turns} turns · ${r.actions} actions · ${count(r.input)} in / ${count(r.output)} out · ${usd(r.costUSD)}${r.approvals ? ` · ${r.approvals} approval${r.approvals > 1 ? "s" : ""}` : ""}` })),
+      el("pre", { text: (r.steps.join("\n") || "(no actions)") + "\n=> " + r.outcome + (r.success ? "" : "\ngraded: " + r.why) }))));
+  }
+
+  // Models
+  const others = modelsAll.filter(m => rows("wingsuit", { model: m }).length);
+  $("modelsSection").hidden = others.length < 2;
+  if (others.length >= 2) {
+    $("models").replaceChildren(el("thead", {}, el("tr", {}, ...["Model", "Passed", "Median time", "Median cost", "Median input tokens", "Median turns"].map((t, i) => el("th", { text: t, class: i ? "num" : "" })))),
+      el("tbody", {}, ...others.map(m => { const s = stat("wingsuit", { model: m }); return el("tr", {}, el("td", { text: m }),
+        ...[`${s.ok.length}/${s.all.length}`, secs(s.time), s.cost ? usd(s.cost) : "not reported", count(s.input), s.turns ?? "n/a"].map(v => el("td", { class: "num", text: String(v) }))); })));
+  }
+}
+render();
+</script>

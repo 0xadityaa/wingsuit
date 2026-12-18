@@ -1,25 +1,27 @@
 # Series plan: building a Skydive-class agent, then making it fast and cheap
 
-Each post pairs one idea with one piece of code and one number. A post is ready when its number is measured on a real machine, not simulated. The "measure" column says what to run.
+Each post pairs one idea with one piece of code and one number. Every number now comes from `wingsuit bench` on a real machine; the report at `docs/reports/05-benchmark.html` lets a reader open any run and see what the agent did.
 
-| # | Post | The idea | Code to show | Measure | Ready? |
+| # | Post | The idea | Code to show | The number | Ready? |
 |---|---|---|---|---|---|
 | 1 | What Skydive changed | The screenshot loop versus continuous perception; what OpenAI published and what it did not | `wingsuit demo` | Demo output (simulated; say so) | Yes |
-| 2 | The screen as text | Accessibility tree, stable element numbers, diffs | `AXReader.swift`, `TreeText.swift` | `wingsuit see` on five real apps: elements, tokens, read time | Needs permissions |
-| 3 | Output tokens are the clock | One line per action, streamed execution, batching | `Action.swift`, `Pilot.swift` | Time to first action and per-task time with `--batch 1` versus `--batch 8` | Needs an API key |
-| 4 | Stop sleeping | Settle detection from the screen stream | `ScreenWatcher.swift` | Settle time per action versus a fixed 1 s sleep, from `--trace` | Needs permissions |
-| 5 | Hands without a cursor | Accessibility press and set-value before synthetic input | `Hands.swift`, `MacEnvironment.swift` | Share of actions that took the fast route, across tasks | Needs permissions |
-| 6 | A safety check that costs 100 ms | Two tiers, decision models, why a failed check must never pass | `Gate.swift`, `Deciders.swift` | Gate latency per tier; false-prompt rate with and without tier 2 | Needs Gemini or Jev key |
-| 7 | The person always wins | Tagged events, listen-only tap, approval without stealing focus | `Watchdog.swift` | Time from mouse movement to the agent yielding | Needs permissions |
-| 8 | Voice for free | On-device speech, push-to-talk, reading the screen while you talk | `VoiceInput.swift` | Transcription time versus audio length (first data point: 4.1 s in 120 to 146 ms on an M2) | Partly |
-| 9 | What it costs | Cached input, images only when needed, model choice | `Planners.swift` | Dollars per task from real token counts, across three models | Needs API keys |
-| 10 | A scoreboard | A small repeatable task suite with success rate, time and cost | new `bench` command | The suite itself | Not built |
+| 2 | The screen as text | Accessibility tree, stable element numbers, diffs | `AXReader.swift`, `TreeText.swift` | `classic` versus `tree` rows; `wingsuit see` on five apps | Yes |
+| 3 | Output tokens are the clock | One line per action, streamed execution, batching | `Action.swift`, `Pilot.swift` | `settle` versus `batch` rows: turns per task | Yes |
+| 4 | Stop sleeping | Settle detection, and why the OS's dirty rectangles cannot be trusted | `ScreenWatcher.swift` | `tree` versus `settle` rows; the 9.3 s to 0.9 s form | Yes |
+| 5 | Hands without a cursor | Why writing a field's value lies, focus-and-type, popups, the menu bar as an API | `Hands.swift`, `MacEnvironment.swift` | The first live run: 2 of 11, and what each fix recovered | Yes |
+| 6 | Working behind your back | Operating an app that is not in front; what cannot be done there | `MacEnvironment.swift` | Background pass rate; the one action that needs the window in front | Yes |
+| 7 | Never ask twice | Recipes: record, replay, hand back to the model | `Recipe.swift` | `wingsuit` versus `replay` rows | Yes |
+| 8 | A safety check that costs 100 ms | Two tiers, decision models, why a failed check must never pass, the "¥" bug | `Gate.swift`, `Watchdog.swift` | Gate latency per tier; false-prompt rate with and without tier 2 | Needs a Gemini or Jev key |
+| 9 | Voice for free | On-device speech, push-to-talk | `VoiceInput.swift` | Transcription time versus audio length | Partly: capture not yet run |
+| 10 | A scoreboard you can argue with | Grading by state, not by a model's opinion; an ablation ladder; honest limits | `Bench.swift`, `hangar` | The whole table | Yes |
+| 11 | Against the others | The same 18 tasks on other open runtimes | new adapters | Time, cost and pass rate, side by side | Not built |
 
 ## Roadmap, in order
 
-1. Run end to end on a real desktop and fix what breaks. Nothing else matters until this works.
-2. `wingsuit bench`: ten fixed tasks across Finder, Notes, Safari and Mail, reporting success, time, tokens and cost. Every later change is judged against it.
-3. Realtime mode: keep one Gemini Live session open and stream frames into it, the closest public match to Skydive's design. Compare against the turn loop on the bench.
-4. Streaming transcription, so the agent starts on the first clause while you are still talking.
-5. A local grounding model for screens the accessibility tree cannot describe.
-6. A menu-bar app in place of the command line.
+1. Run the same tasks on other open desktop runtimes and publish the comparison. Nobody has a neutral one.
+2. Direct API runs (Anthropic, a fast open-weights host, a local model), to separate the model's speed from the command-line tool's overhead.
+3. The safety gate's second tier, measured: latency and how many false prompts it removes.
+4. Recipes with parameters ("email {person} about {topic}"), so one recording covers a family of tasks.
+5. A harder suite: longer tasks, two apps at once, Electron apps, and tasks seeded with text that tries to redirect the agent.
+6. Realtime mode: one open session that takes frames as they change, the closest public match to Skydive's design.
+7. Streaming transcription, so the agent starts on the first clause while you are still talking.
