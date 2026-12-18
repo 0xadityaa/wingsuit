@@ -14,10 +14,14 @@ public final class AXReader {
         public var elements: [UIElement]
         public var handles: [AXUIElement]
         public var hasModal: Bool
+        public var windowFrame: CGRect?
     }
 
     public var maxElements = 220
     public var maxDepth = 45
+    /// Read this process instead of whichever app is frontmost. Lets the agent
+    /// work on an app that is not in front.
+    public var target: pid_t?
     private var prepared: Set<pid_t> = []
 
     public init() {}
@@ -42,13 +46,22 @@ public final class AXReader {
         "button", "link", "checkbox", "radio", "popup", "menuitem", "menubutton", "disclosure", "tab", "switch",
     ]
     static let modalSubroles: Set<String> = ["AXDialog", "AXSystemDialog", "AXSheet"]
+    /// Controls that carry no label of their own but whose subrole says what they do.
+    static let subroleLabels: [String: String] = [
+        "AXCloseButton": "close window", "AXMinimizeButton": "minimize window", "AXZoomButton": "zoom window",
+        "AXFullScreenButton": "full screen", "AXIncrementArrow": "increase", "AXDecrementArrow": "decrease",
+    ]
+    /// Controls that usually get their name from the text sitting just before them.
+    static let borrowsLabel: Set<String> = ["textfield", "textarea", "popup", "combobox", "slider", "stepper", "menubutton"]
 
     public func snapshot() throws -> Snapshot {
         guard AXIsProcessTrusted() else {
             throw WingsuitError("Accessibility permission is not granted. Run `wingsuit doctor`.")
         }
-        guard let front = NSWorkspace.shared.frontmostApplication else {
-            throw WingsuitError("no frontmost application")
+        let running = target.flatMap { NSRunningApplication(processIdentifier: $0) }
+            ?? (target == nil ? NSWorkspace.shared.frontmostApplication : nil)
+        guard let front = running else {
+            throw WingsuitError(target == nil ? "no frontmost application" : "the target app is no longer running")
         }
         let pid = front.processIdentifier
         let app = AXUIElementCreateApplication(pid)
@@ -66,7 +79,8 @@ public final class AXReader {
         var windowTitle = ""
         var windowFrame: CGRect?
         var modal = false
-        if let window = Self.copy(app, kAXFocusedWindowAttribute) ?? Self.copy(app, kAXMainWindowAttribute) {
+        let firstWindow: CFTypeRef? = (Self.copy(app, kAXWindowsAttribute) as? [AXUIElement])?.first
+        if let window = Self.copy(app, kAXFocusedWindowAttribute) ?? Self.copy(app, kAXMainWindowAttribute) ?? firstWindow {
             let element = window as! AXUIElement
             root = element
             windowTitle = (Self.copy(element, kAXTitleAttribute) as? String) ?? ""
@@ -105,8 +119,14 @@ public final class AXReader {
                     && (windowFrame.map { $0.insetBy(dx: -2, dy: -2).intersects(frame) } ?? true)
                 let rawValue: String? = (fields[4] as? String) ?? (fields[4] as? NSNumber).map { "\($0)" }
                 let secure = subrole == "AXSecureTextField"
-                var label = string(2) ?? string(3) ?? string(10) ?? ""
+                var label = string(2) ?? string(3) ?? string(10) ?? Self.subroleLabels[subrole] ?? ""
                 var value = rawValue
+                // "Language  [English ▾]": the name is the text to the left on the same row.
+                if label.isEmpty, Self.borrowsLabel.contains(role), let before = elements.last, before.role == "text",
+                   abs(before.frame.centerY - Double(frame.midY)) < max(Double(frame.height), 12),
+                   before.frame.x < Double(frame.minX) {
+                    label = before.label
+                }
                 if role == "text" || role == "heading" {
                     if label.isEmpty { label = rawValue ?? "" }
                     value = nil
@@ -128,7 +148,7 @@ public final class AXReader {
             }
         }
         return Snapshot(app: front.localizedName ?? "App", pid: pid, window: windowTitle,
-                        elements: elements, handles: handles, hasModal: modal)
+                        elements: elements, handles: handles, hasModal: modal, windowFrame: windowFrame)
     }
 
     static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {

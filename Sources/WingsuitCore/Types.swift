@@ -52,6 +52,10 @@ public struct Observation: Sendable {
     public var image: Data?
     /// Multiply image pixel coordinates by this to get screen points.
     public var imageScale: Double
+    /// Screen position of the image's top-left corner. The image is cropped
+    /// to the window being worked on, so its (0,0) is not the screen's.
+    public var imageOriginX = 0.0
+    public var imageOriginY = 0.0
     public var capturedAt: Date
 
     public init(
@@ -96,11 +100,15 @@ public struct Usage: Sendable, Equatable {
     public var input = 0
     public var cachedInput = 0
     public var output = 0
-    public init(input: Int = 0, cachedInput: Int = 0, output: Int = 0) {
-        self.input = input; self.cachedInput = cachedInput; self.output = output
+    /// Input tokens written to the provider's cache this turn (billed above
+    /// the normal input price by some providers). Included in `input`.
+    public var cacheWrite = 0
+    public init(input: Int = 0, cachedInput: Int = 0, output: Int = 0, cacheWrite: Int = 0) {
+        self.input = input; self.cachedInput = cachedInput; self.output = output; self.cacheWrite = cacheWrite
     }
     public static func + (a: Usage, b: Usage) -> Usage {
-        Usage(input: a.input + b.input, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output)
+        Usage(input: a.input + b.input, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output,
+              cacheWrite: a.cacheWrite + b.cacheWrite)
     }
 }
 

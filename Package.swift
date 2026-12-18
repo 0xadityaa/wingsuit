@@ -26,6 +26,7 @@ let package = Package(
             name: "wingsuit",
             dependencies: ["WingsuitCore", "WingsuitModels", "WingsuitMac", "WingsuitVoice"]
         ),
+        .executableTarget(name: "hangar", path: "Sources/hangar"),
         .testTarget(name: "WingsuitCoreTests", dependencies: ["WingsuitCore"]),
     ],
     swiftLanguageModes: [.v5]

@@ -56,7 +56,7 @@ public struct Gate: Sendable {
     public func tier1(_ action: Action, _ obs: Observation) -> Tier1 {
         let app = obs.app.lowercased()
         switch action {
-        case .wait, .look, .say, .ask, .done, .scroll, .open:
+        case .wait, .look, .say, .ask, .done, .scroll, .open, .select:
             return .safe
         case .url(let u):
             let lower = u.lowercased()

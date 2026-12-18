@@ -106,9 +106,9 @@ public struct AnthropicPlanner: Planner {
                         case "message_start":
                             if let usage = (event["message"] as? [String: Any])?["usage"] as? [String: Any] {
                                 let cached = usage["cache_read_input_tokens"] as? Int ?? 0
-                                let fresh = (usage["input_tokens"] as? Int ?? 0)
-                                    + (usage["cache_creation_input_tokens"] as? Int ?? 0)
-                                continuation.yield(.usage(Usage(input: fresh + cached, cachedInput: cached)))
+                                let written = usage["cache_creation_input_tokens"] as? Int ?? 0
+                                let fresh = (usage["input_tokens"] as? Int ?? 0) + written
+                                continuation.yield(.usage(Usage(input: fresh + cached, cachedInput: cached, cacheWrite: written)))
                             }
                         case "content_block_delta":
                             if let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta",

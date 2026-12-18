@@ -10,12 +10,17 @@ public final class Hands {
     public static let tag: Int64 = 0x57494E47
     private let source = CGEventSource(stateID: .combinedSessionState)
 
+    /// When set, keyboard events are delivered straight to this process, so
+    /// typing reaches an app that is not in front and never lands in
+    /// whatever the person is using.
+    public var keyboardPID: pid_t?
+
     public init() {}
 
-    private func post(_ event: CGEvent?) {
+    private func post(_ event: CGEvent?, keyboard: Bool = false) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: Self.tag)
-        event.post(tap: .cghidEventTap)
+        if keyboard, let pid = keyboardPID { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
     }
 
     public func move(to point: CGPoint) {
@@ -58,7 +63,7 @@ public final class Hands {
                 for isDown in [true, false] {
                     let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown)
                     event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                    post(event)
+                    post(event, keyboard: true)
                 }
             }
         }
@@ -81,7 +86,7 @@ public final class Hands {
         for isDown in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: isDown)
             event?.flags = flags
-            post(event)
+            post(event, keyboard: true)
         }
     }
 
@@ -128,6 +133,70 @@ public final class Hands {
         var readBack: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &readBack)
         return (readBack as? String) == text
+    }
+
+    /// Give a text field keyboard focus and select its contents, with no
+    /// pointer movement. Returns false if the field would not take focus.
+    public func focusAndSelectAll(_ element: AXUIElement, currentLength: Int) -> Bool {
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        var focused: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXFocusedAttribute as CFString, &focused)
+        guard (focused as? Bool) == true else { return false }
+        guard currentLength > 0 else { return true }
+        var range = CFRange(location: 0, length: currentLength)
+        guard let value = AXValueCreate(.cfRange, &range) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    /// Pick an option of a pop-up button by name. AppKit keeps the options
+    /// as children of the button even while the menu is closed, so the
+    /// option can be pressed directly. SwiftUI builds them only when the
+    /// menu opens, so the fallback opens it, presses the option and lets the
+    /// menu close itself.
+    public func select(_ element: AXUIElement, option: String) async -> Bool {
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &value)
+            return (value as? [AXUIElement]) ?? []
+        }
+        func title(_ e: AXUIElement) -> String {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(e, kAXTitleAttribute as CFString, &value)
+            return (value as? String) ?? ""
+        }
+        let wanted = option.lowercased()
+        func find() -> AXUIElement? {
+            var queue = children(element)
+            var depth = 0
+            while !queue.isEmpty, depth < 3 {
+                if let hit = queue.first(where: { title($0).lowercased() == wanted }) { return hit }
+                queue = queue.flatMap(children)
+                depth += 1
+            }
+            return nil
+        }
+        if let hit = find() { return press(hit) }
+        // Opening a menu blocks the caller until the menu closes, so open it
+        // from another thread and keep going.
+        let opener = element
+        DispatchQueue.global().async { _ = AXUIElementPerformAction(opener, kAXPressAction as CFString) }
+        for _ in 0..<25 {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            if let hit = find() { return press(hit) }
+        }
+        // Nothing matched: close the menu again rather than leave it hanging.
+        if let menu = children(element).first { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+        return false
+    }
+
+    public func value(_ element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
+        return value as? String
+    }
+
+    public func increment(_ element: AXUIElement, up: Bool) -> Bool {
+        AXUIElementPerformAction(element, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) == .success
     }
 
     public func focus(_ element: AXUIElement) {

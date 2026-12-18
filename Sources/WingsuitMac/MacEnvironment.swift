@@ -16,12 +16,37 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// Under `.auto`, attach a screenshot when the tree has fewer controls
     /// than this. A canvas, a game or a badly labelled app looks like that.
     public var sparseThreshold = 5
+    /// Work on this process rather than the frontmost app.
+    public var target: pid_t? { didSet { reader.target = target } }
+    /// Never take the keyboard or the pointer from the person: press and
+    /// write through accessibility, and deliver keys straight to the target.
+    public var background = false { didSet { hands.keyboardPID = background ? target : nil } }
+    private var seen: Set<pid_t> = []
 
     public init() {}
+
+    public convenience init(target: pid_t, background: Bool) {
+        self.init()
+        self.target = target
+        self.background = background
+        hands.keyboardPID = background ? target : nil
+        reader.target = target
+    }
+
+    /// Coordinate clicks need the window in front, whatever the mode.
+    private func bringForward() async {
+        guard let target, NSWorkspace.shared.frontmostApplication?.processIdentifier != target else { return }
+        NSRunningApplication(processIdentifier: target)?.activate()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+    }
 
     /// Start the screen stream. Returns a warning instead of failing, since
     /// the agent can still work from the accessibility tree alone.
     public func start() async -> String? {
+        // A background target is watched through accessibility and
+        // screenshotted per window; the display stream would show whatever
+        // sits on top of it.
+        if target != nil && background { return nil }
         do {
             try await screen.start()
             return nil
@@ -37,19 +62,45 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     }
 
     public func observe(image: ImagePolicy) async throws -> Observation {
-        let snapshot = try reader.snapshot()
+        var snapshot = try reader.snapshot()
+        // Electron and Chromium build their tree only after the first request.
+        if !seen.contains(snapshot.pid) {
+            seen.insert(snapshot.pid)
+            var tries = 0
+            while snapshot.elements.isEmpty, tries < 6 {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                snapshot = try reader.snapshot()
+                tries += 1
+            }
+        }
+        screen.focus = snapshot.windowFrame
         let elements = registry.assign(snapshot.elements)
         handles = Dictionary(zip(elements.map(\.id), snapshot.handles), uniquingKeysWith: { first, _ in first })
         lastFingerprint = Self.fingerprint(elements)
         let controls = elements.filter { $0.role != "text" && $0.role != "heading" && $0.role != "image" }.count
         let attach = image == .always || (image == .auto && controls < sparseThreshold)
-        return Observation(app: snapshot.app, window: snapshot.window, elements: elements,
-                           hasModal: snapshot.hasModal, image: attach ? screen.jpeg() : nil,
-                           imageScale: screen.scale)
+        var shot: (data: Data, origin: CGPoint)?
+        var imageScale = screen.scale
+        if attach {
+            if screen.isRunning {
+                shot = screen.capture()
+            } else if let frame = snapshot.windowFrame {
+                shot = await screen.windowShot(pid: snapshot.pid, frame: frame)
+                imageScale = 1
+            }
+        }
+        var observation = Observation(app: snapshot.app, window: snapshot.window, elements: elements,
+                                      hasModal: snapshot.hasModal, image: shot?.data, imageScale: imageScale)
+        observation.imageOriginX = Double(shot?.origin.x ?? 0)
+        observation.imageOriginY = Double(shot?.origin.y ?? 0)
+        return observation
     }
 
     public func perform(_ action: Action, in observation: Observation) async throws -> String {
         changeMark = screen.changeCount()
+        if ScreenWatcher.debug {
+            FileHandle.standardError.write("\(Int(Date().timeIntervalSince1970 * 1000) % 100000) ACT \(action.line)\n".data(using: .utf8)!)
+        }
         func point(of id: Int) throws -> (CGPoint, UIElement, AXUIElement) {
             guard let element = observation.element(id), let handle = handles[id] else {
                 throw WingsuitError("element \(id) is not available")
@@ -62,23 +113,47 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             await overlay?.ping(at: center, label: element.label)
             // Fast route: tell the app the control was pressed. No cursor.
             if button == .left, count == 1, element.pressable, hands.press(handle) { return "pressed" }
+            if button == .left, count == 1, element.label == "increase" || element.label == "decrease", hands.press(handle) { return "pressed" }
+            await bringForward()
             hands.click(at: center, button: button, count: count)
             return "clicked"
+        case .select(let id, let option):
+            let (center, element, handle) = try point(of: id)
+            await overlay?.ping(at: center, label: element.label)
+            if await hands.select(handle, option: option) { return "selected" }
+            throw WingsuitError("\"\(option)\" is not an option of element \(id); click it to open it and pick from what appears")
         case .click(.point(let x, let y), let button, let count):
-            let target = CGPoint(x: x * observation.imageScale, y: y * observation.imageScale)
+            let target = CGPoint(x: x * observation.imageScale + observation.imageOriginX,
+                                 y: y * observation.imageScale + observation.imageOriginY)
+            await bringForward()
             await overlay?.ping(at: target, label: "")
             hands.click(at: target, button: button, count: count)
             return "clicked"
         case .fill(let id, let text):
             let (center, element, handle) = try point(of: id)
             await overlay?.ping(at: center, label: element.label)
+            // Writing the value attribute looks like it works and often does
+            // not: SwiftUI, React and most web inputs keep their own copy of
+            // the text and never hear about the write. Real key events are
+            // the only route every toolkit honours, so: focus the field
+            // through accessibility (no click), select what is there, type.
+            if hands.focusAndSelectAll(handle, currentLength: (element.value ?? "").utf16.count) {
+                if text.isEmpty { try hands.key("delete") } else { try hands.type(text) }
+                // Key events are delivered asynchronously. Wait for the field
+                // to show the text rather than guessing how long that takes.
+                for _ in 0..<40 {
+                    if hands.value(handle) == text { return "typed" }
+                    try await Task.sleep(nanoseconds: 15_000_000)
+                }
+                return "typed, but the field shows \"\(hands.value(handle) ?? "")\""
+            }
             if hands.setValue(handle, text) { return "set" }
-            // Some fields (many web inputs) ignore a direct write. Type instead.
+            await bringForward()
             hands.click(at: center)
             try await Task.sleep(nanoseconds: 60_000_000)
             try hands.key("cmd+a")
             try hands.type(text)
-            return "typed"
+            return "clicked and typed"
         case .type(let text):
             try hands.type(text)
             return "typed"
@@ -89,7 +164,9 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             var at: CGPoint?
             switch target {
             case .element(let id): at = try point(of: id).0
-            case .point(let x, let y): at = CGPoint(x: x * observation.imageScale, y: y * observation.imageScale)
+            case .point(let x, let y):
+                at = CGPoint(x: x * observation.imageScale + observation.imageOriginX,
+                             y: y * observation.imageScale + observation.imageOriginY)
             case nil: at = nil
             }
             hands.scroll(at: at, direction: direction, amount: amount)
@@ -120,18 +197,24 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         if screen.isRunning {
             return await screen.settle(since: changeMark, timeout: timeout)
         }
-        // No screen stream: watch the accessibility tree until two reads agree.
+        // No screen stream: watch the accessibility tree until it holds
+        // still. Reads queue behind whatever the app is doing, so the first
+        // read already reflects an action the app has finished handling.
         let start = Date()
         let before = lastFingerprint
         var previous: Int?
+        var stableSince = Date()
         while Date().timeIntervalSince(start) < timeout {
-            try? await Task.sleep(nanoseconds: 70_000_000)
-            guard let snapshot = try? reader.snapshot() else { continue }
+            guard let snapshot = try? reader.snapshot() else {
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                continue
+            }
             let now = Self.fingerprint(registry.assign(snapshot.elements))
-            if now == previous {
+            if now != previous { previous = now; stableSince = Date() }
+            if Date().timeIntervalSince(stableSince) >= 0.06 {
                 return SettleResult(changed: now != before, waited: Date().timeIntervalSince(start))
             }
-            previous = now
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
         return SettleResult(changed: true, waited: timeout)
     }

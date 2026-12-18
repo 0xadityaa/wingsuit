@@ -10,6 +10,16 @@ public struct PilotConfig: Sendable {
     /// How long the person must be idle before the agent resumes.
     public var humanQuietSeconds = 1.0
     public var useFastPath = true
+    /// Send only what changed after the first turn. Off = the whole tree every turn.
+    public var useDiffs = true
+    /// Run each line as it arrives. Off = wait for the whole reply first.
+    public var streamExecution = true
+    /// Sleep this long after every action instead of watching the screen settle.
+    public var fixedSleep: Double?
+    /// Off = the model gets a screenshot and no element list (the classic loop).
+    public var showTree = true
+    /// When a saved recipe stops fitting the screen, let the model finish the job.
+    public var recipeFallback = true
     public init() {}
 }
 
@@ -38,6 +48,28 @@ public struct RunResult: Sendable {
     public var turns: Int
     public var actions: Int
     public var wallMs: Double
+    /// "model", "recipe", "recipe+model" or "rule".
+    public var source = "model"
+}
+
+/// One line of the flight recorder: what the agent did, to what, whether the
+/// gate let it, and how it went. The audit log and saved recipes are both
+/// built from these.
+public struct JournalEntry: Codable, Sendable {
+    public var turn: Int
+    public var line: String
+    public var role: String?
+    public var label: String?
+    public var key: String?
+    public var app: String
+    /// "allow", "confirm: reason" or "block: reason".
+    public var verdict: String
+    public var approved: Bool?
+    public var result: String
+    public var ok: Bool
+    public var atMs: Double
+    public var ms: Double
+    public var source: String
 }
 
 /// The loop. One turn is:
@@ -60,6 +92,8 @@ public final class Pilot {
     public var onEvent: (PilotEvent) -> Void = { _ in }
     /// Called for actions the gate wants approved. Return true to proceed.
     public var confirm: (Action, String) async -> Bool = { _, _ in false }
+    public private(set) var journal: [JournalEntry] = []
+    public var onJournal: (JournalEntry) -> Void = { _ in }
 
     public init(
         env: Environment, planner: Planner, gate: Gate = Gate(), trace: Trace = Trace(),
@@ -83,14 +117,86 @@ public final class Pilot {
         var wantImage = false
         var sawAction = false
         var planStart: Double
+        var cap = Int.max
+        var source = "model"
+        /// The last line did not run, or ran and failed.
+        var failed = false
     }
 
-    public func run(task: String) async -> RunResult {
+    private func log(_ s: TurnState, _ action: Action, verdict: String, approved: Bool?, result: String, ok: Bool, from start: Double) {
+        let element = action.elementID.flatMap { s.current.element($0) }
+        let entry = JournalEntry(
+            turn: trace.turn, line: action.line, role: element?.role, label: element?.label, key: element?.key,
+            app: s.current.app, verdict: verdict, approved: approved, result: result, ok: ok,
+            atMs: start, ms: trace.now() - start, source: s.source)
+        journal.append(entry)
+        onJournal(entry)
+    }
+
+    /// Run a task. With a recipe, its recorded steps are replayed first with
+    /// no model at all; the model takes over only if a step no longer fits.
+    public func run(task: String, recipe: Recipe? = nil) async -> RunResult {
         let start = trace.now()
         var actionsRun = 0
         var turns = 0
+        var source = "model"
         func finish(_ outcome: RunOutcome) -> RunResult {
-            RunResult(outcome: outcome, turns: turns, actions: actionsRun, wallMs: trace.now() - start)
+            RunResult(outcome: outcome, turns: turns, actions: actionsRun, wallMs: trace.now() - start, source: source)
+        }
+        var preface = ""
+
+        if let recipe, !recipe.steps.isEmpty {
+            source = "recipe"
+            trace.turn = 0
+            guard var current = try? await env.observe(image: .never) else {
+                return finish(.failed("could not read the screen"))
+            }
+            var state = TurnState(task: task, current: current, modalAtStart: current.hasModal, planStart: trace.now())
+            state.source = "recipe"
+            var completed: [String] = []
+            var broke: String?
+            for recorded in recipe.steps {
+                await waitForHuman()
+                if interrupt.isStopped { return finish(.stopped) }
+                guard var action = ActionParser.parse(recorded.line) else { continue }
+                if action.elementID != nil {
+                    if state.dirty {
+                        let recheck = trace.now()
+                        if let fresh = try? await env.observe(image: .never) { state.current = fresh }
+                        trace.record("recheck", from: recheck)
+                        state.dirty = false
+                    }
+                    // Wait for the element the way a person would: it may
+                    // still be sliding in.
+                    var waited = 0
+                    while recorded.resolve(in: state.current) == nil, waited < 10 {
+                        try? await Task.sleep(nanoseconds: 120_000_000)
+                        if let fresh = try? await env.observe(image: .never) { state.current = fresh }
+                        waited += 1
+                    }
+                    if waited > 0 { trace.recordDuration("wait-for", ms: Double(waited) * 120) }
+                    current = state.current
+                    guard let match = recorded.resolve(in: current) else {
+                        broke = "\"\(recorded.label ?? recorded.line)\" was not on screen"
+                        break
+                    }
+                    action = action.retargeted(to: match.id)
+                }
+                state.modalAtStart = state.current.hasModal
+                state.failed = false
+                _ = await step(action.line, &state)
+                if let outcome = state.outcome { actionsRun += state.ran; return finish(outcome) }
+                if state.failed { broke = state.results.last ?? "a step failed"; break }
+                completed.append(recorded.line)
+            }
+            actionsRun += state.ran
+            guard let broke else { return finish(.done("replayed \(completed.count) saved steps")) }
+            guard config.recipeFallback else { return finish(.failed("recipe stopped fitting: \(broke)")) }
+            // The screen no longer matches the recording. Hand over to the model.
+            source = "recipe+model"
+            onEvent(.note("saved recipe stopped fitting (\(broke)); switching to the model"))
+            preface = completed.isEmpty ? "" :
+                "\n\nSome steps were already carried out before you took over. Check the screen below and do only what is still missing."
         }
 
         // Fast path: no model at all for commands a rule can settle.
@@ -110,7 +216,7 @@ public final class Pilot {
                     break
                 }
             }
-            if !failed { return finish(.done("")) }
+            if !failed { source = "rule"; return finish(.done("")) }
             // The rule guessed wrong ("open the pod bay doors"). Let the model handle it.
         }
 
@@ -129,7 +235,7 @@ public final class Pilot {
             if interrupt.isStopped { return finish(.stopped) }
 
             // 1. Observe.
-            let policy: ImagePolicy = wantImage ? .always : config.imagePolicy
+            let policy: ImagePolicy = wantImage || !config.showTree ? .always : config.imagePolicy
             wantImage = false
             let observeStart = trace.now()
             let obs: Observation
@@ -141,8 +247,9 @@ public final class Pilot {
             trace.record("observe", from: observeStart, note: obs.image == nil ? "tree" : "tree+image")
             onEvent(.observed(elements: obs.elements.count, image: obs.image != nil, ms: trace.now() - observeStart))
 
-            let text = previous.map { Prompt.nextTurn(results: results, previous: $0, observation: obs) }
-                ?? Prompt.firstTurn(task: task, observation: obs)
+            let text = previous.map {
+                Prompt.nextTurn(results: results, previous: $0, observation: obs, diffs: config.useDiffs, tree: config.showTree)
+            } ?? Prompt.firstTurn(task: task + preface, observation: obs, tree: config.showTree)
             // Only the newest screenshot is worth its tokens.
             if obs.image != nil { for i in messages.indices { messages[i].imageJPEG = nil } }
             messages.append(ChatMessage(role: .user, text: text, imageJPEG: obs.image))
@@ -150,6 +257,8 @@ public final class Pilot {
 
             // 2. Plan and act, interleaved.
             var state = TurnState(task: task, current: obs, modalAtStart: obs.hasModal, planStart: trace.now())
+            state.cap = config.maxActionsPerTurn
+            var held: [String] = []
             var splitter = LineSplitter()
             var modelWait = 0.0
             do {
@@ -164,13 +273,17 @@ public final class Pilot {
                         trace.add(usage)
                     case .text(let piece):
                         for line in splitter.feed(piece) {
+                            if !config.streamExecution { held.append(line); continue }
                             if await step(line, &state) { stop = true; break }
                         }
                     }
                 }
                 // Leaving this scope drops the iterator, which cancels the
                 // request: tokens the agent will not use are never generated.
-                if !stop, let rest = splitter.flush() { _ = await step(rest, &state) }
+                if let rest = splitter.flush(), !stop {
+                    if config.streamExecution { _ = await step(rest, &state) } else { held.append(rest) }
+                }
+                for line in held { if await step(line, &state) { break } }
             } catch {
                 return finish(.failed("model error: \(error)"))
             }
@@ -211,6 +324,7 @@ public final class Pilot {
         if interrupt.isStopped { s.outcome = .stopped; return true }
         if interrupt.humanActive(within: config.humanQuietSeconds) {
             s.results.append("\(action.line) -> not run: the person took control of the computer")
+            s.failed = true
             return true
         }
 
@@ -237,31 +351,46 @@ public final class Pilot {
             s.dirty = false
         }
         if let id = action.elementID, s.current.element(id) == nil {
+            // One more look before giving up: the tree may be mid-update.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if let fresh = try? await env.observe(image: .never) { s.current = fresh }
+        }
+        if let id = action.elementID, s.current.element(id) == nil {
             s.results.append("\(action.line) -> not run: element \(id) is no longer on screen")
+            s.failed = true
             return true
         }
         if action.isBlind, s.current.hasModal, !s.modalAtStart {
             s.results.append("\(action.line) -> not run: a dialog appeared")
+            s.failed = true
             return true
         }
 
         let gateStart = trace.now()
         let verdict = await gate.review(action, s.current, task: s.task)
         trace.record("gate", from: gateStart)
+        var verdictText = "allow"
+        var approval: Bool?
         switch verdict {
         case .allow:
             break
         case .block(let reason):
             onEvent(.blocked(action, reason))
             s.results.append("\(action.line) -> blocked: \(reason)")
+            log(s, action, verdict: "block: \(reason)", approved: nil, result: "blocked", ok: false, from: gateStart)
+            s.failed = true
             return true
         case .confirm(let reason):
             onEvent(.confirm(action, reason))
+            verdictText = "confirm: \(reason)"
             let start = trace.now()
             let approved = await confirm(action, reason)
             trace.record("approval", from: start)
+            approval = approved
             if !approved {
                 s.results.append("\(action.line) -> not run: the person declined this step")
+                log(s, action, verdict: verdictText, approved: false, result: "declined", ok: false, from: gateStart)
+                s.failed = true
                 return true
             }
         }
@@ -273,20 +402,28 @@ public final class Pilot {
             trace.record("act", from: actStart, note: action.line)
             s.results.append("\(action.line) -> \(note)")
             onEvent(.result(note))
+            log(s, action, verdict: verdictText, approved: approval, result: note, ok: true, from: actStart)
             s.ran += 1
         } catch {
             trace.record("act", from: actStart, note: action.line)
             s.results.append("\(action.line) -> failed: \(error)")
             onEvent(.result("failed: \(error)"))
+            log(s, action, verdict: verdictText, approved: approval, result: "failed: \(error)", ok: false, from: actStart)
+            s.failed = true
             return true
         }
 
-        if case .wait = action { return s.ran >= config.maxActionsPerTurn }
+        if case .wait = action { return s.ran >= s.cap }
         let settleStart = trace.now()
-        let settled = await env.settle(timeout: config.settleTimeout)
+        if let fixed = config.fixedSleep {
+            try? await Task.sleep(nanoseconds: UInt64(fixed * 1_000_000_000))
+            s.dirty = true
+        } else {
+            let settled = await env.settle(timeout: config.settleTimeout)
+            if settled.changed { s.dirty = true }
+        }
         trace.record("settle", from: settleStart)
-        if settled.changed { s.dirty = true }
-        return s.ran >= config.maxActionsPerTurn
+        return s.ran >= s.cap
     }
 
     private func waitForHuman() async {

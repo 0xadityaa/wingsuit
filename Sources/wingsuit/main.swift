@@ -120,6 +120,12 @@ func doctor(_ args: [String]) -> Int32 {
 func see(_ args: [String]) async -> Int32 {
     let env = MacEnvironment()
     let wantImage = option("--image", in: args)
+    if let name = option("--app", in: args) {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName?.lowercased() == name.lowercased() }) else {
+            out("error: no running app named \(name)"); return 1
+        }
+        env.reader.target = app.processIdentifier
+    }
     if wantImage != nil, let warning = await env.start() { out("note: \(warning)") }
     do {
         var times: [Double] = []
@@ -329,12 +335,13 @@ case "run", "listen":
         exit(code)
     }
     app.run()
-case "demo", "see", "transcribe":
+case "demo", "see", "transcribe", "bench":
     Task.detached {
         let code: Int32
         switch command {
         case "demo": code = await demo(rest)
         case "see": code = await see(rest)
+        case "bench": code = await bench(rest)
         default: code = await transcribe(rest)
         }
         exit(code)

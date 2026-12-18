@@ -24,6 +24,8 @@ public enum Action: Equatable, Sendable {
     case click(Target, button: MouseButton, count: Int)
     /// Set a text field's value directly through accessibility. No keystrokes.
     case fill(Int, String)
+    /// Choose an option of a pop-up menu by name, without opening the menu.
+    case select(Int, String)
     case type(String)
     case key(String)
     case scroll(Target?, ScrollDirection, Int)
@@ -39,7 +41,7 @@ public enum Action: Equatable, Sendable {
     /// The element this action needs to still exist, if any.
     public var elementID: Int? {
         switch self {
-        case .click(.element(let id), _, _), .fill(let id, _): return id
+        case .click(.element(let id), _, _), .fill(let id, _), .select(let id, _): return id
         case .scroll(.some(.element(let id)), _, _): return id
         default: return nil
         }
@@ -50,6 +52,18 @@ public enum Action: Equatable, Sendable {
         switch self {
         case .type, .key: return true
         default: return false
+        }
+    }
+
+    /// The same action aimed at a different element number. Used when a
+    /// recorded action is replayed against a freshly read screen.
+    public func retargeted(to id: Int) -> Action {
+        switch self {
+        case .click(.element, let button, let count): return .click(.element(id), button: button, count: count)
+        case .fill(_, let text): return .fill(id, text)
+        case .select(_, let option): return .select(id, option)
+        case .scroll(.some(.element), let direction, let amount): return .scroll(.element(id), direction, amount)
+        default: return self
         }
     }
 
@@ -80,6 +94,7 @@ public enum Action: Equatable, Sendable {
             if count == 2 { s += " double" }
             return s
         case .fill(let id, let text): return "fill \(id) \(q(text))"
+        case .select(let id, let option): return "select \(id) \(q(option))"
         case .type(let text): return "type \(q(text))"
         case .key(let combo): return "key \(combo)"
         case .scroll(let target, let dir, let n):
@@ -131,6 +146,9 @@ public enum ActionParser {
         case "fill":
             guard args.count >= 2, !args[0].quoted, let id = Int(args[0].text), let value = text(1) else { return nil }
             return .fill(id, value)
+        case "select":
+            guard args.count >= 2, !args[0].quoted, let id = Int(args[0].text), let value = text(1) else { return nil }
+            return .select(id, value)
         case "type":
             return text(0).map { .type($0) }
         case "key":

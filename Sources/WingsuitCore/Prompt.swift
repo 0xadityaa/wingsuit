@@ -22,6 +22,7 @@ public enum Prompt {
           click 12                 press an element (add `right` or `double`)
           click @640,400           click a point in the screenshot, only when no element fits
           fill 7 "text"            set a text field's contents directly; faster than typing
+          select 9 "French"        choose an option of a popup or menu button by its name
           type "text"              type into whatever has focus; "\\n" presses return
           key cmd+t                press a key or shortcut (cmd, shift, alt, ctrl + a key name)
           scroll 12 down 5         scroll an element, or the window if you leave the number out
@@ -50,17 +51,24 @@ public enum Prompt {
         be finished, end with `done` and say plainly which.
         """
 
-    public static func firstTurn(task: String, observation: Observation) -> String {
-        "Task: \(task)\n\n\(TreeText.full(observation))"
+    public static func firstTurn(task: String, observation: Observation, tree: Bool = true) -> String {
+        "Task: \(task)\n\n" + screen(observation, tree: tree)
     }
 
-    public static func nextTurn(results: [String], previous: Observation, observation: Observation) -> String {
+    static func screen(_ o: Observation, tree: Bool) -> String {
+        tree ? TreeText.full(o)
+            : TreeText.header(o) + "\n(No element list this session. Work from the screenshot: click @x,y in its pixel coordinates, then type.)"
+    }
+
+    public static func nextTurn(
+        results: [String], previous: Observation, observation: Observation, diffs: Bool = true, tree: Bool = true
+    ) -> String {
         var parts: [String] = []
         if !results.isEmpty { parts.append("Results:\n" + results.joined(separator: "\n")) }
-        if let diff = TreeText.diff(from: previous, to: observation) {
+        if tree, diffs, let diff = TreeText.diff(from: previous, to: observation) {
             parts.append("Changes:\n" + diff)
         } else {
-            parts.append("Screen:\n" + TreeText.full(observation))
+            parts.append("Screen:\n" + screen(observation, tree: tree))
         }
         return parts.joined(separator: "\n\n")
     }
