@@ -71,9 +71,12 @@ public enum Prompt {
           done "Sent the email to Sam."
         The check runs here, on the live screen, and only counts text that was not there before. \
         Separate alternative wordings with |. If the text does not appear within a second, the \
-        reply stops there and you are shown the screen instead. Never write `done` while part of \
-        the task remains on a later screen or page: end the reply after the action that leads \
-        there and you will see it. Do not use `expect` when the task asks you to read something \
+        reply stops there and you are shown the screen instead. What you typed into a field does \
+        not count; expect something the app shows in response.
+        This is only for tasks that end on the screen you can see now. If the task has more \
+        steps after this screen (words like "continue", "next", "then", a checkout, a wizard), \
+        or if any step in this reply failed, do NOT write `expect` or `done`: just end the reply \
+        after your last action and you will be shown the next screen. Do not use `expect` when the task asks you to read something \
         off the screen and report it; look first.
         """
 

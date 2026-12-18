@@ -404,7 +404,10 @@ public final class Pilot {
                 if attempt > 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
                 if attempt > 0 || s.dirty, let fresh = try? await env.observe(image: .never) { s.current = fresh; s.dirty = false }
                 seen = s.current.elements.contains { element in
-                    [element.label, element.value ?? ""].contains { text in
+                    // What the agent typed into a field is not evidence of
+                    // anything: only text the app itself shows counts.
+                    let editable = ["textfield", "textarea", "combobox"].contains(element.role)
+                    return (editable ? [element.label] : [element.label, element.value ?? ""]).contains { text in
                         let lowered = text.lowercased()
                         return !lowered.isEmpty && !s.baseline.contains(lowered) && options.contains { lowered.contains($0) }
                     }

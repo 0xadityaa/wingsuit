@@ -12,9 +12,19 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 files = [pathlib.Path(p) for p in sys.argv[1:]] or sorted((root / "bench/results").glob("*.json"))
-merged = {"records": [], "tasks": {}, "modes": {}, "files": []}
+merged = {"records": [], "tasks": {}, "modes": {}, "files": [], "arc": []}
 for path in files:
     data = json.loads(path.read_text())
+    if "games" in data:
+        # An ARC-AGI-3 run: a different kind of result, shown in its own section.
+        games = data["games"]
+        merged["arc"].append({
+            "file": path.name, "model": data["model"], "actions": data["action_budget"], "turns": data["turn_budget"],
+            "games": len(games), "score": sum(g["score"] for g in games) / max(len(games), 1),
+            "levels": sum(g["levels"] for g in games), "total_levels": sum(g["win_levels"] for g in games),
+            "used": sum(g["actions"] for g in games), "cost": sum(g.get("cost", 0) for g in games),
+            "rows": [{k: g[k] for k in ("game", "levels", "win_levels", "actions", "score")} for g in games]})
+        continue
     merged["files"].append({"name": path.name, "startedAt": data["startedAt"], "machine": data["machine"], "os": data["os"]})
     for task in data["tasks"]:
         merged["tasks"][task["id"]] = task
@@ -65,6 +75,13 @@ for suite, title in [(None, "All tasks"), ("web", "Live websites (Safari and Chr
                 fmt(median([r["wallMs"] / 1000 for r in ok]), "{:.1f} s"),
                 "$0" if mode == "replay" else ("not reported" if not cost else fmt(cost, "${:.4f}")),
                 fmt(median([r["input"] for r in ok]), "{:,.0f}"), fmt(median([r["turns"] for r in ok]), "{:g}")))
+    lines.append("")
+if merged["arc"]:
+    lines += ["## ARC-AGI-3 (public games, official toolkit, not verified by ARC Prize)", "",
+              "| Model | Games | Budget per game | Mean score | Levels | Actions used |", "|---|---|---|---|---|---|"]
+    for run in merged["arc"]:
+        lines.append(f"| {run['model']} | {run['games']} | {run['actions']} actions, {run['turns']} turns | {run['score']:.2f}% | "
+                     f"{run['levels']}/{run['total_levels']} | {run['used']} |")
     lines.append("")
 (root / "bench/RESULTS.md").write_text("\n".join(lines))
 print("wrote bench/RESULTS.md")

@@ -1,0 +1,495 @@
+{
+  "action_budget" : 100,
+  "games" : [
+    {
+      "actions" : 100,
+      "cost" : 0.3265984999999999,
+      "game" : "ar25-0c556536",
+      "input_tokens" : 614564,
+      "levels" : 3,
+      "output_tokens" : 5644,
+      "score" : 16.666666666666664,
+      "scorecard" : {
+        "actions" : 100,
+        "completed" : false,
+        "id" : "ar25-0c556536",
+        "level_count" : 8,
+        "levels_completed" : 3,
+        "resets" : 0,
+        "runs" : [
+          {
+            "actions" : 0,
+            "completed" : false,
+            "guid" : "0be5ac85-444f-46fa-bc6d-678b872ea65b",
+            "level_actions" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              32,
+              50,
+              75,
+              37,
+              89,
+              159,
+              233,
+              73
+            ],
+            "level_scores" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 0,
+            "resets" : 0,
+            "score" : 0,
+            "state" : "NOT_FINISHED"
+          },
+          {
+            "actions" : 100,
+            "completed" : false,
+            "guid" : "0be5ac85-444f-46fa-bc6d-678b872ea65b",
+            "level_actions" : [
+              19,
+              20,
+              45,
+              16,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              32,
+              50,
+              75,
+              37,
+              89,
+              159,
+              233,
+              73
+            ],
+            "level_scores" : [
+              115,
+              115,
+              115,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 3,
+            "resets" : 0,
+            "score" : 16.666666666666664,
+            "state" : "NOT_FINISHED"
+          }
+        ],
+        "score" : 16.666666666666664
+      },
+      "seconds" : 60.665498040999999,
+      "state" : "NOT_FINISHED",
+      "turns" : 19,
+      "win_levels" : 8
+    },
+    {
+      "actions" : 86,
+      "cost" : 0.4069393,
+      "game" : "ft09-0d8bbf25",
+      "input_tokens" : 504686,
+      "levels" : 6,
+      "output_tokens" : 19233,
+      "score" : 100,
+      "scorecard" : {
+        "actions" : 86,
+        "completed" : true,
+        "id" : "ft09-0d8bbf25",
+        "level_count" : 6,
+        "levels_completed" : 6,
+        "resets" : 0,
+        "runs" : [
+          {
+            "actions" : 0,
+            "completed" : false,
+            "guid" : "ae39b54b-abc7-4f58-bed8-e3b13a1aff13",
+            "level_actions" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              43,
+              12,
+              23,
+              28,
+              65,
+              37
+            ],
+            "level_scores" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 0,
+            "resets" : 0,
+            "score" : 0,
+            "state" : "NOT_FINISHED"
+          },
+          {
+            "actions" : 86,
+            "completed" : true,
+            "guid" : "ae39b54b-abc7-4f58-bed8-e3b13a1aff13",
+            "level_actions" : [
+              4,
+              7,
+              14,
+              20,
+              22,
+              19
+            ],
+            "level_baseline_actions" : [
+              43,
+              12,
+              23,
+              28,
+              65,
+              37
+            ],
+            "level_scores" : [
+              115,
+              115,
+              115,
+              115,
+              115,
+              115
+            ],
+            "levels_completed" : 6,
+            "resets" : 0,
+            "score" : 100,
+            "state" : "WIN"
+          }
+        ],
+        "score" : 100
+      },
+      "seconds" : 235.81148366600002,
+      "state" : "WIN",
+      "turns" : 13,
+      "win_levels" : 6
+    },
+    {
+      "actions" : 84,
+      "cost" : 0.24869660000000005,
+      "game" : "ls20-9607627b",
+      "input_tokens" : 365279,
+      "levels" : 2,
+      "output_tokens" : 6695,
+      "score" : 10.714285714285714,
+      "scorecard" : {
+        "actions" : 84,
+        "completed" : false,
+        "id" : "ls20-9607627b",
+        "level_count" : 7,
+        "levels_completed" : 2,
+        "resets" : 0,
+        "runs" : [
+          {
+            "actions" : 0,
+            "completed" : false,
+            "guid" : "9b1238db-0e17-4388-ba41-dfea6081bf01",
+            "level_actions" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              22,
+              123,
+              73,
+              84,
+              96,
+              192,
+              186
+            ],
+            "level_scores" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 0,
+            "resets" : 0,
+            "score" : 0,
+            "state" : "NOT_FINISHED"
+          },
+          {
+            "actions" : 84,
+            "completed" : false,
+            "guid" : "9b1238db-0e17-4388-ba41-dfea6081bf01",
+            "level_actions" : [
+              15,
+              45,
+              24,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              22,
+              123,
+              73,
+              84,
+              96,
+              192,
+              186
+            ],
+            "level_scores" : [
+              115,
+              115,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 2,
+            "resets" : 0,
+            "score" : 10.714285714285714,
+            "state" : "NOT_FINISHED"
+          }
+        ],
+        "score" : 10.714285714285714
+      },
+      "seconds" : 90.097662749999998,
+      "state" : "NOT_FINISHED",
+      "turns" : 14,
+      "win_levels" : 7
+    },
+    {
+      "actions" : 92,
+      "cost" : 0.32824220000000004,
+      "game" : "re86-8af5384d",
+      "input_tokens" : 571154,
+      "levels" : 2,
+      "output_tokens" : 8481,
+      "score" : 8.3333333333333321,
+      "scorecard" : {
+        "actions" : 92,
+        "completed" : false,
+        "id" : "re86-8af5384d",
+        "level_count" : 8,
+        "levels_completed" : 2,
+        "resets" : 0,
+        "runs" : [
+          {
+            "actions" : 0,
+            "completed" : false,
+            "guid" : "fb372f88-20fb-4a6c-9296-e22d31369435",
+            "level_actions" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              26,
+              42,
+              86,
+              108,
+              189,
+              139,
+              424,
+              241
+            ],
+            "level_scores" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 0,
+            "resets" : 0,
+            "score" : 0,
+            "state" : "NOT_FINISHED"
+          },
+          {
+            "actions" : 92,
+            "completed" : false,
+            "guid" : "fb372f88-20fb-4a6c-9296-e22d31369435",
+            "level_actions" : [
+              21,
+              36,
+              35,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              26,
+              42,
+              86,
+              108,
+              189,
+              139,
+              424,
+              241
+            ],
+            "level_scores" : [
+              115,
+              115,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 2,
+            "resets" : 0,
+            "score" : 8.3333333333333321,
+            "state" : "NOT_FINISHED"
+          }
+        ],
+        "score" : 8.3333333333333321
+      },
+      "seconds" : 102.630350334,
+      "state" : "NOT_FINISHED",
+      "turns" : 17,
+      "win_levels" : 8
+    },
+    {
+      "actions" : 68,
+      "cost" : 0.72969449999999991,
+      "game" : "vc33-5430563c",
+      "input_tokens" : 1456206,
+      "levels" : 3,
+      "output_tokens" : 20261,
+      "score" : 21.428571428571427,
+      "scorecard" : {
+        "actions" : 68,
+        "completed" : false,
+        "id" : "vc33-5430563c",
+        "level_count" : 7,
+        "levels_completed" : 3,
+        "resets" : 0,
+        "runs" : [
+          {
+            "actions" : 0,
+            "completed" : false,
+            "guid" : "ffc22607-0fdc-47d6-bb1e-abfadadbbfc2",
+            "level_actions" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              7,
+              18,
+              44,
+              61,
+              131,
+              34,
+              152
+            ],
+            "level_scores" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 0,
+            "resets" : 0,
+            "score" : 0,
+            "state" : "NOT_FINISHED"
+          },
+          {
+            "actions" : 68,
+            "completed" : false,
+            "guid" : "ffc22607-0fdc-47d6-bb1e-abfadadbbfc2",
+            "level_actions" : [
+              13,
+              7,
+              25,
+              23,
+              0,
+              0,
+              0
+            ],
+            "level_baseline_actions" : [
+              7,
+              18,
+              44,
+              61,
+              131,
+              34,
+              152
+            ],
+            "level_scores" : [
+              28.994082840236686,
+              115,
+              115,
+              0,
+              0,
+              0,
+              0
+            ],
+            "levels_completed" : 3,
+            "resets" : 0,
+            "score" : 21.428571428571427,
+            "state" : "NOT_FINISHED"
+          }
+        ],
+        "score" : 21.428571428571427
+      },
+      "seconds" : 196.98478220800001,
+      "state" : "NOT_FINISHED",
+      "turns" : 30,
+      "win_levels" : 7
+    }
+  ],
+  "image" : true,
+  "model" : "claude-cli\/sonnet",
+  "note" : "Public games, official toolkit running locally. Not verified by ARC Prize.",
+  "turn_budget" : 30
+}

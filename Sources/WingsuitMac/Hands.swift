@@ -206,23 +206,46 @@ public final class Hands {
             return nil
         }
         if let hit = find() { return press(hit) }
-        // A web page's <select>: give it keyboard focus and type the
-        // option's name. Browsers jump to the matching option and tell the
-        // page, and no menu ever opens.
-        if focusAndSelectAll(element, currentLength: 0) {
-            try? type(option)
-            for _ in 0..<20 {
-                if (value(element) ?? "").lowercased() == wanted { return true }
-                try? await Task.sleep(nanoseconds: 20_000_000)
-            }
-        }
+        // (Typing the option's name into a focused <select> was tried and
+        // removed: Chrome reports the control as focused while the keys
+        // still go to the field that had focus before, so the option's
+        // name was typed into an email field.)
         // Opening a menu blocks the caller until the menu closes, so open it
         // from another thread and keep going.
         let opener = element
         DispatchQueue.global().async { _ = AXUIElementPerformAction(opener, kAXPressAction as CFString) }
+        // Browsers show a <select>'s options in a separate list that is
+        // not a child of the control, so look across the whole app too.
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        let app = AXUIElementCreateApplication(pid)
+        func role(_ e: AXUIElement) -> String {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(e, kAXRoleAttribute as CFString, &value)
+            return (value as? String) ?? ""
+        }
+        func findInOpenMenus() -> AXUIElement? {
+            var queue = children(app), visited = 0
+            while !queue.isEmpty, visited < 600 {
+                let next = queue.removeFirst()
+                visited += 1
+                let kind = role(next)
+                if kind == "AXMenuItem" || kind == "AXMenuButton", title(next).lowercased() == wanted { return next }
+                // Only menus and their containers are worth walking into.
+                if ["AXMenu", "AXWindow", "AXGroup", "AXList", "AXUnknown", "AXScrollArea"].contains(kind) { queue.append(contentsOf: children(next)) }
+            }
+            return nil
+        }
         for _ in 0..<25 {
             try? await Task.sleep(nanoseconds: 40_000_000)
-            if let hit = find() { return press(hit) }
+            if let hit = find() ?? findInOpenMenus() {
+                _ = press(hit)
+                for _ in 0..<15 {
+                    if (value(element) ?? "").lowercased() == wanted { return true }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+                return (value(element) ?? "").lowercased() == wanted
+            }
         }
         // Nothing matched: close the menu again rather than leave it hanging.
         if let menu = children(element).first { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }

@@ -102,6 +102,16 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
     <div class="table-wrap"><table id="models"></table></div>
   </section>
 
+  <section id="arcSection" hidden>
+    <div class="prose">
+      <h2>ARC-AGI-3: the same loop, a different kind of test</h2>
+      <p><a href="https://arcprize.org/arc-agi/3">ARC-AGI-3</a> is a set of small grid games with no instructions. The agent has to work out what each game wants by acting, and is scored on how few actions it needs compared with people playing for the first time. Time does not count. It measures reasoning about something never seen before, not operating a computer, so none of the speed work above helps here; what it shares with the rest of wingsuit is the loop, which plays the games through the official toolkit with only the "body" swapped.</p>
+      <p>The scores are low, and that is the honest result for a small model with a plain scaffold. A second attempt that forced the agent to keep playing instead of giving up finished one more level but used almost four times as many actions, and scored slightly lower: persistence without understanding costs more than it earns under this scoring.</p>
+    </div>
+    <div class="table-wrap"><table id="arc"></table></div>
+    <p class="note"><b>How to read this.</b> Public games only, run locally with the official <code>arc-agi</code> toolkit, which also does the scoring. One run per model. These results are not verified by ARC Prize and say nothing about the private evaluation set.</p>
+  </section>
+
   <section>
     <div class="prose">
       <h2>What broke the first time it ran for real</h2>
@@ -280,6 +290,14 @@ function render() {
       el("div", { class: "row" }, el("span", { class: "chip " + (r.success ? "ok" : "stop"), text: r.success ? "passed" : "failed" }),
         el("span", { class: "mono", text: `run ${r.run} · ${secs(r.wallMs)} · ${r.turns} turns · ${r.actions} actions · ${count(r.input)} in / ${count(r.output)} out · ${usd(r.costUSD)}${r.approvals ? ` · ${r.approvals} approval${r.approvals > 1 ? "s" : ""}` : ""}` })),
       el("pre", { text: (r.steps.join("\n") || "(no actions)") + "\n=> " + r.outcome + (r.success ? "" : "\ngraded: " + r.why) }))));
+  }
+
+  // ARC-AGI-3
+  $("arcSection").hidden = !(DATA.arc && DATA.arc.length);
+  if (DATA.arc && DATA.arc.length) {
+    $("arc").replaceChildren(el("thead", {}, el("tr", {}, ...["Model", "Games", "Budget per game", "Mean score", "Levels completed", "Actions used"].map((t, i) => el("th", { text: t, class: i ? "num" : "" })))),
+      el("tbody", {}, ...DATA.arc.map(a => el("tr", {}, el("td", { text: a.model + (a.file.includes("v2") ? " (forced to keep playing)" : "") }),
+        ...[a.games, `${a.actions} actions, ${a.turns} turns`, a.score.toFixed(2) + "%", `${a.levels} of ${a.total_levels}`, a.used].map(v => el("td", { class: "num", text: String(v) }))))));
   }
 
   // Models
