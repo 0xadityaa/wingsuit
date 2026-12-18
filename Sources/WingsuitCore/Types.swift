@@ -54,6 +54,10 @@ public struct Observation: Sendable {
     public var imageScale: Double
     /// Screen position of the image's top-left corner. The image is cropped
     /// to the window being worked on, so its (0,0) is not the screen's.
+    /// A ready-made description of the screen, for environments that are
+    /// not made of labelled controls (a game board, a terminal). When set,
+    /// it is shown to the model in place of the element list.
+    public var raw: String?
     public var imageOriginX = 0.0
     public var imageOriginY = 0.0
     public var capturedAt: Date

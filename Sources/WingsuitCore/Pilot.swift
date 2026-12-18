@@ -21,6 +21,9 @@ public struct PilotConfig: Sendable {
     /// Tell the model it may finish in the same reply by writing an
     /// `expect` the agent checks locally, instead of spending a turn to look.
     public var useExpect = true
+    /// Replace the Mac-operating instructions, for environments that are
+    /// not a Mac (see `wingsuit arc`).
+    public var systemPrompt: String?
     /// When a saved recipe stops fitting the screen, let the model finish the job.
     public var recipeFallback = true
     public init() {}
@@ -275,7 +278,7 @@ public final class Pilot {
             var splitter = LineSplitter()
             var modelWait = 0.0
             do {
-                var iterator = planner.stream(system: Prompt.system, messages: messages).makeAsyncIterator()
+                var iterator = planner.stream(system: config.systemPrompt ?? Prompt.system, messages: messages).makeAsyncIterator()
                 var stop = false
                 while !stop {
                     let waitStart = trace.now()

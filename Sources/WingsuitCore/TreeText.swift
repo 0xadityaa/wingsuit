@@ -59,13 +59,14 @@ public enum TreeText {
     }
 
     public static func full(_ o: Observation) -> String {
-        ([header(o)] + o.elements.map(line)).joined(separator: "\n")
+        if let raw = o.raw { return header(o) + "\n" + raw }
+        return ([header(o)] + o.elements.map(line)).joined(separator: "\n")
     }
 
     /// Changes since `old`, or nil when a diff would not be shorter than the
     /// whole tree (a different window, a page navigation).
     public static func diff(from old: Observation, to new: Observation) -> String? {
-        guard old.app == new.app else { return nil }
+        guard old.app == new.app, new.raw == nil else { return nil }
         let before = Dictionary(old.elements.map { ($0.id, line($0)) }, uniquingKeysWith: { a, _ in a })
         let after = Dictionary(new.elements.map { ($0.id, line($0)) }, uniquingKeysWith: { a, _ in a })
         var out: [String] = []

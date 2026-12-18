@@ -14,9 +14,11 @@ Each row adds one idea to the row above it, with the same model on the same task
 
 Read these with care:
 
-- **This is our own benchmark**, 18 tasks we wrote. It is not OSWorld and is not comparable with numbers other projects publish. No other agent has been run on these tasks yet.
+- **This is our own benchmark**: tasks we wrote, on live websites (Wikipedia, Hacker News, DuckDuckGo, GitHub, httpbin) in Safari and Chrome, in real Mac apps (TextEdit, Calculator, Finder, System Settings, Dictionary), on local web pages, and in a test app. It is not OSWorld and is not comparable with numbers other projects publish. No other agent has been run on these tasks yet.
+- **The tasks are short**, two to ten actions each. Long tasks across several apps are not covered.
+- **Live websites change.** Results on those tasks will drift.
 - **The model was reached through a subscription command-line tool**, which adds start-up time to every run. Direct API calls have not been measured.
-- **The screenshot-only row ran in front; the other rows ran in the background.** A screenshot-and-click agent only works when its window is frontmost.
+- **The screenshot-only row ran in front; the other rows ran mostly in the background.** A screenshot-and-click agent only works when its window is frontmost. Chrome also has to be in front, because it ignores keys sent to it while another app is active.
 - **Times are medians of the runs that passed.** Read the pass count next to each one.
 
 ## The idea in one minute
@@ -30,6 +32,7 @@ A classic computer-use agent runs a strict cycle: take a screenshot, send it to 
 | Act after the reply finishes | Each action runs the moment its line arrives |
 | Sleep a fixed time after acting | Continue as soon as the screen is still |
 | JSON tool calls | One short text line per action (`click 12`) |
+| A whole model turn just to see that it worked | The model writes what it expects to appear (`expect "sent"`), the agent checks the live screen itself, and the task ends in the same reply |
 | Ask a model on every repeat of a task | Replay the steps that worked last time, with no model, and fall back to the model if the screen has changed |
 | Take over the screen | Press and type through accessibility, in an app that stays in the background |
 | Ask a large model if each action is safe | Local rules first; a small decision model only for unclear cases |
@@ -56,6 +59,7 @@ export WINGSUIT_MODEL=claude-cli:haiku
 .build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
 .build/debug/wingsuit run "work out 17 times 23" --app Calculator --background   # second time: replays, no model
 .build/debug/wingsuit see --app Finder      # print what the agent perceives, with timings
+.build/debug/wingsuit bench --suite web --modes wingsuit     # five live websites in Safari and Chrome
 .build/debug/wingsuit bench --suite hangar --modes script   # 12 tasks, no model, about 20 s
 ```
 
@@ -135,14 +139,16 @@ The series plan is in [`docs/SERIES.md`](docs/SERIES.md).
 
 ```sh
 swift build
-.build/debug/wingsuit bench --models claude-cli:haiku --modes tree,settle,batch,wingsuit,replay --runs 3
+.build/debug/wingsuit bench --models claude-cli:haiku --modes tree,settle,batch,diff,wingsuit,replay --runs 3
 .build/debug/wingsuit bench --models claude-cli:haiku --modes classic      # takes over the screen while it runs
 python3 scripts/report.py                                                  # rebuilds the report and RESULTS.md
 ```
 
-- **Hangar** (`Sources/hangar`) is a small SwiftUI app with 12 scenes: forms, toggles, a popup, a stepper, a three-step wizard, a confirmation sheet, a 30-row table, a canvas with no accessibility, and a dialog that interrupts half-way. It writes its state to a file, and that file is what gets graded.
-- **Real apps**: TextEdit, Calculator, Finder, System Settings, Safari (a local web form) and Dictionary. Each is graded by the screen's text, a file on disk, or the agent's answer. An app you already have open is never touched; the task is skipped.
-- **Modes** are an ablation ladder: `classic`, `tree`, `settle`, `batch`, `wingsuit`, then `replay` (a saved recipe, no model) and `script` (a reference solution, to check the harness itself).
+- **Live websites** (`--suite web`), in Safari and in a separate Chrome with an empty profile: search Wikipedia and read an article, read the top story on Hacker News (graded against the live page), submit a real form to httpbin, search DuckDuckGo, read a GitHub repository.
+- **Mac apps** (`--suite apps`): TextEdit, Calculator, Finder, System Settings and Dictionary. Each is graded by the screen's text, a file on disk, or the agent's answer. An app you already have open is never touched; the task is skipped.
+- **Local web pages** (`--suite browser`): a form with JavaScript-controlled inputs, a three-page checkout and a pricing table, served from files so they never change.
+- **Hangar** (`--suite hangar`, `Sources/hangar`): a small SwiftUI app with 12 scenes, including a canvas with no accessibility and a dialog that interrupts half-way. It writes its state to a file, and that file is what gets graded. It exists so the ablation can be repeated exactly.
+- **Modes** are an ablation ladder: `classic`, `tree`, `settle`, `batch`, `diff`, `wingsuit`, then `replay` (a saved recipe, no model) and `script` (a reference solution, to check the harness itself).
 
 ## What works today
 
@@ -156,7 +162,9 @@ python3 scripts/report.py                                                  # reb
 | Voice in the app, push-to-talk | Transcription measured (4.1 s of speech in 120 to 146 ms on an M2); microphone capture and push-to-talk **not yet run** |
 | The safety gate's second tier | **Not yet run live**; every benchmark run used local rules only |
 
-Known gaps: single display only; the safety word lists are English heuristics and have not been red-teamed; a sheet that belongs to a covered window is missing from background screenshots; recipes replay actions, not answers, so a question ("what version is this?") is better asked with `--no-recipe`; a recipe matches the task text exactly, with no parameters yet.
+Safety behaviour worth knowing: a click at a raw screen position is refused unless the target app owns the window under that point, so the agent cannot click into another app by mistake; steps that look hard to undo wait for approval, including when a recipe replays; and the approval keys are swallowed so they are never typed into the app.
+
+Known gaps: Chrome and other Chromium apps must be in front to receive typing; Finder's menu commands act on its active window, which is unreliable while another app is in front; single display only; the safety word lists are English heuristics and have not been red-teamed; a sheet that belongs to a covered window is missing from background screenshots; recipes replay actions, not answers, so a question ("what version is this?") is better asked with `--no-recipe`; a recipe matches the task text exactly, with no parameters yet.
 
 ## How this differs from Skydive
 

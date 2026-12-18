@@ -24,6 +24,8 @@ let usage = """
       listen                  Hold Right Option, speak a task, release.
       bench                   Run the benchmark. --suite hangar|apps  --models a,b  --modes m1,m2
                               --runs N  --tasks t1,t2  --foreground  --out FILE
+      arc                     Play ARC-AGI-3 games with the same loop. --games ls20,ft09  --model SPEC
+                              --actions N  --turns N  --no-image  --verbose  --list
       recipes                 List saved recipes. `recipes clear` deletes them.
       audit [verify]          Print the audit log, or check that nobody edited it.
       transcribe FILE         Run the on-device speech model on an audio file.
@@ -375,13 +377,14 @@ case "run", "listen":
         exit(code)
     }
     app.run()
-case "demo", "see", "transcribe", "bench":
+case "demo", "see", "transcribe", "bench", "arc":
     Task.detached {
         let code: Int32
         switch command {
         case "demo": code = await demo(rest)
         case "see": code = await see(rest)
         case "bench": code = await bench(rest)
+        case "arc": code = await arc(rest)
         default: code = await transcribe(rest)
         }
         exit(code)

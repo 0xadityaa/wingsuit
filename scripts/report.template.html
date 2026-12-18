@@ -41,7 +41,7 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 <div class="page">
   <header class="masthead">
     <p class="kicker">Wingsuit · report 5 · measured</p>
-    <h1>What each idea is worth, measured on real apps</h1>
+    <h1>What each idea is worth, measured on real apps and live websites</h1>
     <p class="lede" id="lede"></p>
     <div class="series" id="meta"></div>
   </header>
@@ -115,6 +115,9 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
       <li><b>Keyboard shortcuts do not reach an app that is not in front.</b> A shortcut is a menu command with a key attached, so the agent presses the menu command.</li>
       <li><b>macOS refuses to let one app activate another.</b> Accessibility is allowed to, so raw-point clicks bring the window forward that way and hand focus back.</li>
       <li><b>A model told it may finish early will report results it has not read.</b> One prompt line saved a turn and cost a wrong answer on the calculator. It was removed.</li>
+      <li><b>The agent believed its window was in front when it was not.</b> A command-line tool has no run loop to keep "which app is frontmost" current, so a click aimed at a screen position could have landed on another app. The agent now asks the accessibility API each time, and refuses any positional click unless the target app owns the window under the point.</li>
+      <li><b>Chrome ignores keys sent to it while another app is active,</b> because its pages live in other processes. Safari does not. Chrome tasks run with Chrome in front.</li>
+      <li><b>A model told it can finish early will finish too early.</b> Given a way to end in one reply, it declared a three-page checkout done after page one. The instruction now says the check is only for the action that completes the whole task.</li>
       <li><b>The approval shortcut typed "¥" into the app.</b> A listen-only key tap cannot stop the key reaching the app, so approving a send also edited the message. The tap now swallows the answer.</li>
     </ol>
   </section>
@@ -122,9 +125,13 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
   <section>
     <div class="prose">
       <h2>How to read this, and what it does not show</h2>
-      <p><b>This is our own benchmark.</b> The tasks, the test app and the grading are all in the repository so anyone can rerun or dispute them, but nobody else has. It is not OSWorld, and nothing here should be compared with numbers other projects publish on other tasks.</p>
+      <p><b>This is our own benchmark.</b> The tasks and the grading are all in the repository so anyone can rerun or dispute them, but nobody else has. It is not OSWorld, and nothing here should be compared with numbers other projects publish on other tasks.</p>
+      <p><b>The live-website tasks depend on the sites.</b> Wikipedia, Hacker News, DuckDuckGo, GitHub and httpbin can change their pages or be slow on a given day. Hacker News is graded against the front page fetched at the moment of grading. Results on these tasks will drift over time.</p>
+      <p><b>The tasks are short.</b> Most take two to ten actions. Long tasks that span several apps are not covered, and that is where agents usually fail.</p>
+      <p><b>The model session is started while the app launches,</b> as the app does when its command bar opens, so the tool's start-up is not counted. Every row gets the same head start.</p>
+      <p><b>Not every row has the same number of runs.</b> The full wingsuit and replay rows have three runs per task; the ablation rows and the screenshot baseline have one. The counts are shown beside every figure.</p>
       <p><b>The model was reached through a subscription command-line tool, not an API.</b> That adds start-up time to the first turn of every run and its prices are the tool's own estimate at API list prices. Direct API calls should be faster; that is not measured here.</p>
-      <p><b>The screenshot-only row ran in front, the others in the background.</b> A screenshot-and-click agent only works when its window is frontmost, so running it behind another app would have handicapped it. The rows that use the accessibility tree ran without taking the keyboard, the pointer or focus.</p>
+      <p><b>The screenshot-only row ran in front, the others mostly in the background.</b> A screenshot-and-click agent only works when its window is frontmost, so running it behind another app would have handicapped it. The other rows ran without taking the keyboard, the pointer or focus, except in Chrome, which has to be in front, and for clicks at a raw screen position.</p>
       <p><b>Times are medians of the runs that passed.</b> A mode that fails often can look fast because only its easy runs count; read the pass count next to every time.</p>
       <p><b>Replay only exists for tasks that passed cleanly once.</b> A run that had to recover from a failed step, or that clicked a raw screen coordinate, is not saved as a recipe, so those tasks have no replay row.</p>
       <p><b>No other agent was run on these tasks.</b> A comparison with other open runtimes on the same tasks is the next piece of work.</p>
@@ -137,6 +144,8 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 <script>
 const DATA = /*DATA*/;
 const ORDER = ["classic", "tree", "settle", "batch", "diff", "wingsuit", "replay"];
+const SUITES = { web: "Live websites", apps: "Mac apps", browser: "Local web pages", hangar: "Test app (Hangar)" };
+const SUITE_ORDER = ["web", "apps", "browser", "hangar"];
 const PHASES = [["model", "Waiting for the model", "--s1"], ["act", "Acting", "--s2"], ["settle", "Waiting for the screen", "--s3"], ["look", "Reading the screen", "--s4"]];
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v); } kids.forEach(k => e.append(k)); return e; };
@@ -180,7 +189,8 @@ function hover(node, html) {
 }
 
 function render() {
-  const suites = [["all", "All tasks"], ...[...new Set(DATA.records.map(r => r.suite))].map(s => [s, s === "hangar" ? "Test app (12)" : "Real apps (" + new Set(DATA.records.filter(r => r.suite === s).map(r => r.task)).size + ")"])];
+  const present = SUITE_ORDER.filter(s => DATA.records.some(r => r.suite === s));
+  const suites = [["all", "All tasks"], ...present.map(s => [s, `${SUITES[s]} (${new Set(DATA.records.filter(r => r.suite === s).map(r => r.task)).size})`])];
   buttons($("suiteBtns"), suites, "suite");
   const laddered = modelsAll.filter(m => new Set(DATA.records.filter(r => r.model === m).map(r => r.mode)).size > 1);
   $("modelBtns").hidden = laddered.length < 2;
@@ -198,7 +208,8 @@ function render() {
 
   const first = DATA.files[0] || {};
   const tasksN = new Set(DATA.records.map(r => r.task)).size;
-  $("lede").textContent = `${tasksN} tasks across a purpose-built test app and ${new Set(DATA.records.filter(r => r.suite === "apps").map(r => r.task)).size} real macOS apps, ${DATA.records.length} graded runs. The same model does the same work in each row; only the shape of the loop changes.`;
+  const n = s => new Set(DATA.records.filter(r => r.suite === s).map(r => r.task)).size;
+  $("lede").textContent = `${tasksN} tasks, ${DATA.records.length} graded runs: ${n("web")} on live websites in Safari and Chrome, ${n("apps")} in real Mac apps, ${n("browser")} on local web pages and ${n("hangar")} in a purpose-built test app. The same model does the same work in each row; only the shape of the loop changes.`;
   $("meta").replaceChildren(...[["machine", first.machine], ["os", (first.os || "").replace("Version ", "macOS ")], ["model", primary], ["runs", String(DATA.records.length)], ["date", (first.startedAt || "").slice(0, 10)]]
     .map(([k, v]) => el("span", { html: `${k} <b>${v || "n/a"}</b>` })));
 
@@ -237,8 +248,8 @@ function render() {
   const tasks = Object.values(DATA.tasks).filter(t => state.suite === "all" || t.suite === state.suite);
   const head = el("tr", {}, el("th", { text: "Task" }), el("th", { text: "App" }), ...modes.map(m => el("th", { text: m })));
   const body = [];
-  for (const suite of [...new Set(tasks.map(t => t.suite))]) {
-    body.push(el("tr", { class: "group" }, el("td", { colspan: String(modes.length + 2), text: suite === "hangar" ? "Test app (Hangar)" : "Real macOS apps" })));
+  for (const suite of SUITE_ORDER.filter(s => tasks.some(t => t.suite === s))) {
+    body.push(el("tr", { class: "group" }, el("td", { colspan: String(modes.length + 2), text: SUITES[suite] })));
     for (const t of tasks.filter(t => t.suite === suite)) {
       const tr = el("tr", {}, el("td", { text: t.id }), el("td", { text: t.app }));
       hover(tr.firstChild, `<b>${t.prompt}</b><br>Tests: ${t.probes}`);

@@ -34,6 +34,14 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
     private var billed = 0.0
 
     private var fresh = false
+    static let stallSeconds = 75.0
+
+    final class Silence: @unchecked Sendable {
+        private var last = Date()
+        private let lock = NSLock()
+        func reset() { lock.lock(); last = Date(); lock.unlock() }
+        var seconds: Double { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(last) }
+    }
 
     public init(model: String) { self.model = model }
     deinit { process?.terminate() }
@@ -106,7 +114,20 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
         let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         input?.write(try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8))
 
+        // A stalled tool (a rate limit it waits out silently, a dropped
+        // connection) must not hang the agent. If nothing arrives for a
+        // while, stop the tool; the read below then ends with an error.
+        let silence = Silence()
+        let watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if silence.seconds > Self.stallSeconds { self?.process?.terminate(); return }
+            }
+        }
+        defer { watchdog.cancel() }
+
         while let line = try await lines?.next() {
+            silence.reset()
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let type = object["type"] as? String else { continue }
             if type == "stream_event", let event = object["event"] as? [String: Any] {
@@ -138,7 +159,9 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
                 return
             }
         }
-        throw WingsuitError("claude exited before finishing its reply")
+        throw WingsuitError(silence.seconds > Self.stallSeconds - 3
+            ? "claude sent nothing for \(Int(Self.stallSeconds)) s and was stopped (a usage limit, or the network)"
+            : "claude exited before finishing its reply")
     }
 }
 

@@ -280,7 +280,8 @@ let appScenarios: [Scenario] = [
     },
     Scenario(id: "finder", suite: "apps", app: "Finder",
              prompt: "Create a new folder named Reports in the folder shown in this window.",
-             probes: "a menu command, then typing into an inline rename field",
+             probes: "a menu command, then typing into an inline rename field (run in front: Finder's commands act on its active window)",
+             front: true,
              ready: { $0.window.hasPrefix("wingsuit-finder") }) { background in
         let folder = NSTemporaryDirectory() + "wingsuit-finder-\(UUID().uuidString.prefix(6))"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -447,7 +448,13 @@ func runOne(
     let pilot = Pilot(env: env, planner: planner ?? OraclePlanner(script: []), gate: Gate(decider: decider), config: config)
     var approvals = 0
     pilot.confirm = { _, _ in approvals += 1; return true }
+    // No single run may hold up the benchmark: stop it after five minutes.
+    let deadline = Task {
+        try? await Task.sleep(nanoseconds: 300_000_000_000)
+        if !Task.isCancelled { pilot.interrupt.stop() }
+    }
     let result = await pilot.run(task: task.prompt, recipe: recipe)
+    deadline.cancel()
     try await Task.sleep(nanoseconds: 250_000_000)
     let final = try? await env.observe(image: .never)
     await env.screen.stop()

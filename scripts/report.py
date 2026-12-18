@@ -50,7 +50,8 @@ models = sorted({r["model"] for r in records if r["model"] != "none"}, key=lambd
 lines = ["# Benchmark results", "",
          f"{len(records)} graded runs on {merged['files'][0]['machine']}, {merged['files'][0]['os']}. "
          "Times and costs are medians over the runs that passed. Rebuild with `python3 scripts/report.py`.", ""]
-for suite, title in [(None, "All tasks"), ("hangar", "Test app (Hangar, 12 tasks)"), ("apps", "Real macOS apps (6 tasks)")]:
+for suite, title in [(None, "All tasks"), ("web", "Live websites (Safari and Chrome)"), ("apps", "Mac apps"),
+                     ("browser", "Local web pages (Safari and Chrome)"), ("hangar", "Test app (Hangar)")]:
     lines += [f"## {title}", "", "| Mode | What it adds | Model | Passed | Time | Cost | Input tokens | Turns |", "|---|---|---|---|---|---|---|---|"]
     for mode in ORDER:
         for model in (models if mode != "replay" else ["none"]):

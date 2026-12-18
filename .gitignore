@@ -7,3 +7,6 @@ traces/
 .env
 .build-app/
 dist/
+.venv/
+bench/arc/environment_files/
+bench/arc/recordings/
