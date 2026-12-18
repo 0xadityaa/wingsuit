@@ -76,6 +76,8 @@ public struct JournalEntry: Codable, Sendable {
     public var atMs: Double
     public var ms: Double
     public var source: String
+    /// The action carried text for a password field; the line is redacted.
+    public var secret: Bool? = nil
 }
 
 /// The loop. One turn is:
@@ -137,12 +139,25 @@ public final class Pilot {
         var lastNote = ""
     }
 
+    /// What may be shown or stored for an action: text going into a
+    /// password field is never written to the screen, the log or a recipe.
+    static func shown(_ action: Action, in observation: Observation) -> Action {
+        switch action {
+        case .fill(let id, _) where observation.element(id)?.secure == true: return .fill(id, "•••")
+        case .type where observation.focused?.secure == true: return .type("•••")
+        default: return action
+        }
+    }
+
     private func log(_ s: TurnState, _ action: Action, verdict: String, approved: Bool?, result: String, ok: Bool, from start: Double) {
-        let element = action.elementID.flatMap { s.current.element($0) }
+        // Typing and keys have no target of their own: remember what had
+        // focus, so a replay can refuse to type anywhere else.
+        let element = action.elementID.flatMap { s.current.element($0) } ?? (action.isBlind ? s.current.focused : nil)
+        let shown = Self.shown(action, in: s.current)
         let entry = JournalEntry(
-            turn: trace.turn, line: action.line, role: element?.role, label: element?.label, key: element?.key,
+            turn: trace.turn, line: shown.line, role: element?.role, label: element?.label, key: element?.key,
             app: s.current.app, verdict: verdict, approved: approved, result: result, ok: ok,
-            atMs: start, ms: trace.now() - start, source: s.source)
+            atMs: start, ms: trace.now() - start, source: s.source, secret: shown != action)
         journal.append(entry)
         onJournal(entry)
     }
@@ -196,6 +211,20 @@ public final class Pilot {
                         break
                     }
                     action = action.retargeted(to: match.id)
+                } else if action.isBlind, let wanted = recorded.key {
+                    // The recording typed into a particular field. Type
+                    // only if that same field has focus now.
+                    var waited = 0
+                    while waited < 10 {
+                        if state.dirty || waited > 0, let fresh = try? await env.observe(image: .never) { state.current = fresh; state.dirty = false }
+                        if state.current.focused?.key == wanted { break }
+                        try? await Task.sleep(nanoseconds: 120_000_000)
+                        waited += 1
+                    }
+                    guard state.current.focused?.key == wanted else {
+                        broke = "the field the recording typed into does not have focus"
+                        break
+                    }
                 }
                 state.modalAtStart = state.current.hasModal
                 state.failed = false
@@ -223,9 +252,16 @@ public final class Pilot {
                     return finish(.done(summary))
                 }
                 do {
+                    if interrupt.isStopped { return finish(.stopped) }
                     onEvent(.action(action))
+                    let began = trace.now()
                     _ = try await trace.measure("act", note: action.line) { try await env.perform(action, in: blank) }
                     actionsRun += 1
+                    // Rule-driven actions are logged like any other.
+                    let entry = JournalEntry(turn: 0, line: action.line, role: nil, label: nil, key: nil, app: "", verdict: "allow",
+                                             approved: nil, result: "opened", ok: true, atMs: began, ms: trace.now() - began, source: "rule")
+                    journal.append(entry)
+                    onJournal(entry)
                 } catch {
                     failed = true
                     break
@@ -427,7 +463,7 @@ public final class Pilot {
         }
 
         let gateStart = trace.now()
-        let verdict = await gate.review(action, s.current, task: s.task)
+        let verdict = await gate.review(action, s.current, task: s.task, meaning: env.meaning(of: action))
         trace.record("gate", from: gateStart)
         var verdictText = "allow"
         var approval: Bool?
@@ -441,7 +477,7 @@ public final class Pilot {
             s.failed = true
             return true
         case .confirm(let reason):
-            onEvent(.confirm(action, reason))
+            onEvent(.confirm(Self.shown(action, in: s.current), reason))
             verdictText = "confirm: \(reason)"
             let start = trace.now()
             let approved = await confirm(action, reason)
@@ -455,7 +491,10 @@ public final class Pilot {
             }
         }
 
-        onEvent(.action(action))
+        // The person may have stopped the run while the gate or the
+        // approval was pending.
+        if interrupt.isStopped { s.outcome = .stopped; return true }
+        onEvent(.action(Self.shown(action, in: s.current)))
         let actStart = trace.now()
         do {
             let note = try await env.perform(action, in: s.current)

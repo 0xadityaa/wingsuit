@@ -418,6 +418,13 @@ func runOne(
     background: Bool, run: Int, prices: PriceTable
 ) async throws -> (BenchRecord, Recipe?) {
     let background = background && !task.front && !mode.needsFront
+    // A locked screen has no windows to operate. Wait for the person
+    // rather than record failures that say nothing about the agent.
+    if Permissions.screenLocked {
+        out("  (the screen is locked; waiting for it to be unlocked)")
+        while Permissions.screenLocked { try await Task.sleep(nanoseconds: 5_000_000_000) }
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+    }
     // The model session starts while the app launches, as it does in the
     // app when the command bar opens. Every mode gets the same head start.
     planner?.warm(system: Prompt.system)
@@ -459,7 +466,9 @@ func runOne(
     let final = try? await env.observe(image: .never)
     await env.screen.stop()
 
-    let (ok, why) = arena.finish(final, result.outcome)
+    let lockedDuring = Permissions.screenLocked
+    var (ok, why) = arena.finish(final, result.outcome)
+    if lockedDuring { ok = false; why = "the screen locked during this run; discard it" }
     let usage = pilot.trace.usage
     var phases: [String: Double] = [:]
     for row in pilot.trace.totals() { phases[row.name] = row.ms }
@@ -544,9 +553,16 @@ func bench(_ args: [String]) async -> Int32 {
                         recipe = saved
                     }
                     do {
-                        let (record, learned) = try await runOne(
+                        var (record, learned) = try await runOne(
                             task: task, mode: mode, planner: planner, decider: decider, recipe: recipe,
                             background: background, run: run, prices: prices)
+                        // A run the lock screen cut short says nothing about
+                        // the agent. Do it again once the screen is back.
+                        while record.why.hasPrefix("the screen locked") {
+                            (record, learned) = try await runOne(
+                                task: task, mode: mode, planner: makePlanner?(), decider: decider, recipe: recipe,
+                                background: background, run: run, prices: prices)
+                        }
                         records.append(record)
                         save()
                         if let learned, recipes[task.id] == nil || mode.id == "wingsuit" { recipes[task.id] = learned }

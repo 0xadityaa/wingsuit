@@ -17,7 +17,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// than this. A canvas, a game or a badly labelled app looks like that.
     public var sparseThreshold = 5
     /// Work on this process rather than the frontmost app.
-    public var target: pid_t? { didSet { reader.target = target } }
+    public var target: pid_t? { didSet { reader.target = target; hands.keyboardPID = background ? target : nil } }
     /// Never take the keyboard or the pointer from the person: press and
     /// write through accessibility, and deliver keys straight to the target.
     public var background = false { didSet { hands.keyboardPID = background ? target : nil } }
@@ -39,13 +39,35 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// before every click at a position.
     static func owner(at point: CGPoint) -> pid_t? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let me = ProcessInfo.processInfo.processIdentifier
         for window in list {
-            guard (window[kCGWindowLayer as String] as? Int) == 0,
+            // Front to back, every layer: a floating panel, a banner or a
+            // menu over the point takes the click just as a window would.
+            // Only wingsuit's own overlay (which ignores clicks) is skipped.
+            guard let owner = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), owner != me,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point) else { continue }
-            return (window[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) }
+            return owner
         }
         return nil
+    }
+
+    /// Posted key events go to whichever app is in front. Before any are
+    /// sent, confirm that app is the one being worked on.
+    private func keyboardReady() async throws {
+        guard !background, let wanted = target ?? currentPID else { return }
+        if Frontmost.pid() == wanted { return }
+        if target != nil { await bringForward() }
+        guard Frontmost.pid() == wanted else {
+            throw WingsuitError("another app came to the front, so nothing was typed (the keys would have gone to it)")
+        }
+    }
+
+    public func meaning(of action: Action) -> String? {
+        guard case .key(let combo) = action, combo.contains("+"), let pid = target ?? currentPID else { return nil }
+        let wanted = Hands.normalizeCombo(combo)
+        return hands.menuCommands(pid: pid).first { $0.key == wanted }?.path.joined(separator: " > ")
     }
 
     /// Bring the target app's window to the front and confirm that it got
@@ -58,7 +80,9 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             if let point { return Self.owner(at: point) == target }
             return Frontmost.pid() == target
         }
-        if onTop() { return nil }
+        // Even when the window is already visible, clicking it activates
+        // its app, so the caller still needs to know who to hand focus back to.
+        if onTop() { return front?.processIdentifier == target ? nil : front }
         let app = AXUIElementCreateApplication(target)
         // Asking an app to activate is refused by macOS when another app is
         // active; accessibility is allowed to. Raise the window as well.
@@ -158,9 +182,9 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             if button == .left, count == 1, element.pressable, hands.press(handle) { return "pressed" }
             if button == .left, count == 1, element.label == "increase" || element.label == "decrease", hands.press(handle) { return "pressed" }
             let previous = await bringForward(covering: center)
-            if let pid = self.target, Self.owner(at: center) != pid {
+            if let pid = self.target ?? currentPID, Self.owner(at: center) != pid {
                 await handBack(previous)
-                throw WingsuitError("could not bring the window to the front, so nothing was clicked")
+                throw WingsuitError("another window is on top of that element, so nothing was clicked")
             }
             hands.click(at: center, button: button, count: count)
             await handBack(previous)
@@ -168,6 +192,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         case .select(let id, let option):
             let (center, element, handle) = try point(of: id)
             await overlay?.ping(at: center, label: element.label)
+            try await keyboardReady()
             if await hands.select(handle, option: option) { return "selected" }
             throw WingsuitError("\"\(option)\" is not an option of element \(id); click it to open it and pick from what appears")
         case .click(.point(let x, let y), let button, let count):
@@ -182,9 +207,9 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // A click at a screen position lands on whatever is there. If
             // the window did not come forward (another app is full screen,
             // or on another desktop), clicking would hit the wrong app.
-            if let pid = self.target, Self.owner(at: target) != pid {
+            if let pid = self.target ?? currentPID, Self.owner(at: target) != pid {
                 await handBack(previous)
-                throw WingsuitError("could not bring the window to the front, so nothing was clicked; use an element number, a menu command or a key instead")
+                throw WingsuitError("another window is on top at that point, so nothing was clicked; use an element number, a menu command or a key instead")
             }
             hands.click(at: target, button: button, count: count)
             await handBack(previous)
@@ -197,6 +222,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // the text and never hear about the write. Real key events are
             // the only route every toolkit honours, so: focus the field
             // through accessibility (no click), select what is there, type.
+            try await keyboardReady()
             if hands.focusAndSelectAll(handle, currentLength: (element.value ?? "").utf16.count) {
                 if text.isEmpty { try hands.key("delete") } else { try hands.type(text) }
                 // Key events are delivered asynchronously. Wait for the field
@@ -223,6 +249,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             try hands.type(text)
             return "clicked and typed"
         case .type(let text):
+            try await keyboardReady()
             try hands.type(text)
             return "typed"
         case .key(let combo):
@@ -232,6 +259,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             if background, combo.contains("+"), let pid = currentPID, let command = hands.pressShortcut(combo, pid: pid) {
                 return "ran \(command)"
             }
+            try await keyboardReady()
             try hands.key(combo)
             return "pressed"
         case .menu(let path):
@@ -249,7 +277,21 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                              y: y * observation.imageScale + observation.imageOriginY)
             case nil: at = nil
             }
+            // Scrolling moves the real pointer and scrolls whatever is
+            // under it, so it gets the same check as a click.
+            guard let at else {
+                if background { throw WingsuitError("name an element to scroll; scrolling \"wherever the pointer is\" would scroll the app you are using") }
+                try await keyboardReady()
+                hands.scroll(at: nil, direction: direction, amount: amount)
+                return "scrolled"
+            }
+            let previous = await bringForward(covering: at)
+            if let pid = self.target ?? currentPID, Self.owner(at: at) != pid {
+                await handBack(previous)
+                throw WingsuitError("another window is on top at that point, so nothing was scrolled")
+            }
             hands.scroll(at: at, direction: direction, amount: amount)
+            await handBack(previous)
             return "scrolled"
         case .open(let name):
             let process = Process()
@@ -322,6 +364,14 @@ public enum Permissions {
         public var accessibility: Bool
         public var screenRecording: Bool
         public var inputMonitoring: Bool
+    }
+
+    /// A locked screen shows no app windows, so nothing can be read or
+    /// operated until the person unlocks it. wingsuit never unlocks a Mac
+    /// or keeps one from locking.
+    public static var screenLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) == true
     }
 
     public static func check() -> Status {

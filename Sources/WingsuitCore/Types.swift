@@ -102,6 +102,13 @@ public protocol Environment: AnyObject {
     /// soon as the app has handled the action. The full wait is for the
     /// moment before the model looks, when a late change would be missed.
     func settle(timeout: Double, quick: Bool) async -> SettleResult
+    /// What an action will really do, when the body knows more than the
+    /// action line says (a shortcut's menu command). Used by the safety gate.
+    func meaning(of action: Action) -> String?
+}
+
+extension Environment {
+    public func meaning(of action: Action) -> String? { nil }
 }
 
 public struct Usage: Sendable, Equatable {

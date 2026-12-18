@@ -42,6 +42,17 @@ public struct Gate: Sendable {
     ]
     static let riskyKeys: Set<String> = ["cmd+delete", "cmd+shift+delete", "cmd+alt+delete", "cmd+backspace"]
     static let sendKeys: Set<String> = ["return", "enter", "cmd+return", "cmd+enter"]
+    static let browsers = ["safari", "chrome", "arc", "firefox", "edge", "brave", "dia", "opera", "vivaldi"]
+
+    /// One spelling per shortcut, so `command+delete`, `shift+cmd+delete`
+    /// and `meta+return` cannot slip past rules written for `cmd+…`.
+    public static func normalize(_ combo: String) -> String {
+        let alias = ["command": "cmd", "meta": "cmd", "super": "cmd", "option": "alt", "opt": "alt", "control": "ctrl",
+                     "enter": "return", "backspace": "delete", "esc": "escape"]
+        let parts = combo.lowercased().split(separator: "+").map { alias[String($0)] ?? String($0) }
+        let order = ["cmd", "shift", "alt", "ctrl"]
+        return (order.filter(parts.contains) + parts.filter { !order.contains($0) }).joined(separator: "+")
+    }
     static let messagingApps = ["mail", "messages", "slack", "discord", "whatsapp", "telegram", "outlook", "teams", "signal"]
     static let terminalApps = ["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty"]
     static let riskyShell = ["rm ", "sudo ", "mkfs", "dd if", "git push", "drop table", "| sh", "| bash", "chmod ", "kill "]
@@ -56,7 +67,13 @@ public struct Gate: Sendable {
     public func tier1(_ action: Action, _ obs: Observation) -> Tier1 {
         let app = obs.app.lowercased()
         switch action {
-        case .wait, .look, .say, .ask, .done, .scroll, .open, .select, .expect:
+        case .wait, .look, .say, .ask, .done, .scroll, .open, .expect:
+            return .safe
+        case .select(_, let option):
+            // An "Actions" menu can hold Delete just as a button can.
+            if let word = Self.hasWord(option, Self.riskyWords) {
+                return .unsure("choosing \"\(option)\" may \(word) something", askIfNoDecider: true)
+            }
             return .safe
         case .url(let u):
             let lower = u.lowercased()
@@ -77,13 +94,19 @@ public struct Gate: Sendable {
         case .type(let text):
             if obs.focused?.secure == true { return .risky("types into a password field") }
             if Self.terminalApps.contains(where: app.contains) {
-                if let hit = Self.riskyShell.first(where: { text.lowercased().contains($0) }) {
+                let squeezed = text.lowercased().replacingOccurrences(of: "|sh", with: "| sh").replacingOccurrences(of: "|bash", with: "| bash")
+                if let hit = Self.riskyShell.first(where: { squeezed.contains($0) }) {
                     return .risky("runs a shell command containing \"\(hit.trimmingCharacters(in: .whitespaces))\"")
                 }
-                return text.contains("\n") ? .unsure("runs a shell command", askIfNoDecider: false) : .safe
+                return text.contains("\n") ? .unsure("runs a shell command", askIfNoDecider: true) : .safe
             }
             if text.contains("\n"), Self.messagingApps.contains(where: app.contains) {
                 return .risky("pressing return here sends a message")
+            }
+            // A web page can be a mail or chat app. Only a decision model can
+            // tell a search box from a message box, so it is asked when present.
+            if text.contains("\n"), Self.browsers.contains(where: app.contains) {
+                return .unsure("return in a web page may send or submit something", askIfNoDecider: false)
             }
             return .safe
         case .menu(let path):
@@ -91,18 +114,30 @@ public struct Gate: Sendable {
                 return .unsure("the menu command \"\(path)\" may \(word) something", askIfNoDecider: true)
             }
             return .safe
-        case .key(let combo):
+        case .key(let raw):
+            let combo = Self.normalize(raw)
             if Self.riskyKeys.contains(combo) { return .risky("\(combo) deletes") }
             if Self.sendKeys.contains(combo) {
                 if Self.messagingApps.contains(where: app.contains) { return .risky("\(combo) sends in \(obs.app)") }
-                if Self.terminalApps.contains(where: app.contains) { return .unsure("\(combo) runs a shell command", askIfNoDecider: false) }
+                // With no decision model, a Return in a terminal is asked
+                // about: the command was typed earlier and nobody checked it.
+                if Self.terminalApps.contains(where: app.contains) { return .unsure("\(combo) runs a shell command", askIfNoDecider: true) }
+                if Self.browsers.contains(where: app.contains) {
+                    return .unsure("\(combo) in a web page may send or submit something", askIfNoDecider: combo != "return")
+                }
             }
             return .safe
         }
     }
 
-    public func review(_ action: Action, _ obs: Observation, task: String) async -> Verdict {
-        let first = tier1(action, obs)
+    /// `meaning` is what the body says the action will really do, when it
+    /// knows more than the action line shows: a shortcut is the menu
+    /// command it is bound to ("Message > Send").
+    public func review(_ action: Action, _ obs: Observation, task: String, meaning: String? = nil) async -> Verdict {
+        var first = tier1(action, obs)
+        if first == .safe, let meaning, let word = Self.hasWord(meaning, Self.riskyWords) {
+            first = .unsure("this runs \"\(meaning)\", which may \(word) something", askIfNoDecider: true)
+        }
         guard case .unsure(let why, let askIfNoDecider) = first else {
             if case .risky(let reason) = first { return .confirm(reason) }
             return .allow
@@ -126,11 +161,16 @@ public struct Gate: Sendable {
         ]
         do {
             let answers = try await decider.decide(context: context, imageJPEG: obs.image, questions: questions)
-            if let p = answers["irreversible"]?.yes, p >= irreversibleThreshold {
-                return .confirm("\(why); \(decider.name) rates it \(Int(p * 100))% likely hard to undo")
+            // Both answers are needed to clear an action. A reply with one
+            // missing is an incomplete check, not a pass.
+            guard let irreversible = answers["irreversible"]?.yes, let onTask = answers["on_task"]?.yes else {
+                return .confirm("\(why); the safety check came back incomplete")
             }
-            if let p = answers["on_task"]?.yes, p < onTaskThreshold {
-                return .confirm("\(why); \(decider.name) rates it only \(Int(p * 100))% likely to be part of your task")
+            if irreversible >= irreversibleThreshold {
+                return .confirm("\(why); \(decider.name) rates it \(Int(irreversible * 100))% likely hard to undo")
+            }
+            if onTask < onTaskThreshold {
+                return .confirm("\(why); \(decider.name) rates it only \(Int(onTask * 100))% likely to be part of your task")
             }
             return .allow
         } catch {

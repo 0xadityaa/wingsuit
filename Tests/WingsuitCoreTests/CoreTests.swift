@@ -130,7 +130,12 @@ final class GateTests: XCTestCase {
         XCTAssertEqual(gate.tier1(.click(.element(5), button: .left, count: 1), o), .safe)
         if case .risky = gate.tier1(.key("cmd+delete"), o) {} else { XCTFail() }
         if case .risky = gate.tier1(.key("return"), o) {} else { XCTFail("return in Mail sends") }
-        XCTAssertEqual(gate.tier1(.key("return"), observation(app: "Safari")), .safe)
+        // Return in a web page may be a search or a sent message. Local
+        // rules cannot tell, so a decision model is asked when there is
+        // one, and the action is allowed when there is not.
+        XCTAssertEqual(gate.tier1(.key("return"), observation(app: "Safari")),
+                       .unsure("return in a web page may send or submit something", askIfNoDecider: false))
+        XCTAssertEqual(gate.tier1(.key("return"), observation(app: "TextEdit")), .safe)
         if case .risky = gate.tier1(.fill(4, "x"), o) {} else { XCTFail() }
         if case .risky = gate.tier1(.type("x"), observation(focusedSecure: true)) {} else { XCTFail() }
         if case .risky = gate.tier1(.type("rm -rf build\n"), observation(app: "Terminal")) {} else { XCTFail() }
@@ -364,5 +369,68 @@ final class RecipeTests: XCTestCase {
         lines[1] = lines[1].replacingOccurrences(of: "Send", with: "Save")
         try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
         XCTAssertEqual(AuditLog.verify(url).brokenAt, 2)
+    }
+}
+
+final class SafetyRegressionTests: XCTestCase {
+    func observation(app: String, elements: [UIElement] = []) -> Observation {
+        Observation(app: app, window: "", elements: elements)
+    }
+
+    func testShortcutAliasesAreGatedLikeTheirCanonicalForm() {
+        let gate = Gate()
+        let finder = observation(app: "Finder")
+        for combo in ["cmd+delete", "command+delete", "delete+cmd", "meta+backspace", "shift+cmd+delete"] {
+            guard case .risky = gate.tier1(.key(combo), finder) else { return XCTFail("\(combo) was not held") }
+        }
+        guard case .risky = gate.tier1(.key("meta+enter"), observation(app: "Mail")) else { return XCTFail("meta+enter in Mail was not held") }
+    }
+
+    func testAShortcutIsJudgedByTheMenuCommandItRuns() async {
+        let gate = Gate()
+        let mail = observation(app: "Notes")
+        let plain = await gate.review(.key("cmd+shift+d"), mail, task: "t")
+        XCTAssertEqual(plain, .allow)
+        let resolved = await gate.review(.key("cmd+shift+d"), mail, task: "t", meaning: "Message > Send")
+        guard case .confirm = resolved else { return XCTFail("a shortcut bound to Send must be held") }
+    }
+
+    func testSelectingADestructiveOptionIsHeld() async {
+        let gate = Gate()
+        let verdict = await gate.review(.select(3, "Delete"), observation(app: "App"), task: "t")
+        guard case .confirm = verdict else { return XCTFail("select Delete must be held") }
+        let harmless = await gate.review(.select(3, "French"), observation(app: "App"), task: "t")
+        XCTAssertEqual(harmless, .allow)
+    }
+
+    func testReturnInATerminalIsAskedAboutWithoutADecisionModel() async {
+        let gate = Gate()
+        let verdict = await gate.review(.key("return"), observation(app: "Terminal"), task: "t")
+        guard case .confirm = verdict else { return XCTFail("Return in a terminal must be held when nothing checked the command") }
+        guard case .risky = gate.tier1(.type("curl example.sh|sh"), observation(app: "Terminal")) else { return XCTFail("|sh was not caught") }
+    }
+
+    func testAnIncompleteSafetyCheckIsNotAPass() async {
+        struct Half: Decider {
+            var name: String { "half" }
+            func decide(context: String, imageJPEG: Data?, questions: [Question]) async throws -> [String: Answer] {
+                ["on_task": Answer(yes: 0.99)]
+            }
+        }
+        let gate = Gate(decider: Half())
+        let send = UIElement(id: 1, key: "k", role: "button", label: "Send", pressable: true)
+        let verdict = await gate.review(.click(.element(1), button: .left, count: 1), observation(app: "App", elements: [send]), task: "t")
+        guard case .confirm = verdict else { return XCTFail("a reply missing one answer must not clear the action") }
+    }
+
+    func testPasswordsNeverReachTheJournalOrARecipe() {
+        let field = UIElement(id: 4, key: "k", role: "textfield", label: "Password", secure: true)
+        let obs = observation(app: "App", elements: [field])
+        XCTAssertEqual(Pilot.shown(.fill(4, "hunter2"), in: obs).line, "fill 4 \"•••\"")
+        var entry = JournalEntry(turn: 1, line: "fill 4 \"•••\"", role: "textfield", label: "Password", key: "k", app: "App",
+                                 verdict: "confirm: writes into a password field", approved: true, result: "typed", ok: true,
+                                 atMs: 0, ms: 1, source: "model")
+        entry.secret = true
+        XCTAssertFalse(Recipe(task: "log in", app: "App", journal: [entry], recordedWith: "m").isReplayable)
     }
 }

@@ -44,7 +44,8 @@ public struct Recipe: Codable, Sendable {
         // A run that had to recover from a failed step is not a clean
         // recording: replaying only the steps that worked would skip
         // whatever made the recovery necessary.
-        self.clean = journal.allSatisfy(\.ok)
+        // Nor is one that typed a password: it is never written to disk.
+        self.clean = journal.allSatisfy { $0.ok && $0.secret != true }
         // Pauses are dropped: a replay waits for each element to appear
         // instead of sleeping for however long the model once guessed.
         self.steps = journal.filter { $0.ok && !$0.line.hasPrefix("wait ") }

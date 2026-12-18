@@ -70,10 +70,12 @@ public final class Watchdog: @unchecked Sendable {
         if type == .keyDown {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             if code == 53 {
-                if resolve(false) { return true }
+                // Count this press first: Esc twice must stop the run even
+                // when the first press also declined an approval.
                 let now = Date()
                 if now.timeIntervalSince(lastEscape) < 0.6 { interrupt.stop() }
                 lastEscape = now
+                if resolve(false) { return true }
             } else if code == 16, event.flags.contains(.maskAlternate) {
                 // Option+Y approves. It is the answer to a question the agent
                 // asked, so it must not also count as "the person took over".
