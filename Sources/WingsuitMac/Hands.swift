@@ -36,6 +36,8 @@ public final class Hands {
                 let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
                 post(event)
+                // A press and release in the same instant is dropped by some toolkits.
+                usleep(15_000)
             }
         }
     }
@@ -186,6 +188,89 @@ public final class Hands {
         }
         // Nothing matched: close the menu again rather than leave it hanging.
         if let menu = children(element).first { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+        return false
+    }
+
+    // MARK: - The menu bar as an API
+
+    public struct MenuCommand {
+        public var path: [String]
+        public var element: AXUIElement
+        public var key: String?
+    }
+    private var menus: [pid_t: [MenuCommand]] = [:]
+
+    /// Every command in an app's menu bar, with its shortcut. A menu item can
+    /// be pressed through accessibility without opening the menu and without
+    /// the app being in front, so this is how shortcuts reach a background app.
+    public func menuCommands(pid: pid_t, refresh: Bool = false) -> [MenuCommand] {
+        if !refresh, let cached = menus[pid] { return cached }
+        func attribute(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
+        }
+        var found: [MenuCommand] = []
+        func walk(_ element: AXUIElement, _ path: [String], _ depth: Int) {
+            for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                let role = attribute(child, kAXRoleAttribute) as? String ?? ""
+                if role == "AXMenu" { walk(child, path, depth); continue }
+                guard let title = attribute(child, kAXTitleAttribute) as? String, !title.isEmpty else { continue }
+                // The Apple menu holds system commands (and long lists of recent items).
+                if depth == 0, title == "Apple" { continue }
+                let here = path + [title]
+                let hasSubmenu = !((attribute(child, kAXChildrenAttribute) as? [AXUIElement]) ?? []).isEmpty
+                if hasSubmenu {
+                    if depth < 2 { walk(child, here, depth + 1) }
+                    continue
+                }
+                var key: String?
+                if let char = attribute(child, "AXMenuItemCmdChar") as? String, !char.isEmpty {
+                    let modifiers = (attribute(child, "AXMenuItemCmdModifiers") as? Int) ?? 0
+                    var parts: [String] = []
+                    if modifiers & 8 == 0 { parts.append("cmd") }
+                    if modifiers & 1 != 0 { parts.append("shift") }
+                    if modifiers & 2 != 0 { parts.append("alt") }
+                    if modifiers & 4 != 0 { parts.append("ctrl") }
+                    key = (parts + [char.lowercased()]).joined(separator: "+")
+                }
+                found.append(MenuCommand(path: here, element: child, key: key))
+            }
+        }
+        if let bar = attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) {
+            walk(bar as! AXUIElement, [], 0)
+        }
+        menus[pid] = found
+        return found
+    }
+
+    static func normalizeCombo(_ combo: String) -> String {
+        let alias = ["command": "cmd", "meta": "cmd", "super": "cmd", "option": "alt", "opt": "alt", "control": "ctrl"]
+        let parts = combo.lowercased().split(separator: "+").map { alias[String($0)] ?? String($0) }
+        let order = ["cmd", "shift", "alt", "ctrl"]
+        return (order.filter(parts.contains) + parts.filter { !order.contains($0) }).joined(separator: "+")
+    }
+
+    /// Run the menu command bound to a shortcut. False if no command has it.
+    public func pressShortcut(_ combo: String, pid: pid_t) -> String? {
+        let wanted = Self.normalizeCombo(combo)
+        for refresh in [false, true] {
+            if let hit = menuCommands(pid: pid, refresh: refresh).first(where: { $0.key == wanted }), press(hit.element) {
+                return hit.path.joined(separator: " > ")
+            }
+        }
+        return nil
+    }
+
+    public func pressMenu(_ path: String, pid: pid_t) -> Bool {
+        func clean(_ s: String) -> String {
+            s.lowercased().replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "").trimmingCharacters(in: .whitespaces)
+        }
+        let wanted = path.split(separator: ">").map { clean(String($0)) }
+        for refresh in [false, true] {
+            if let hit = menuCommands(pid: pid, refresh: refresh).first(where: { $0.path.map(clean) == wanted }) {
+                return press(hit.element)
+            }
+        }
         return false
     }
 

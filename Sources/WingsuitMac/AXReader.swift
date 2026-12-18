@@ -131,7 +131,9 @@ public final class AXReader {
                     if label.isEmpty { label = rawValue ?? "" }
                     value = nil
                 }
-                let interactive = role != "text" && role != "heading" && role != "image"
+                // A table cell with no name of its own is only a box around the
+                // text inside it, which is listed anyway.
+                let interactive = role != "text" && role != "heading" && role != "image" && role != "cell"
                 // Unlabelled text and images are noise. Unlabelled controls still matter.
                 if onScreen && (interactive || !label.isEmpty) {
                     elements.append(UIElement(

@@ -33,8 +33,11 @@ extension ModelConfig {
         }
         let providerID = String(spec[..<colon]).lowercased()
         let model = String(spec[spec.index(after: colon)...])
+        // Subscriptions, through the vendor's own command-line tool. No key.
+        if providerID == "claude-cli" { return ClaudeCLIPlanner(model: model) }
+        if providerID == "codex-cli" { return CodexCLIPlanner(model: model) }
         guard let provider = Provider.all.first(where: { $0.id == providerID }) else {
-            throw WingsuitError("unknown provider \"\(providerID)\". Known: \(Provider.all.map(\.id).joined(separator: ", "))")
+            throw WingsuitError("unknown provider \"\(providerID)\". Known: claude-cli, codex-cli, \(Provider.all.map(\.id).joined(separator: ", "))")
         }
         var key = ""
         if let variable = provider.keyVariable {
@@ -76,6 +79,7 @@ public struct PriceTable: Sendable {
     /// nil when the model has no listed price, so a missing price can never
     /// be mistaken for "free".
     public func cost(model: String, usage: Usage) -> Double? {
+        if usage.costUSD > 0 { return usage.costUSD }
         guard let price = models[model] else { return nil }
         let fresh = Double(usage.input - usage.cachedInput - usage.cacheWrite)
         return (fresh * price.input + Double(usage.cachedInput) * price.cachedInput

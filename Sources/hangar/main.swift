@@ -42,12 +42,21 @@ struct Field: View {
 }
 
 struct Card<Content: View>: View {
+    @EnvironmentObject var store: Store
     let title: String
     @ViewBuilder var content: Content
+    /// Real apps confirm what just happened. Without this an agent cannot
+    /// tell a save that worked from a button that did nothing.
+    var status: String? {
+        let done = ["saved": "Saved", "sent": "Message sent", "submitted": "Submitted", "finished": "Sign-up complete",
+                    "confirmed": "Total confirmed", "done": "Done", "cancelled": "Cancelled", "discarded": "Discarded"]
+        return done.first { store.v[$0.key] == "true" }?.value
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.title2.weight(.semibold))
             content
+            if let status { Text("✓ \(status)").foregroundStyle(.green) }
             Spacer(minLength: 0)
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

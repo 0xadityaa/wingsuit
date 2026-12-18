@@ -22,6 +22,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// write through accessibility, and deliver keys straight to the target.
     public var background = false { didSet { hands.keyboardPID = background ? target : nil } }
     private var seen: Set<pid_t> = []
+    private var currentPID: pid_t?
 
     public init() {}
 
@@ -33,11 +34,25 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         reader.target = target
     }
 
-    /// Coordinate clicks need the window in front, whatever the mode.
-    private func bringForward() async {
-        guard let target, NSWorkspace.shared.frontmostApplication?.processIdentifier != target else { return }
-        NSRunningApplication(processIdentifier: target)?.activate()
-        try? await Task.sleep(nanoseconds: 250_000_000)
+    /// Bring the target app to the front. Asking the app to activate is
+    /// refused by macOS when another app is active, so this goes through
+    /// accessibility, which is allowed to. Returns the app that was in
+    /// front, so focus can be handed back.
+    @discardableResult
+    private func bringForward() async -> NSRunningApplication? {
+        guard let target, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target else { return nil }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(target), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        for _ in 0..<30 where NSWorkspace.shared.frontmostApplication?.processIdentifier != target {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        return front
+    }
+
+    private func handBack(_ app: NSRunningApplication?) async {
+        guard let app, background else { return }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     /// Start the screen stream. Returns a warning instead of failing, since
@@ -74,6 +89,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             }
         }
         screen.focus = snapshot.windowFrame
+        currentPID = snapshot.pid
         let elements = registry.assign(snapshot.elements)
         handles = Dictionary(zip(elements.map(\.id), snapshot.handles), uniquingKeysWith: { first, _ in first })
         lastFingerprint = Self.fingerprint(elements)
@@ -91,8 +107,11 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         }
         var observation = Observation(app: snapshot.app, window: snapshot.window, elements: elements,
                                       hasModal: snapshot.hasModal, image: shot?.data, imageScale: imageScale)
-        observation.imageOriginX = Double(shot?.origin.x ?? 0)
-        observation.imageOriginY = Double(shot?.origin.y ?? 0)
+        // Coordinates are window-relative whether or not a picture was taken
+        // this turn, so a point from an earlier screenshot still lands.
+        let origin = shot?.origin ?? snapshot.windowFrame?.origin ?? .zero
+        observation.imageOriginX = Double(origin.x)
+        observation.imageOriginY = Double(origin.y)
         return observation
     }
 
@@ -114,8 +133,9 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // Fast route: tell the app the control was pressed. No cursor.
             if button == .left, count == 1, element.pressable, hands.press(handle) { return "pressed" }
             if button == .left, count == 1, element.label == "increase" || element.label == "decrease", hands.press(handle) { return "pressed" }
-            await bringForward()
+            let previous = await bringForward()
             hands.click(at: center, button: button, count: count)
+            await handBack(previous)
             return "clicked"
         case .select(let id, let option):
             let (center, element, handle) = try point(of: id)
@@ -125,10 +145,15 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         case .click(.point(let x, let y), let button, let count):
             let target = CGPoint(x: x * observation.imageScale + observation.imageOriginX,
                                  y: y * observation.imageScale + observation.imageOriginY)
-            await bringForward()
             await overlay?.ping(at: target, label: "")
+            // A click at a raw point is the one thing that cannot be done
+            // behind the person's back: the window has to be in front and
+            // the real pointer has to land on it. In background mode the
+            // window comes forward for a moment and focus is handed back.
+            let previous = await bringForward()
             hands.click(at: target, button: button, count: count)
-            return "clicked"
+            await handBack(previous)
+            return previous != nil && background ? "clicked (the window was brought forward briefly)" : "clicked"
         case .fill(let id, let text):
             let (center, element, handle) = try point(of: id)
             await overlay?.ping(at: center, label: element.label)
@@ -145,7 +170,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                     if hands.value(handle) == text { return "typed" }
                     try await Task.sleep(nanoseconds: 15_000_000)
                 }
-                return "typed, but the field shows \"\(hands.value(handle) ?? "")\""
+                throw WingsuitError("typed, but the \(element.role) now shows \"\(hands.value(handle) ?? "")\" (it may not accept typed text)")
             }
             if hands.setValue(handle, text) { return "set" }
             await bringForward()
@@ -158,8 +183,20 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             try hands.type(text)
             return "typed"
         case .key(let combo):
+            // A shortcut is a menu command with a key attached. Pressing the
+            // command itself works when the app is not in front, where
+            // posted key events are ignored.
+            if background, combo.contains("+"), let pid = currentPID, let command = hands.pressShortcut(combo, pid: pid) {
+                return "ran \(command)"
+            }
             try hands.key(combo)
             return "pressed"
+        case .menu(let path):
+            guard let pid = currentPID else { throw WingsuitError("no app to send the menu command to") }
+            guard hands.pressMenu(path, pid: pid) else {
+                throw WingsuitError("no menu command \"\(path)\"; write the path as it appears in the menu bar, e.g. \"File > New Folder\"")
+            }
+            return "chosen"
         case .scroll(let target, let direction, let amount):
             var at: CGPoint?
             switch target {

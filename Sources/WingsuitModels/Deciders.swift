@@ -114,6 +114,7 @@ public struct JevDecider: Decider {
 /// written to a config file.
 public enum ModelConfig {
     public static func planner(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> Planner {
+        if let spec = env["WINGSUIT_MODEL"], spec.contains(":"), !spec.hasPrefix("http") { return try planner(spec: spec, env: env) }
         let provider = env["WINGSUIT_PROVIDER"]?.lowercased()
             ?? (env["ANTHROPIC_API_KEY"] != nil ? "anthropic" : env["OPENAI_API_KEY"] != nil ? "openai" : "")
         switch provider {
@@ -132,6 +133,8 @@ public enum ModelConfig {
         default:
             throw WingsuitError("""
                 no model configured. Set one of:
+                  WINGSUIT_MODEL=claude-cli:haiku            (no key: uses your Claude subscription through the `claude` command)
+                  WINGSUIT_MODEL=codex-cli:gpt-6-luna        (no key: uses your ChatGPT subscription through the `codex` command)
                   ANTHROPIC_API_KEY=...                      (uses claude-haiku-5-5; override with WINGSUIT_MODEL)
                   OPENAI_API_KEY=... WINGSUIT_MODEL=...      (any Chat Completions server; set OPENAI_BASE_URL for Groq, Cerebras, Gemini, local)
                 """)

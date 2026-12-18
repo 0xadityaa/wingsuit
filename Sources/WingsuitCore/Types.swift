@@ -103,12 +103,17 @@ public struct Usage: Sendable, Equatable {
     /// Input tokens written to the provider's cache this turn (billed above
     /// the normal input price by some providers). Included in `input`.
     public var cacheWrite = 0
+    /// What the provider itself says this cost, when it says. Otherwise the
+    /// cost is worked out from token counts and a price table.
+    public var costUSD = 0.0
     public init(input: Int = 0, cachedInput: Int = 0, output: Int = 0, cacheWrite: Int = 0) {
         self.input = input; self.cachedInput = cachedInput; self.output = output; self.cacheWrite = cacheWrite
     }
     public static func + (a: Usage, b: Usage) -> Usage {
-        Usage(input: a.input + b.input, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output,
-              cacheWrite: a.cacheWrite + b.cacheWrite)
+        var sum = Usage(input: a.input + b.input, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output,
+                        cacheWrite: a.cacheWrite + b.cacheWrite)
+        sum.costUSD = a.costUSD + b.costUSD
+        return sum
     }
 }
 

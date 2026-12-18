@@ -25,6 +25,7 @@ public enum Prompt {
           select 9 "French"        choose an option of a popup or menu button by its name
           type "text"              type into whatever has focus; "\\n" presses return
           key cmd+t                press a key or shortcut (cmd, shift, alt, ctrl + a key name)
+          menu "File > New Folder" choose a menu-bar command by its path; works for any app command
           scroll 12 down 5         scroll an element, or the window if you leave the number out
           open "Safari"            launch or switch to an app
           url "https://…"          open a link in the default browser
@@ -39,7 +40,10 @@ public enum Prompt {
         of the earlier ones: filling every field of a form, a shortcut followed by typing, a URL \
         followed by nothing. Stop the turn after an action that will reveal new elements you \
         need to see (opening a menu, loading a page); you will get the new view straight away. \
-        Prefer shortcuts and `url` over hunting through menus. Prefer `fill` over click-then-type.
+        Prefer shortcuts and `url` over hunting through menus. Prefer `fill` over click-then-type. \
+        Never `wait` after an action as a precaution: the screen is already settled when you see it. \
+        Write `done` only once you have seen the result on screen; never report something you \
+        have not read.
 
         Output only action lines. A line starting with # is a note to yourself and is ignored; \
         use one only when a choice is not obvious.

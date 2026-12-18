@@ -28,6 +28,8 @@ public enum Action: Equatable, Sendable {
     case select(Int, String)
     case type(String)
     case key(String)
+    /// Choose a menu-bar command by its path, e.g. "File > New Folder".
+    case menu(String)
     case scroll(Target?, ScrollDirection, Int)
     case open(String)
     case url(String)
@@ -97,6 +99,7 @@ public enum Action: Equatable, Sendable {
         case .select(let id, let option): return "select \(id) \(q(option))"
         case .type(let text): return "type \(q(text))"
         case .key(let combo): return "key \(combo)"
+        case .menu(let path): return "menu \(q(path))"
         case .scroll(let target, let dir, let n):
             return "scroll " + (target.map { t($0) + " " } ?? "") + "\(dir.rawValue) \(n)"
         case .open(let app): return "open \(q(app))"
@@ -154,6 +157,8 @@ public enum ActionParser {
         case "key":
             guard let combo = args.first, !combo.quoted else { return nil }
             return .key(combo.text.lowercased())
+        case "menu":
+            return text(0).map { .menu($0) }
         case "scroll":
             var rest = args
             var tgt: Target?

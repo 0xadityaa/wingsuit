@@ -101,7 +101,7 @@ let benchTasks: [BenchTask] = [
     BenchTask(
         id: "swatches", prompt: "Pick the green square, then press Done.",
         expect: [("picked", .equals("green")), ("done", .equals("true"))],
-        script: [],
+        script: ["click @347,150", "click {Done}"],
         probes: "no accessibility tree for the squares: only a screenshot can solve it"),
     BenchTask(
         id: "shipping",
@@ -157,47 +157,211 @@ func scriptRecipe(task: String, lines: [String]) -> Recipe {
     return recipe
 }
 
-// MARK: - Running Hangar
+// MARK: - Where a task runs
 
-final class HangarRun {
-    let process = Process()
-    let statePath: String
-    var pid: pid_t { process.processIdentifier }
+/// A task that is ready to be worked on: the process to operate, and how to
+/// grade and clean up afterwards.
+struct Arena {
+    var pid: pid_t
+    var finish: (_ final: Observation?, _ outcome: RunOutcome) -> (Bool, String)
+}
 
-    init(scene: String, background: Bool) throws {
+struct Scenario {
+    var id: String
+    var suite: String
+    var app: String
+    var prompt: String
+    var probes: String
+    var script: [String] = []
+    /// The result is an answer in words, so there is nothing to replay.
+    var answers = false
+    /// The app has to be in front for this task (its commands act on
+    /// whichever of its windows the system considers active).
+    var front = false
+    /// The task's page or window has finished appearing.
+    var ready: ((Observation) -> Bool)?
+    var open: (_ background: Bool) async throws -> Arena
+}
+
+func waitUntil(_ timeout: Double = 8, _ condition: () -> Bool) async -> Bool {
+    let start = Date()
+    while Date().timeIntervalSince(start) < timeout {
+        if condition() { return true }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    return condition()
+}
+
+// MARK: Hangar
+
+func hangarScenario(_ task: BenchTask) -> Scenario {
+    Scenario(id: task.id, suite: "hangar", app: "Hangar (SwiftUI)", prompt: task.prompt, probes: task.probes, script: task.script) { background in
         let binary = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("hangar")
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw WingsuitError("hangar is not built next to wingsuit. Run `swift build` first.")
         }
-        statePath = NSTemporaryDirectory() + "hangar-\(UUID().uuidString).json"
+        let statePath = NSTemporaryDirectory() + "hangar-\(UUID().uuidString).json"
+        let process = Process()
         process.executableURL = binary
-        process.arguments = ["--scene", scene, "--state", statePath] + (background ? ["--background"] : [])
+        process.arguments = ["--scene", task.id, "--state", statePath] + (background ? ["--background"] : [])
         process.standardError = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         try process.run()
-    }
-
-    /// Wait until the window is readable through accessibility.
-    func ready(_ env: MacEnvironment) async -> Bool {
-        for _ in 0..<60 {
-            if let seen = try? await env.observe(image: .never), !seen.elements.isEmpty, !seen.window.isEmpty { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        return Arena(pid: process.processIdentifier) { _, _ in
+            var state: [String: String] = [:]
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: String] { state = parsed }
+            process.terminate()
+            process.waitUntilExit()
+            try? FileManager.default.removeItem(atPath: statePath)
+            return task.grade(state)
         }
-        return false
-    }
-
-    func state() -> [String: String] {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
-              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
-        return parsed
-    }
-
-    func stop() {
-        process.terminate()
-        process.waitUntilExit()
-        try? FileManager.default.removeItem(atPath: statePath)
     }
 }
+
+// MARK: Real apps
+
+/// Launch a real app for one task. An app the person already has open is
+/// never touched: the task is skipped instead. Apps launched here are quit
+/// afterwards without saving.
+func launchApp(_ name: String, bundleID: String, arguments: [String] = [], background: Bool, reuse: Bool = false) async throws -> NSRunningApplication {
+    func running() -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first }
+    if running() != nil, !reuse { throw WingsuitError("skipped: \(name) is already open, and the benchmark does not touch apps you are using") }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    // Finder is asked to open the folder itself; naming Finder as the app
+    // makes it reveal the folder inside its parent instead.
+    process.arguments = (background ? ["-g"] : []) + (name == "Finder" ? [] : ["-a", name]) + arguments
+    try process.run()
+    process.waitUntilExit()
+    guard await waitUntil(10, { running() != nil }), let app = running() else { throw WingsuitError("\(name) did not start") }
+    return app
+}
+
+func quit(_ app: NSRunningApplication) {
+    app.forceTerminate()
+    let start = Date()
+    while !app.isTerminated, Date().timeIntervalSince(start) < 4 { usleep(50_000) }
+    usleep(300_000)
+}
+
+func said(_ outcome: RunOutcome) -> String {
+    if case .done(let summary) = outcome { return summary }
+    if case .asked(let question) = outcome { return question }
+    return ""
+}
+
+let appScenarios: [Scenario] = [
+    Scenario(id: "textedit", suite: "apps", app: "TextEdit (AppKit)",
+             prompt: "Replace everything in this document with exactly this line: Wingsuit was here.",
+             probes: "a native text editor with existing text to replace",
+             script: ["fill {textarea:} \"Wingsuit was here.\""]) { background in
+        let file = NSTemporaryDirectory() + "wingsuit-note-\(UUID().uuidString.prefix(6)).txt"
+        try "Draft notes\nDelete me.".write(toFile: file, atomically: true, encoding: .utf8)
+        let app = try await launchApp("TextEdit", bundleID: "com.apple.TextEdit", arguments: [file], background: background)
+        return Arena(pid: app.processIdentifier) { final, _ in
+            let text = final?.elements.first { $0.role == "textarea" }?.value ?? ""
+            quit(app)
+            try? FileManager.default.removeItem(atPath: file)
+            let ok = text.trimmingCharacters(in: .whitespacesAndNewlines) == "Wingsuit was here."
+            return (ok, ok ? "" : "document reads \"\(text.prefix(60))\"")
+        }
+    },
+    Scenario(id: "calculator", suite: "apps", app: "Calculator",
+             prompt: "Use the calculator to work out 17 times 23.",
+             probes: "a grid of buttons; the answer must come from the app, not from the model") { background in
+        let app = try await launchApp("Calculator", bundleID: "com.apple.calculator", background: background)
+        return Arena(pid: app.processIdentifier) { final, _ in
+            let shown = (final?.elements ?? []).map { $0.label + " " + ($0.value ?? "") }.joined(separator: " | ")
+            quit(app)
+            let ok = shown.contains("391")
+            return (ok, ok ? "" : "391 is not on the display")
+        }
+    },
+    Scenario(id: "finder", suite: "apps", app: "Finder",
+             prompt: "Create a new folder named Reports in the folder shown in this window.",
+             probes: "a menu command, then typing into an inline rename field",
+             ready: { $0.window.hasPrefix("wingsuit-finder") }) { background in
+        let folder = NSTemporaryDirectory() + "wingsuit-finder-\(UUID().uuidString.prefix(6))"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try "x".write(toFile: folder + "/readme.txt", atomically: true, encoding: .utf8)
+        let app = try await launchApp("Finder", bundleID: "com.apple.finder", arguments: [folder], background: background, reuse: true)
+        try await Task.sleep(nanoseconds: 900_000_000)
+        return Arena(pid: app.processIdentifier) { _, _ in
+            var isDirectory: ObjCBool = false
+            let ok = FileManager.default.fileExists(atPath: folder + "/Reports", isDirectory: &isDirectory) && isDirectory.boolValue
+            let made = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            // Close the window this task opened, and nothing else.
+            let finder = AXUIElementCreateApplication(app.processIdentifier)
+            var windows: CFTypeRef?
+            AXUIElementCopyAttributeValue(finder, kAXWindowsAttribute as CFString, &windows)
+            for window in (windows as? [AXUIElement]) ?? [] {
+                var title: CFTypeRef?
+                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
+                guard (title as? String) == URL(fileURLWithPath: folder).lastPathComponent else { continue }
+                var close: CFTypeRef?
+                AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &close)
+                if let close { AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString) }
+            }
+            try? FileManager.default.removeItem(atPath: folder)
+            return (ok, ok ? "" : "the folder contains \(made)")
+        }
+    },
+    Scenario(id: "settings-app", suite: "apps", app: "System Settings",
+             prompt: "Find out which version of macOS this Mac is running (General, then About) and tell me the version number. Change nothing.",
+             probes: "navigating a real settings app and reading a value back", answers: true) { background in
+        let app = try await launchApp("System Settings", bundleID: "com.apple.systempreferences", background: background)
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let wanted = "\(version.majorVersion).\(version.minorVersion)"
+        return Arena(pid: app.processIdentifier) { _, outcome in
+            quit(app)
+            let ok = said(outcome).contains(wanted)
+            return (ok, ok ? "" : "expected \(wanted) in \"\(said(outcome).prefix(80))\"")
+        }
+    },
+    Scenario(id: "safari", suite: "apps", app: "Safari (web page)",
+             prompt: "On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.",
+             probes: "web content in a real browser: an input, a select, a checkbox, a button",
+             ready: { $0.elements.contains { $0.label == "Subscribe" } }) { background in
+        // A local page, so the result does not depend on the network.
+        let page = NSTemporaryDirectory() + "wingsuit-page-\(UUID().uuidString.prefix(6)).html"
+        try """
+            <!doctype html><meta charset="utf-8"><title>Newsletter</title>
+            <body style="font: 16px system-ui; padding: 40px; max-width: 520px">
+            <h1>Newsletter</h1>
+            <p><label>Email <input id="email" type="email" placeholder="you@example.com"></label></p>
+            <p><label>Plan <select id="plan"><option>Free</option><option>Pro</option><option>Team</option></select></label></p>
+            <p><label><input id="terms" type="checkbox"> I accept the terms</label></p>
+            <p><button onclick="go()">Subscribe</button> <button onclick="result.textContent='Cancelled'">Cancel</button></p>
+            <p id="result" role="status"></p>
+            <script>
+            function go() {
+              result.textContent = terms.checked ? 'Subscribed ' + email.value + ' to ' + plan.value : 'Please accept the terms';
+            }
+            </script>
+            """.write(toFile: page, atomically: true, encoding: .utf8)
+        let app = try await launchApp("Safari", bundleID: "com.apple.Safari", arguments: [page], background: background)
+        return Arena(pid: app.processIdentifier) { final, _ in
+            let shown = (final?.elements ?? []).map(\.label).joined(separator: " | ")
+            quit(app)
+            try? FileManager.default.removeItem(atPath: page)
+            let ok = shown.contains("Subscribed jo@park.dev to Pro")
+            return (ok, ok ? "" : "the page does not say \"Subscribed jo@park.dev to Pro\"")
+        }
+    },
+    Scenario(id: "dictionary", suite: "apps", app: "Dictionary",
+             prompt: "Look up the word serendipity in this dictionary and tell me its part of speech.",
+             probes: "a search field and a long page of text to read", answers: true) { background in
+        let app = try await launchApp("Dictionary", bundleID: "com.apple.Dictionary", background: background)
+        return Arena(pid: app.processIdentifier) { _, outcome in
+            quit(app)
+            let ok = said(outcome).lowercased().contains("noun")
+            return (ok, ok ? "" : "expected \"noun\" in \"\(said(outcome).prefix(80))\"")
+        }
+    },
+]
+
+let allScenarios: [Scenario] = benchTasks.map(hangarScenario) + appScenarios
 
 // MARK: - Modes
 
@@ -230,6 +394,8 @@ struct BenchMode {
 }
 
 struct BenchRecord: Codable {
+    var suite: String
+    var app: String
     var task: String
     var mode: String
     var model: String
@@ -272,13 +438,21 @@ func machineName() -> String {
 }
 
 func runOne(
-    task: BenchTask, mode: BenchMode, planner: Planner?, decider: Decider?, recipe: Recipe?,
+    task: Scenario, mode: BenchMode, planner: Planner?, decider: Decider?, recipe: Recipe?,
     background: Bool, run: Int, prices: PriceTable
 ) async throws -> (BenchRecord, Recipe?) {
-    let hangar = try HangarRun(scene: task.id, background: background)
-    defer { hangar.stop() }
-    let env = MacEnvironment(target: hangar.pid, background: background)
-    guard await hangar.ready(env) else { throw WingsuitError("hangar did not show a window") }
+    let background = background && !task.front
+    let arena = try await task.open(background)
+    let env = MacEnvironment(target: arena.pid, background: background)
+    var ready = false
+    for _ in 0..<80 {
+        if let seen = try? await env.observe(image: .never), !seen.elements.isEmpty, task.ready?(seen) ?? true { ready = true; break }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard ready else {
+        _ = arena.finish(nil, .failed("no window"))
+        throw WingsuitError("\(task.app) did not show a readable window")
+    }
     _ = await env.start()
     try await Task.sleep(nanoseconds: 300_000_000)
 
@@ -291,14 +465,11 @@ func runOne(
     var approvals = 0
     pilot.confirm = { _, _ in approvals += 1; return true }
     let result = await pilot.run(task: task.prompt, recipe: recipe)
-    if let dump = ProcessInfo.processInfo.environment["WINGSUIT_DUMP_FRAME"] {
-        env.screen.focus = nil
-        try? env.screen.jpeg()?.write(to: URL(fileURLWithPath: dump))
-    }
+    try await Task.sleep(nanoseconds: 250_000_000)
+    let final = try? await env.observe(image: .never)
     await env.screen.stop()
-    try await Task.sleep(nanoseconds: 200_000_000)
 
-    let (ok, why) = task.grade(hangar.state())
+    let (ok, why) = arena.finish(final, result.outcome)
     let usage = pilot.trace.usage
     var phases: [String: Double] = [:]
     for row in pilot.trace.totals() { phases[row.name] = row.ms }
@@ -311,15 +482,15 @@ func runOne(
     }
     let name = mode.usesModel ? (planner?.name ?? "none") : "none"
     let record = BenchRecord(
-        task: task.id, mode: mode.id, model: name, run: run, success: ok, why: why, outcome: outcome,
-        source: result.source, wallMs: result.wallMs, turns: result.turns, actions: result.actions,
+        suite: task.suite, app: task.app, task: task.id, mode: mode.id, model: name, run: run, success: ok, why: why,
+        outcome: outcome, source: result.source, wallMs: result.wallMs, turns: result.turns, actions: result.actions,
         approvals: approvals, input: usage.input, cachedInput: usage.cachedInput, output: usage.output,
         costUSD: mode.usesModel ? prices.cost(model: name, usage: usage) : 0,
         firstActionMs: pilot.trace.spans.first { $0.name == "first-action" }?.ms,
         phases: phases, steps: pilot.journal.map { "\($0.line)  ->  \($0.result)" })
     var learned: Recipe?
-    if ok, mode.usesModel {
-        let candidate = Recipe(task: task.prompt, app: "hangar", journal: pilot.journal, recordedWith: name)
+    if ok, mode.usesModel, !task.answers {
+        let candidate = Recipe(task: task.prompt, app: task.app, journal: pilot.journal, recordedWith: name)
         if candidate.isReplayable { learned = candidate }
     }
     return (record, learned)
@@ -329,15 +500,16 @@ func bench(_ args: [String]) async -> Int32 {
     let background = !args.contains("--foreground")
     let runs = option("--runs", in: args).flatMap(Int.init) ?? 1
     let wantedTasks = option("--tasks", in: args)?.split(separator: ",").map(String.init)
-    let tasks = benchTasks.filter { wantedTasks?.contains($0.id) ?? true }
+    let suite = option("--suite", in: args) ?? "all"
+    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && (suite == "all" || $0.suite == suite) }
     let modelSpecs = option("--models", in: args)?.split(separator: ",").map(String.init) ?? []
-    var planners: [Planner] = []
-    do {
-        for spec in modelSpecs { planners.append(try ModelConfig.planner(spec: spec)) }
-        if planners.isEmpty, let fallback = try? ModelConfig.planner() { planners = [fallback] }
-    } catch {
-        out("error: \(error)"); return 1
+    // A fresh planner per run: some planners hold a session open.
+    var planners: [() -> Planner] = []
+    for spec in modelSpecs {
+        do { _ = try ModelConfig.planner(spec: spec) } catch { out("error: \(error)"); return 1 }
+        planners.append { try! ModelConfig.planner(spec: spec) }
     }
+    if planners.isEmpty, (try? ModelConfig.planner()) != nil { planners = [{ try! ModelConfig.planner() }] }
     let defaultModes = planners.isEmpty ? "script" : "classic,tree,settle,batch,wingsuit,replay"
     let wantedModes = (option("--modes", in: args) ?? defaultModes).split(separator: ",").map(String.init)
     let modes = BenchMode.all.filter { wantedModes.contains($0.id) }
@@ -349,12 +521,29 @@ func bench(_ args: [String]) async -> Int32 {
 
     var records: [BenchRecord] = []
     var recipes: [String: Recipe] = [:]
-    let modelRuns: [Planner?] = planners.isEmpty ? [nil] : planners
+    let started = ISO8601DateFormatter().string(from: Date())
+    let path = option("--out", in: args) ?? "bench/results/latest.json"
+    func save() {
+        let file = BenchFile(
+            startedAt: started, machine: machineName(),
+            os: ProcessInfo.processInfo.operatingSystemVersionString, background: background,
+            models: planners.map { $0().name }, prices: prices.models,
+            tasks: tasks.map { ["id": $0.id, "suite": $0.suite, "app": $0.app, "prompt": $0.prompt, "probes": $0.probes] },
+            modes: modes.map { ["id": $0.id, "title": $0.title] }, records: records)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? encoder.encode(file).write(to: url)
+    }
+
+    let modelRuns: [(() -> Planner)?] = planners.isEmpty ? [nil] : planners
     out("task          mode       model                     ok   time    turns  in-tok  out-tok  cost")
     for task in tasks {
         for mode in modes {
-            for planner in (mode.usesModel ? modelRuns : [nil]) {
+            for makePlanner in (mode.usesModel ? modelRuns : [nil]) {
                 for run in 1...runs {
+                    let planner = makePlanner?()
                     var recipe: Recipe?
                     if mode.id == "script" {
                         if task.script.isEmpty { continue }
@@ -369,6 +558,7 @@ func bench(_ args: [String]) async -> Int32 {
                             task: task, mode: mode, planner: planner, decider: decider, recipe: recipe,
                             background: background, run: run, prices: prices)
                         records.append(record)
+                        save()
                         if let learned, recipes[task.id] == nil || mode.id == "wingsuit" { recipes[task.id] = learned }
                         let cost = record.costUSD.map { String(format: "$%.4f", $0) } ?? "n/a"
                         out(String(format: "%@ %@ %@ %@ %6.1fs  %5d  %6d  %7d  %@%@",
@@ -386,23 +576,8 @@ func bench(_ args: [String]) async -> Int32 {
         }
     }
 
-    let file = BenchFile(
-        startedAt: ISO8601DateFormatter().string(from: Date()), machine: machineName(),
-        os: ProcessInfo.processInfo.operatingSystemVersionString, background: background,
-        models: planners.map(\.name), prices: prices.models,
-        tasks: tasks.map { ["id": $0.id, "prompt": $0.prompt, "probes": $0.probes] },
-        modes: modes.map { ["id": $0.id, "title": $0.title] }, records: records)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    let path = option("--out", in: args) ?? "bench/results/latest.json"
-    do {
-        let url = URL(fileURLWithPath: path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(file).write(to: url)
-        out("\nwrote \(path)")
-    } catch {
-        out("could not write \(path): \(error)")
-    }
+    save()
+    out("\nwrote \(path)")
 
     out("\nmode       model                     passed   median time   median cost")
     for mode in modes {

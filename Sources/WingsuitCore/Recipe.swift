@@ -30,6 +30,7 @@ public struct Recipe: Codable, Sendable {
     public var steps: [Step]
     public var recordedWith: String
     public var recordedAt: Date
+    public var clean = true
 
     /// Build a recipe from what a successful run actually did.
     public init(task: String, app: String, journal: [JournalEntry], recordedWith: String) {
@@ -37,13 +38,20 @@ public struct Recipe: Codable, Sendable {
         self.app = app
         self.recordedWith = recordedWith
         self.recordedAt = Date()
-        self.steps = journal.filter(\.ok).map { Step(line: $0.line, role: $0.role, label: $0.label, key: $0.key) }
+        // A run that had to recover from a failed step is not a clean
+        // recording: replaying only the steps that worked would skip
+        // whatever made the recovery necessary.
+        self.clean = journal.allSatisfy(\.ok)
+        // Pauses are dropped: a replay waits for each element to appear
+        // instead of sleeping for however long the model once guessed.
+        self.steps = journal.filter { $0.ok && !$0.line.hasPrefix("wait ") }
+            .map { Step(line: $0.line, role: $0.role, label: $0.label, key: $0.key) }
     }
 
     /// A recipe is only safe to keep if nothing in it depends on a number
     /// that has no element behind it (a raw screen coordinate).
     public var isReplayable: Bool {
-        !steps.isEmpty && steps.allSatisfy { step in
+        clean && !steps.isEmpty && steps.allSatisfy { step in
             guard let action = ActionParser.parse(step.line) else { return false }
             if case .click(.point, _, _) = action { return false }
             return action.elementID == nil || step.key != nil

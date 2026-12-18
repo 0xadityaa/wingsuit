@@ -4,7 +4,7 @@ public struct PilotConfig: Sendable {
     public var maxTurns = 30
     /// How many actions one model reply may run before the agent looks again.
     /// 1 reproduces the classic "one action per screenshot" loop.
-    public var maxActionsPerTurn = 8
+    public var maxActionsPerTurn = 12
     public var imagePolicy: ImagePolicy = .auto
     public var settleTimeout = 1.5
     /// How long the person must be idle before the agent resumes.
@@ -121,6 +121,8 @@ public final class Pilot {
         var source = "model"
         /// The last line did not run, or ran and failed.
         var failed = false
+        /// The previous action changed the screen.
+        var typeAfterChange = false
     }
 
     private func log(_ s: TurnState, _ action: Action, verdict: String, approved: Bool?, result: String, ok: Bool, from start: Double) {
@@ -350,6 +352,20 @@ public final class Pilot {
             trace.record("recheck", from: start)
             s.dirty = false
         }
+        // Typing right after something changed the screen (a new row being
+        // named, a dialog opening): wait for a text field to take focus, or
+        // the first characters land nowhere.
+        if case .type = action, s.typeAfterChange {
+            let start = trace.now()
+            var tries = 0
+            while !["textfield", "textarea", "combobox"].contains(s.current.focused?.role ?? ""), tries < 8 {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if let fresh = try? await env.observe(image: .never) { s.current = fresh }
+                tries += 1
+            }
+            if tries > 0 { trace.record("wait-for", from: start) }
+        }
+        s.typeAfterChange = false
         if let id = action.elementID, s.current.element(id) == nil {
             // One more look before giving up: the tree may be mid-update.
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -414,13 +430,18 @@ public final class Pilot {
         }
 
         if case .wait = action { return s.ran >= s.cap }
+        // Menu commands and shortcuts often finish after they return.
+        switch action {
+        case .menu, .key: s.typeAfterChange = true; s.dirty = true
+        default: break
+        }
         let settleStart = trace.now()
         if let fixed = config.fixedSleep {
             try? await Task.sleep(nanoseconds: UInt64(fixed * 1_000_000_000))
             s.dirty = true
         } else {
             let settled = await env.settle(timeout: config.settleTimeout)
-            if settled.changed { s.dirty = true }
+            if settled.changed { s.dirty = true; s.typeAfterChange = true }
         }
         trace.record("settle", from: settleStart)
         return s.ran >= s.cap

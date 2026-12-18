@@ -86,6 +86,11 @@ public struct Gate: Sendable {
                 return .risky("pressing return here sends a message")
             }
             return .safe
+        case .menu(let path):
+            if let word = Self.hasWord(path, Self.riskyWords) {
+                return .unsure("the menu command \"\(path)\" may \(word) something", askIfNoDecider: true)
+            }
+            return .safe
         case .key(let combo):
             if Self.riskyKeys.contains(combo) { return .risky("\(combo) deletes") }
             if Self.sendKeys.contains(combo) {
