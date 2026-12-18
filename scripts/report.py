@@ -30,7 +30,7 @@ out.write_text(html)
 print(f"wrote {out} from {len(files)} file(s), {len(merged['records'])} runs")
 
 # A plain-text summary of the same runs, for the README and for diffs.
-ORDER = ["classic", "tree", "settle", "batch", "wingsuit", "replay"]
+ORDER = ["classic", "tree", "settle", "batch", "diff", "wingsuit", "replay"]
 
 
 def median(values):

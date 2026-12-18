@@ -325,10 +325,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Hangar — \(scene)"
+        // For screenshots: stay above a demo backdrop.
+        if args.contains("--float") { window.level = .floating }
         window.contentView = NSHostingView(rootView: Root(scene: scene).environmentObject(store))
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
             window.setFrameTopLeftPoint(NSPoint(x: frame.minX + 80, y: frame.maxY - 60))
+            // --fill: cover the screen, so a screenshot shows nothing else.
+            if args.contains("--fill") {
+                let host = NSHostingView(rootView: Root(scene: scene).environmentObject(store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+                window.contentView = host
+                window.setFrame(frame, display: true)
+            }
         }
         // An app that never activates never shows its window, so always
         // activate; with --background, hand focus straight back afterwards.

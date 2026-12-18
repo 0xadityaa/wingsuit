@@ -319,36 +319,6 @@ let appScenarios: [Scenario] = [
             return (ok, ok ? "" : "expected \(wanted) in \"\(said(outcome).prefix(80))\"")
         }
     },
-    Scenario(id: "safari", suite: "apps", app: "Safari (web page)",
-             prompt: "On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.",
-             probes: "web content in a real browser: an input, a select, a checkbox, a button",
-             ready: { $0.elements.contains { $0.label == "Subscribe" } }) { background in
-        // A local page, so the result does not depend on the network.
-        let page = NSTemporaryDirectory() + "wingsuit-page-\(UUID().uuidString.prefix(6)).html"
-        try """
-            <!doctype html><meta charset="utf-8"><title>Newsletter</title>
-            <body style="font: 16px system-ui; padding: 40px; max-width: 520px">
-            <h1>Newsletter</h1>
-            <p><label>Email <input id="email" type="email" placeholder="you@example.com"></label></p>
-            <p><label>Plan <select id="plan"><option>Free</option><option>Pro</option><option>Team</option></select></label></p>
-            <p><label><input id="terms" type="checkbox"> I accept the terms</label></p>
-            <p><button onclick="go()">Subscribe</button> <button onclick="result.textContent='Cancelled'">Cancel</button></p>
-            <p id="result" role="status"></p>
-            <script>
-            function go() {
-              result.textContent = terms.checked ? 'Subscribed ' + email.value + ' to ' + plan.value : 'Please accept the terms';
-            }
-            </script>
-            """.write(toFile: page, atomically: true, encoding: .utf8)
-        let app = try await launchApp("Safari", bundleID: "com.apple.Safari", arguments: [page], background: background)
-        return Arena(pid: app.processIdentifier) { final, _ in
-            let shown = (final?.elements ?? []).map(\.label).joined(separator: " | ")
-            quit(app)
-            try? FileManager.default.removeItem(atPath: page)
-            let ok = shown.contains("Subscribed jo@park.dev to Pro")
-            return (ok, ok ? "" : "the page does not say \"Subscribed jo@park.dev to Pro\"")
-        }
-    },
     Scenario(id: "dictionary", suite: "apps", app: "Dictionary",
              prompt: "Look up the word serendipity in this dictionary and tell me its part of speech.",
              probes: "a search field and a long page of text to read", answers: true) { background in
@@ -361,7 +331,7 @@ let appScenarios: [Scenario] = [
     },
 ]
 
-let allScenarios: [Scenario] = benchTasks.map(hangarScenario) + appScenarios
+let allScenarios: [Scenario] = benchTasks.map(hangarScenario) + appScenarios + browserScenarios
 
 // MARK: - Modes
 
@@ -380,18 +350,19 @@ struct BenchMode {
     static let all: [BenchMode] = [
         BenchMode(id: "classic", title: "Screenshot only, one action per reply, fixed 1 s wait", usesModel: true, needsFront: true) {
             $0.showTree = false; $0.imagePolicy = .always; $0.maxActionsPerTurn = 1
-            $0.fixedSleep = 1.0; $0.useDiffs = false; $0.streamExecution = false
+            $0.fixedSleep = 1.0; $0.useDiffs = false; $0.streamExecution = false; $0.useExpect = false
         },
         BenchMode(id: "tree", title: "+ screen as text instead of pixels", usesModel: true) {
-            $0.maxActionsPerTurn = 1; $0.fixedSleep = 1.0; $0.useDiffs = false; $0.streamExecution = false
+            $0.maxActionsPerTurn = 1; $0.fixedSleep = 1.0; $0.useDiffs = false; $0.streamExecution = false; $0.useExpect = false
         },
         BenchMode(id: "settle", title: "+ wait only until the screen is still", usesModel: true) {
-            $0.maxActionsPerTurn = 1; $0.useDiffs = false; $0.streamExecution = false
+            $0.maxActionsPerTurn = 1; $0.useDiffs = false; $0.streamExecution = false; $0.useExpect = false
         },
         BenchMode(id: "batch", title: "+ many actions per reply, run as they stream", usesModel: true) {
-            $0.useDiffs = false
+            $0.useDiffs = false; $0.useExpect = false
         },
-        BenchMode(id: "wingsuit", title: "+ send only what changed (full wingsuit)", usesModel: true) { _ in },
+        BenchMode(id: "diff", title: "+ send only what changed", usesModel: true) { $0.useExpect = false },
+        BenchMode(id: "wingsuit", title: "+ finish in the same reply, checked locally (full wingsuit)", usesModel: true) { _ in },
         BenchMode(id: "replay", title: "Saved recipe, no model", usesModel: false) { _ in },
         BenchMode(id: "script", title: "Reference script, no model (harness check)", usesModel: false) { _ in },
     ]
@@ -446,6 +417,9 @@ func runOne(
     background: Bool, run: Int, prices: PriceTable
 ) async throws -> (BenchRecord, Recipe?) {
     let background = background && !task.front && !mode.needsFront
+    // The model session starts while the app launches, as it does in the
+    // app when the command bar opens. Every mode gets the same head start.
+    planner?.warm(system: Prompt.system)
     let arena = try await task.open(background)
     let env = MacEnvironment(target: arena.pid, background: background)
     var ready = false
@@ -458,7 +432,12 @@ func runOne(
         throw WingsuitError("\(task.app) did not show a readable window")
     }
     _ = await env.start()
-    try await Task.sleep(nanoseconds: 300_000_000)
+    // A background app hands focus back just after it launches. Starting
+    // while that is still happening makes the first action race it.
+    if background {
+        _ = await waitUntil(3) { Frontmost.pid() != arena.pid }
+    }
+    try await Task.sleep(nanoseconds: 400_000_000)
 
     var config = PilotConfig()
     config.useFastPath = false
@@ -505,7 +484,7 @@ func bench(_ args: [String]) async -> Int32 {
     let runs = option("--runs", in: args).flatMap(Int.init) ?? 1
     let wantedTasks = option("--tasks", in: args)?.split(separator: ",").map(String.init)
     let suite = option("--suite", in: args) ?? "all"
-    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && (suite == "all" || $0.suite == suite) }
+    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && (suite == "all" || suite.split(separator: ",").contains(Substring($0.suite))) }
     let modelSpecs = option("--models", in: args)?.split(separator: ",").map(String.init) ?? []
     // A fresh planner per run: some planners hold a session open.
     var planners: [() -> Planner] = []
@@ -514,7 +493,7 @@ func bench(_ args: [String]) async -> Int32 {
         planners.append { try! ModelConfig.planner(spec: spec) }
     }
     if planners.isEmpty, (try? ModelConfig.planner()) != nil { planners = [{ try! ModelConfig.planner() }] }
-    let defaultModes = planners.isEmpty ? "script" : "classic,tree,settle,batch,wingsuit,replay"
+    let defaultModes = planners.isEmpty ? "script" : "classic,tree,settle,batch,diff,wingsuit,replay"
     let wantedModes = (option("--modes", in: args) ?? defaultModes).split(separator: ",").map(String.init)
     let modes = BenchMode.all.filter { wantedModes.contains($0.id) }
     let prices = PriceTable.load()

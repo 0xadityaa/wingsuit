@@ -40,6 +40,7 @@ enum Phrase {
         case .url(let url): return "Open \(clip(url))"
         case .wait(let seconds): return "Wait \(seconds) s"
         case .look: return "Take a closer look"
+        case .expect(let text): return "Check for “\(clip(text))”"
         case .say(let text): return text
         case .ask(let text): return text
         case .done(let text): return text
@@ -248,7 +249,7 @@ final class AgentModel: ObservableObject {
     func talk(_ down: Bool) {
         guard voiceReady, !isBusy else { return }
         if down {
-            setTarget(NSWorkspace.shared.frontmostApplication)
+            setTarget(Frontmost.app())
             guard (try? voice.startRecording()) != nil else { return }
             heard = ""
             phase = .listening

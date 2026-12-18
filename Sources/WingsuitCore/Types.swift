@@ -93,7 +93,11 @@ public protocol Environment: AnyObject {
     /// Returns a short note for the model ("ok", "pressed", ...). Throws on failure.
     func perform(_ action: Action, in observation: Observation) async throws -> String
     /// Wait until the screen stops changing, instead of sleeping a fixed time.
-    func settle(timeout: Double) async -> SettleResult
+    ///
+    /// `quick` is for the gap between two actions of one batch: return as
+    /// soon as the app has handled the action. The full wait is for the
+    /// moment before the model looks, when a late change would be missed.
+    func settle(timeout: Double, quick: Bool) async -> SettleResult
 }
 
 public struct Usage: Sendable, Equatable {
@@ -137,6 +141,12 @@ public enum PlanChunk: Sendable {
 public protocol Planner: Sendable {
     var name: String { get }
     func stream(system: String, messages: [ChatMessage]) -> AsyncThrowingStream<PlanChunk, Error>
+    /// Get ready before a task arrives (open a connection, start a tool).
+    func warm(system: String)
+}
+
+extension Planner {
+    public func warm(system: String) {}
 }
 
 // MARK: - Decisions (classifier models)

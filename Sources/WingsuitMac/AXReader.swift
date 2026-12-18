@@ -59,7 +59,7 @@ public final class AXReader {
             throw WingsuitError("Accessibility permission is not granted. Run `wingsuit doctor`.")
         }
         let running = target.flatMap { NSRunningApplication(processIdentifier: $0) }
-            ?? (target == nil ? NSWorkspace.shared.frontmostApplication : nil)
+            ?? (target == nil ? Frontmost.app() : nil)
         guard let front = running else {
             throw WingsuitError(target == nil ? "no frontmost application" : "the target app is no longer running")
         }
@@ -165,5 +165,26 @@ public final class AXReader {
         AXValueGetValue(position as! AXValue, .cgPoint, &rect.origin)
         AXValueGetValue(size as! AXValue, .cgSize, &rect.size)
         return rect
+    }
+}
+
+/// Which app is in front, asked fresh every time.
+///
+/// `NSWorkspace.frontmostApplication` is only kept up to date by an app's
+/// main run loop. A command-line tool without one keeps reading the answer
+/// from when it started, which once made the agent believe its target was
+/// in front when it was not. The accessibility API has no such cache.
+public enum Frontmost {
+    public static func pid() -> pid_t? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &value) == .success,
+              let value else { return NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        var pid: pid_t = 0
+        AXUIElementGetPid(value as! AXUIElement, &pid)
+        return pid
+    }
+
+    public static func app() -> NSRunningApplication? {
+        pid().flatMap { NSRunningApplication(processIdentifier: $0) } ?? NSWorkspace.shared.frontmostApplication
     }
 }

@@ -33,8 +33,17 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
     private var pending: Task<Void, Never>?
     private var billed = 0.0
 
+    private var fresh = false
+
     public init(model: String) { self.model = model }
     deinit { process?.terminate() }
+
+    /// Start the tool before the task is known, so its start-up is not
+    /// part of the first reply. The app does this when the command bar opens.
+    public func warm(system: String) {
+        lock.lock(); defer { lock.unlock() }
+        if process?.isRunning != true { try? start(system: system) }
+    }
 
     private func start(system: String) throws {
         process?.terminate()
@@ -61,6 +70,7 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
         input = stdin.fileHandleForWriting
         lines = stdout.fileHandleForReading.bytes.lines.makeAsyncIterator()
         billed = 0
+        fresh = true
     }
 
     public func stream(system: String, messages: [ChatMessage]) -> AsyncThrowingStream<PlanChunk, Error> {
@@ -85,7 +95,9 @@ public final class ClaudeCLIPlanner: Planner, @unchecked Sendable {
 
     private func turn(system: String, messages: [ChatMessage], yield: (PlanChunk) -> Void) async throws {
         guard let last = messages.last else { return }
-        if messages.count == 1 || process?.isRunning != true { try start(system: system) }
+        // A session that was warmed and never used serves the first turn.
+        if process?.isRunning != true || (messages.count == 1 && !fresh) { try start(system: system) }
+        fresh = false
         var content: [[String: Any]] = []
         if let image = last.imageJPEG {
             content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": image.base64EncodedString()]])

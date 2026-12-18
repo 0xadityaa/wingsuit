@@ -136,7 +136,7 @@ ol.broke { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 
 <script>
 const DATA = /*DATA*/;
-const ORDER = ["classic", "tree", "settle", "batch", "wingsuit", "replay"];
+const ORDER = ["classic", "tree", "settle", "batch", "diff", "wingsuit", "replay"];
 const PHASES = [["model", "Waiting for the model", "--s1"], ["act", "Acting", "--s2"], ["settle", "Waiting for the screen", "--s3"], ["look", "Reading the screen", "--s4"]];
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v); } kids.forEach(k => e.append(k)); return e; };

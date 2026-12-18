@@ -34,6 +34,10 @@ public enum Action: Equatable, Sendable {
     case open(String)
     case url(String)
     case wait(Double)
+    /// Check that some text has appeared on screen as a result of the
+    /// actions before it. Lets the model finish in the same reply without
+    /// reporting something it has not seen: the agent does the seeing.
+    case expect(String)
     /// Ask for a screenshot on the next turn.
     case look
     case say(String)
@@ -105,6 +109,7 @@ public enum Action: Equatable, Sendable {
         case .open(let app): return "open \(q(app))"
         case .url(let u): return "url \(q(u))"
         case .wait(let s): return "wait \(s)"
+        case .expect(let text): return "expect \(q(text))"
         case .look: return "look"
         case .say(let s): return "say \(q(s))"
         case .ask(let s): return "ask \(q(s))"
@@ -172,6 +177,8 @@ public enum ActionParser {
             return text(0).map { .url($0) }
         case "wait":
             return .wait(min(max(args.first.flatMap { Double($0.text) } ?? 0.5, 0), 10))
+        case "expect":
+            return text(0).map { .expect($0) }
         case "look":
             return .look
         case "say":

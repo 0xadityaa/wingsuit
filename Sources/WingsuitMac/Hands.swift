@@ -140,10 +140,38 @@ public final class Hands {
     /// Give a text field keyboard focus and select its contents, with no
     /// pointer movement. Returns false if the field would not take focus.
     public func focusAndSelectAll(_ element: AXUIElement, currentLength: Int) -> Bool {
-        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        var focused: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXFocusedAttribute as CFString, &focused)
-        guard (focused as? Bool) == true else { return false }
+        func isFocused() -> Bool {
+            var focused: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXFocusedAttribute as CFString, &focused)
+            return (focused as? Bool) == true
+        }
+        // Three ways to ask, because each toolkit honours a different one:
+        // the element itself, the app's "focused element", and (when focus
+        // is parked on a button) the window first and then the element.
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        let app = AXUIElementCreateApplication(pid)
+        var window: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &window)
+        let asks: [() -> Void] = [
+            { AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) },
+            { AXUIElementSetAttributeValue(app, kAXFocusedUIElementAttribute as CFString, element) },
+            {
+                if let window { AXUIElementSetAttributeValue(window as! AXUIElement, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    AXUIElementSetAttributeValue(window as! AXUIElement, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+                AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            },
+        ]
+        var took = false
+        // Browsers move focus asynchronously: ask, then look a few times.
+        outer: for ask in asks + asks {
+            ask()
+            for _ in 0..<6 {
+                if isFocused() { took = true; break outer }
+                usleep(20_000)
+            }
+        }
+        guard took else { return false }
         guard currentLength > 0 else { return true }
         var range = CFRange(location: 0, length: currentLength)
         guard let value = AXValueCreate(.cfRange, &range) else { return false }
@@ -178,6 +206,16 @@ public final class Hands {
             return nil
         }
         if let hit = find() { return press(hit) }
+        // A web page's <select>: give it keyboard focus and type the
+        // option's name. Browsers jump to the matching option and tell the
+        // page, and no menu ever opens.
+        if focusAndSelectAll(element, currentLength: 0) {
+            try? type(option)
+            for _ in 0..<20 {
+                if (value(element) ?? "").lowercased() == wanted { return true }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
         // Opening a menu blocks the caller until the menu closes, so open it
         // from another thread and keep going.
         let opener = element
@@ -277,7 +315,8 @@ public final class Hands {
     public func value(_ element: AXUIElement) -> String? {
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
-        return value as? String
+        // A number field reports a number, not text.
+        return (value as? String) ?? (value as? NSNumber).map { "\($0)" }
     }
 
     public func increment(_ element: AXUIElement, up: Bool) -> Bool {

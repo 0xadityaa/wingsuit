@@ -34,19 +34,43 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         reader.target = target
     }
 
-    /// Bring the target app to the front. Asking the app to activate is
-    /// refused by macOS when another app is active, so this goes through
-    /// accessibility, which is allowed to. Returns the app that was in
-    /// front, so focus can be handed back.
-    @discardableResult
-    private func bringForward() async -> NSRunningApplication? {
-        guard let target, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target else { return nil }
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(target), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        for _ in 0..<30 where NSWorkspace.shared.frontmostApplication?.processIdentifier != target {
-            try? await Task.sleep(nanoseconds: 20_000_000)
+    /// The process that owns the topmost ordinary window at a screen point.
+    /// A synthetic click lands on whatever that is, so this is checked
+    /// before every click at a position.
+    static func owner(at point: CGPoint) -> pid_t? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for window in list {
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point) else { continue }
+            return (window[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) }
         }
+        return nil
+    }
+
+    /// Bring the target app's window to the front and confirm that it got
+    /// there. Returns the app that was in front, so focus can be handed back.
+    @discardableResult
+    private func bringForward(covering point: CGPoint? = nil) async -> NSRunningApplication? {
+        guard let target else { return nil }
+        let front = Frontmost.app()
+        func onTop() -> Bool {
+            if let point { return Self.owner(at: point) == target }
+            return Frontmost.pid() == target
+        }
+        if onTop() { return nil }
+        let app = AXUIElementCreateApplication(target)
+        // Asking an app to activate is refused by macOS when another app is
+        // active; accessibility is allowed to. Raise the window as well.
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        var window: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &window) == .success, let window {
+            AXUIElementPerformAction(window as! AXUIElement, kAXRaiseAction as CFString)
+        }
+        NSRunningApplication(processIdentifier: target)?.activate(options: [.activateAllWindows])
+        for _ in 0..<40 where !onTop() { try? await Task.sleep(nanoseconds: 25_000_000) }
         try? await Task.sleep(nanoseconds: 80_000_000)
-        return front
+        return front?.processIdentifier == target ? nil : front
     }
 
     private func handBack(_ app: NSRunningApplication?) async {
@@ -133,7 +157,11 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // Fast route: tell the app the control was pressed. No cursor.
             if button == .left, count == 1, element.pressable, hands.press(handle) { return "pressed" }
             if button == .left, count == 1, element.label == "increase" || element.label == "decrease", hands.press(handle) { return "pressed" }
-            let previous = await bringForward()
+            let previous = await bringForward(covering: center)
+            if let pid = self.target, Self.owner(at: center) != pid {
+                await handBack(previous)
+                throw WingsuitError("could not bring the window to the front, so nothing was clicked")
+            }
             hands.click(at: center, button: button, count: count)
             await handBack(previous)
             return "clicked"
@@ -150,7 +178,14 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // behind the person's back: the window has to be in front and
             // the real pointer has to land on it. In background mode the
             // window comes forward for a moment and focus is handed back.
-            let previous = await bringForward()
+            let previous = await bringForward(covering: target)
+            // A click at a screen position lands on whatever is there. If
+            // the window did not come forward (another app is full screen,
+            // or on another desktop), clicking would hit the wrong app.
+            if let pid = self.target, Self.owner(at: target) != pid {
+                await handBack(previous)
+                throw WingsuitError("could not bring the window to the front, so nothing was clicked; use an element number, a menu command or a key instead")
+            }
             hands.click(at: target, button: button, count: count)
             await handBack(previous)
             return previous != nil && background ? "clicked (the window was brought forward briefly)" : "clicked"
@@ -172,8 +207,16 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                 }
                 throw WingsuitError("typed, but the \(element.role) now shows \"\(hands.value(handle) ?? "")\" (it may not accept typed text)")
             }
-            if hands.setValue(handle, text) { return "set" }
-            await bringForward()
+            // No fallback to writing the value attribute: that is the write
+            // that reports success and changes nothing. Behind the person's
+            // back there is no honest alternative, so say what happened.
+            if background {
+                throw WingsuitError("the \(element.role) would not take keyboard focus (a dialog may be covering it)")
+            }
+            await bringForward(covering: center)
+            if let pid = self.target, Self.owner(at: center) != pid {
+                throw WingsuitError("could not bring the window to the front to type into the \(element.role)")
+            }
             hands.click(at: center)
             try await Task.sleep(nanoseconds: 60_000_000)
             try hands.key("cmd+a")
@@ -225,35 +268,51 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         case .wait(let seconds):
             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             return "waited"
-        case .look, .say, .ask, .done:
+        case .look, .say, .ask, .done, .expect:
             return "ok"
         }
     }
 
-    public func settle(timeout: Double) async -> SettleResult {
+    public func settle(timeout: Double, quick: Bool) async -> SettleResult {
         if screen.isRunning {
-            return await screen.settle(since: changeMark, timeout: timeout)
+            return quick
+                ? await screen.settle(since: changeMark, quiet: 0.05, minimum: 0.03, timeout: min(timeout, 0.6))
+                : await screen.settle(since: changeMark, timeout: timeout)
         }
-        // No screen stream: watch the accessibility tree until it holds
-        // still. Reads queue behind whatever the app is doing, so the first
-        // read already reflects an action the app has finished handling.
+        // No screen stream: watch the accessibility tree. A read queues
+        // behind whatever the app is doing, so the first read already
+        // reflects an action the app handled synchronously.
         let start = Date()
         let before = lastFingerprint
-        var previous: Int?
+        func read() -> Int? {
+            guard let snapshot = try? reader.snapshot() else { return nil }
+            return Self.fingerprint(registry.assign(snapshot.elements))
+        }
+        var current = read() ?? before
+        if quick {
+            // Between two actions of a batch: one read if nothing moved, and
+            // if something did, wait only until two reads agree.
+            guard current != before else { return SettleResult(changed: false, waited: Date().timeIntervalSince(start)) }
+            while Date().timeIntervalSince(start) < min(timeout, 0.6) {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+                let next = read() ?? current
+                if next == current { break }
+                current = next
+            }
+            return SettleResult(changed: true, waited: Date().timeIntervalSince(start))
+        }
+        // Before the model looks: give a slow reaction (a page load, a sheet
+        // sliding in) a moment to begin, then wait for it to finish.
         var stableSince = Date()
         while Date().timeIntervalSince(start) < timeout {
-            guard let snapshot = try? reader.snapshot() else {
-                try? await Task.sleep(nanoseconds: 30_000_000)
-                continue
-            }
-            let now = Self.fingerprint(registry.assign(snapshot.elements))
-            if now != previous { previous = now; stableSince = Date() }
-            if Date().timeIntervalSince(stableSince) >= 0.06 {
-                return SettleResult(changed: now != before, waited: Date().timeIntervalSince(start))
-            }
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            let next = read() ?? current
+            if next != current { current = next; stableSince = Date() }
+            let quietFor = Date().timeIntervalSince(stableSince)
+            let waitedForAStart = Date().timeIntervalSince(start) >= 0.2
+            if quietFor >= 0.09, current != before || waitedForAStart { break }
         }
-        return SettleResult(changed: true, waited: timeout)
+        return SettleResult(changed: current != before, waited: Date().timeIntervalSince(start))
     }
 }
 

@@ -96,7 +96,7 @@ public final class SimDesktop: Environment, @unchecked Sendable {
         return "ok"
     }
 
-    public func settle(timeout: Double) async -> SettleResult {
+    public func settle(timeout: Double, quick: Bool) async -> SettleResult {
         let start = Date()
         if let fixed = latency.fixedSleep {
             await nap(fixed)

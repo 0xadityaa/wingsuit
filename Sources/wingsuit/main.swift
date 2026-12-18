@@ -207,7 +207,7 @@ final class Session {
         let pilot = Pilot(env: env, planner: planner, gate: Gate(decider: decider), interrupt: interrupt, config: config)
         let audit = self.audit
         pilot.onJournal = { audit.append(task: task, $0) }
-        if appName.isEmpty { appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "" }
+        if appName.isEmpty { appName = Frontmost.app()?.localizedName ?? "" }
         let recipe = useRecipes ? store.load(task: task, app: appName) : nil
         if let recipe { out("replaying a saved recipe (\(recipe.steps.count) steps, no model); --no-recipe to skip") }
         let overlay = self.overlay

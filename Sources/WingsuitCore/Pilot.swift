@@ -18,6 +18,9 @@ public struct PilotConfig: Sendable {
     public var fixedSleep: Double?
     /// Off = the model gets a screenshot and no element list (the classic loop).
     public var showTree = true
+    /// Tell the model it may finish in the same reply by writing an
+    /// `expect` the agent checks locally, instead of spending a turn to look.
+    public var useExpect = true
     /// When a saved recipe stops fitting the screen, let the model finish the job.
     public var recipeFallback = true
     public init() {}
@@ -123,6 +126,12 @@ public final class Pilot {
         var failed = false
         /// The previous action changed the screen.
         var typeAfterChange = false
+        /// Text that was on screen when the turn began. An `expect` only
+        /// counts text that was not already there.
+        var baseline: Set<String> = []
+        /// The last action has not been followed by a full settle yet.
+        var needsFullSettle = false
+        var lastNote = ""
     }
 
     private func log(_ s: TurnState, _ action: Action, verdict: String, approved: Bool?, result: String, ok: Bool, from start: Double) {
@@ -155,6 +164,7 @@ public final class Pilot {
             }
             var state = TurnState(task: task, current: current, modalAtStart: current.hasModal, planStart: trace.now())
             state.source = "recipe"
+            state.baseline = Self.texts(current)
             var completed: [String] = []
             var broke: String?
             for recorded in recipe.steps {
@@ -251,7 +261,7 @@ public final class Pilot {
 
             let text = previous.map {
                 Prompt.nextTurn(results: results, previous: $0, observation: obs, diffs: config.useDiffs, tree: config.showTree)
-            } ?? Prompt.firstTurn(task: task + preface, observation: obs, tree: config.showTree)
+            } ?? Prompt.firstTurn(task: task + preface, observation: obs, tree: config.showTree, expect: config.useExpect)
             // Only the newest screenshot is worth its tokens.
             if obs.image != nil { for i in messages.indices { messages[i].imageJPEG = nil } }
             messages.append(ChatMessage(role: .user, text: text, imageJPEG: obs.image))
@@ -260,6 +270,7 @@ public final class Pilot {
             // 2. Plan and act, interleaved.
             var state = TurnState(task: task, current: obs, modalAtStart: obs.hasModal, planStart: trace.now())
             state.cap = config.maxActionsPerTurn
+            state.baseline = Self.texts(obs)
             var held: [String] = []
             var splitter = LineSplitter()
             var modelWait = 0.0
@@ -294,6 +305,14 @@ public final class Pilot {
             messages.append(ChatMessage(role: .assistant, text: state.consumed.isEmpty ? "# (nothing)" : state.consumed))
 
             if let outcome = state.outcome { return finish(outcome) }
+            // The model is about to look. Make sure the screen has finished
+            // reacting to the last action, or it will plan against a view
+            // that is already out of date.
+            if state.needsFullSettle, config.fixedSleep == nil {
+                let start = trace.now()
+                _ = await env.settle(timeout: config.settleTimeout, quick: false)
+                trace.record("settle", from: start)
+            }
             results = state.results
             wantImage = state.wantImage
             if state.ran == 0 && state.results.isEmpty {
@@ -337,6 +356,28 @@ public final class Pilot {
             onEvent(.action(action)); s.outcome = .asked(question); return true
         case .say(let message):
             onEvent(.said(message)); return false
+        case .expect(let wanted):
+            // Any of several phrasings may be given: "Saved|Sent".
+            let options = wanted.lowercased().split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let start = trace.now()
+            var seen = false
+            for attempt in 0..<10 {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+                if attempt > 0 || s.dirty, let fresh = try? await env.observe(image: .never) { s.current = fresh; s.dirty = false }
+                seen = s.current.elements.contains { element in
+                    [element.label, element.value ?? ""].contains { text in
+                        let lowered = text.lowercased()
+                        return !lowered.isEmpty && !s.baseline.contains(lowered) && options.contains { lowered.contains($0) }
+                    }
+                }
+                if seen { break }
+            }
+            trace.record("expect", from: start)
+            log(s, action, verdict: "allow", approved: nil, result: seen ? "seen" : "not seen", ok: seen, from: start)
+            if seen { s.results.append("\(action.line) -> seen"); return false }
+            s.results.append("\(action.line) -> not on screen after 1 s; look at the screen below before going on")
+            s.failed = true
+            return true
         case .look:
             s.wantImage = true
             s.results.append("look -> screenshot attached below")
@@ -417,6 +458,7 @@ public final class Pilot {
             let note = try await env.perform(action, in: s.current)
             trace.record("act", from: actStart, note: action.line)
             s.results.append("\(action.line) -> \(note)")
+            s.lastNote = note
             onEvent(.result(note))
             log(s, action, verdict: verdictText, approved: approval, result: note, ok: true, from: actStart)
             s.ran += 1
@@ -439,12 +481,26 @@ public final class Pilot {
         if let fixed = config.fixedSleep {
             try? await Task.sleep(nanoseconds: UInt64(fixed * 1_000_000_000))
             s.dirty = true
+        } else if s.lastNote == "typed" {
+            // The field was read back and shows the text: there is nothing
+            // left to wait for.
+            s.needsFullSettle = false
         } else {
-            let settled = await env.settle(timeout: config.settleTimeout)
+            let settled = await env.settle(timeout: config.settleTimeout, quick: true)
             if settled.changed { s.dirty = true; s.typeAfterChange = true }
+            s.needsFullSettle = true
         }
         trace.record("settle", from: settleStart)
         return s.ran >= s.cap
+    }
+
+    static func texts(_ observation: Observation) -> Set<String> {
+        var all: Set<String> = []
+        for element in observation.elements {
+            if !element.label.isEmpty { all.insert(element.label.lowercased()) }
+            if let value = element.value, !value.isEmpty { all.insert(value.lowercased()) }
+        }
+        return all
     }
 
     private func waitForHuman() async {

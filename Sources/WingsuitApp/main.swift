@@ -109,9 +109,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         //   --backdrop                   a plain dark screen behind everything, for screenshots
         //   --delay SECONDS              wait before the above (to launch the target app first)
-        if args.contains("--backdrop"), let screen = NSScreen.main {
+        if args.contains("--backdrop"), let screen = NSScreen.screens.first {
             let backdrop = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             backdrop.backgroundColor = NSColor(red: 0.05, green: 0.086, blue: 0.1, alpha: 1)
+            backdrop.isOpaque = true
+            backdrop.ignoresMouseEvents = true
+            // Above ordinary windows, below the app being demonstrated,
+            // which is raised to floating level by the demo script.
+            backdrop.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            backdrop.setFrame(screen.frame, display: true)
             backdrop.orderFrontRegardless()
             self.backdrop = backdrop
         }
@@ -148,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openBar(keepTarget: Bool) {
         if bar.isVisible { bar.orderOut(nil); return }
         // Whatever is in front right now is what the task is about.
-        if !keepTarget { model.setTarget(NSWorkspace.shared.frontmostApplication) }
+        if !keepTarget { model.setTarget(Frontmost.app()) }
         model.reloadRecipes()
         bar.place(topInset: 120)
         bar.makeKeyAndOrderFront(nil)

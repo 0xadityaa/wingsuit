@@ -55,9 +55,27 @@ public enum Prompt {
         be finished, end with `done` and say plainly which.
         """
 
-    public static func firstTurn(task: String, observation: Observation, tree: Bool = true) -> String {
-        "Task: \(task)\n\n" + screen(observation, tree: tree)
+    public static func firstTurn(task: String, observation: Observation, tree: Bool = true, expect: Bool = false) -> String {
+        "Task: \(task)\n\n" + screen(observation, tree: tree) + (expect ? "\n\n" + finishEarly : "")
     }
+
+    /// Sent with the task, not in the system prompt, so the benchmark can
+    /// switch it off without changing what is cached.
+    static let finishEarly = """
+        Finishing in one reply: when the action that completes the WHOLE task should make the \
+        app show a confirmation (a "saved" or "sent" message, a new row, a changed total), you \
+        do not need another turn to see it. Write `expect "…"` with a few words you expect to \
+        appear, then `done "…"`:
+          click 14
+          expect "sent|delivered"
+          done "Sent the email to Sam."
+        The check runs here, on the live screen, and only counts text that was not there before. \
+        Separate alternative wordings with |. If the text does not appear within a second, the \
+        reply stops there and you are shown the screen instead. Never write `done` while part of \
+        the task remains on a later screen or page: end the reply after the action that leads \
+        there and you will see it. Do not use `expect` when the task asks you to read something \
+        off the screen and report it; look first.
+        """
 
     static func screen(_ o: Observation, tree: Bool) -> String {
         tree ? TreeText.full(o)
