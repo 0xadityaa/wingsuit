@@ -19,12 +19,20 @@ Engineers and hiring managers at AI labs and large tech companies. In under a mi
 - Works from 360px to 1600px wide with no horizontal page scroll, in light and dark (prefers-color-scheme), with visible keyboard focus and prefers-reduced-motion respected.
 
 ## Data shape (`D`)
-`machine`, `os`, `runs`, `model`; `modes[]` = `{id, passed, total, median (ms), cost}` in ladder order (possible ids: classic, tree, settle, batch, diff, wingsuit, replay); `suiteModes[]`; `suites[]` = `{title, detail, cells:{modeId:{passed,total,median,cost}|null}}`; `races[]` = `{title, prompt, app, suite, lanes:[{mode, wallMs, steps[], cut}]}` (one real run per mode for one task); `arc[]` = `{model, games, score, levels, total_levels}`.
+`machine`, `os`, `runs`, `model`; `modes[]` = `{id, passed, total, median (ms), cost}` in ladder order (possible ids: classic, tree, settle, batch, diff, wingsuit, replay); `suiteModes[]`; `suites[]` = `{title, detail, cells:{modeId:{passed,total,median,cost}|null}}`; `races[]` = `{title, prompt, app, suite, lanes:[{mode, wallMs, steps[], cut}]}` (one real run per mode for one task); `arc[]` = `{model, games, score, levels, total_levels}`; `external[]` as described below.
 
 ## Design quality
 Make deliberate, specific choices; this must not look like a template. Avoid the usual generated-page tells: cream background with serif and terracotta; near-black with one neon accent; identical rounded cards with soft shadows; all-caps tracked eyebrow labels over every heading; one accented word in the headline; arrows appended to links; decorative numbering on things that are not sequences; fade-up on every section. Spend the boldness in one place (the hero) and keep the rest quiet. Plain, specific copy in sentence case; describe what it does rather than selling it.
 
 The draft's central idea is a "race": the same task replayed in each mode for the time it really took (data in `D.races`). You may keep, rework or replace it, but the hero should show the product's actual behaviour or evidence, not a slogan with a gradient.
+
+## What the owner asked for (added later; this overrides anything above that conflicts)
+- A stunning, interactive page with proper UI/UX, not a static document.
+- Product illustrations drawn as inline SVG (the command bar, the panel with its action timeline, the approval step, the accessibility tree next to the app it describes). Draw them from `../img/*.png` so they match the real product. No stock art, no generic icons-in-circles.
+- Real usage animations: show the agent working, driven by real runs in `D.races` (the task, the action lines, the measured total time), including a step that waits for approval and a replay with no model.
+- An overview of features that a visitor can explore (for example a tabbed or stepped explainer of: screen as text, many actions per reply, background operation, approval before risky steps, replay, any model including an existing Claude or ChatGPT subscription with no API key, on-device voice).
+- Proper benchmarks: besides the project's own task set, `D.external[]` holds results on published benchmarks (`{suite, title, model, passed, total, median (ms), cost, machine, protocol, reference}`). Show each with its pass rate, its `protocol` note (how it was run and how that differs from the official setup) and its `reference` line (other agents' published numbers, which are not our measurements). Never present these as leaderboard entries. Compare with the screenshot loop (mode `classic`) using both sides' real numbers.
+- Say that it runs locally on the visitor's Mac and can use a subscription they already have.
 
 ## Check your work
 Screenshot at desktop and phone widths and look at the result, then fix what is wrong:

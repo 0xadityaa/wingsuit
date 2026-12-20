@@ -27,7 +27,9 @@ EXTERNAL = {
         "title": "REAL v2",
         "protocol": "The 121 version-2 tasks on the benchmark's hosted sites, in a real Chrome driven from outside through "
                     "accessibility, graded by the benchmark's own scripts from the site's final state. At most 30 model "
-                    "turns or 240 seconds per task. Self-run outside the benchmark's SDK; not a leaderboard entry.",
+                    "turns or 240 seconds per task, with the model told nobody can answer questions. The 10 Zilloft tasks are left out "
+                    "because the benchmark's own Zilloft site returned 404 on 2026-12-20, so the rate is over 111 tasks. "
+                    "Self-run outside the benchmark's SDK; not a leaderboard entry.",
         "reference": "The REAL paper (arXiv 2504.11543) reports 41% for its best model on version 1.",
     },
 }
