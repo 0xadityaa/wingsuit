@@ -62,6 +62,8 @@ public enum Prompt {
 
     /// Sent with the task, not in the system prompt, so the benchmark can
     /// switch it off without changing what is cached.
+    public static let unattended = "\n\nNobody is at the keyboard for this run, so `ask` gets no answer. Where the task leaves a choice open, make the most reasonable one and carry the task through to the end. If the task gives a relative date (\"today\", \"tomorrow\"), take it relative to the date the site itself shows."
+
     static let finishEarly = """
         Finishing in one reply: when the action that completes the WHOLE task should make the \
         app show a confirmation (a "saved" or "sent" message, a new row, a changed total), you \

@@ -2,6 +2,9 @@ import Foundation
 
 public struct PilotConfig: Sendable {
     public var maxTurns = 30
+    /// Nobody is there to answer a question (a scheduled or benchmark run).
+    /// The model is told so, and an `ask` is answered with "decide yourself".
+    public var unattended = false
     /// How many actions one model reply may run before the agent looks again.
     /// 1 reproduces the classic "one action per screenshot" loop.
     public var maxActionsPerTurn = 12
@@ -111,6 +114,8 @@ public final class Pilot {
         self.interrupt = interrupt; self.config = config
     }
 
+    private var asksAnswered = 0
+
     struct TurnState {
         var task: String
         /// The freshest local view of the screen. Starts as what the model saw.
@@ -165,6 +170,7 @@ public final class Pilot {
     /// Run a task. With a recipe, its recorded steps are replayed first with
     /// no model at all; the model takes over only if a step no longer fits.
     public func run(task: String, recipe: Recipe? = nil) async -> RunResult {
+        asksAnswered = 0
         let start = trace.now()
         var actionsRun = 0
         var turns = 0
@@ -300,7 +306,7 @@ public final class Pilot {
 
             let text = previous.map {
                 Prompt.nextTurn(results: results, previous: $0, observation: obs, diffs: config.useDiffs, tree: config.showTree)
-            } ?? Prompt.firstTurn(task: task + preface, observation: obs, tree: config.showTree, expect: config.useExpect)
+            } ?? Prompt.firstTurn(task: task + preface + (config.unattended ? Prompt.unattended : ""), observation: obs, tree: config.showTree, expect: config.useExpect)
             // Only the newest screenshot is worth its tokens.
             if obs.image != nil { for i in messages.indices { messages[i].imageJPEG = nil } }
             messages.append(ChatMessage(role: .user, text: text, imageJPEG: obs.image))
@@ -392,6 +398,11 @@ public final class Pilot {
         case .done(let summary):
             onEvent(.action(action)); s.outcome = .done(summary); return true
         case .ask(let question):
+            if config.unattended, asksAnswered < 2 {
+                asksAnswered += 1
+                s.results.append("\(action.line) -> nobody is available to answer. Make the most reasonable choice yourself, carry the task through to the end, and say what you assumed in `done`.")
+                return true
+            }
             onEvent(.action(action)); s.outcome = .asked(question); return true
         case .say(let message):
             onEvent(.said(message)); return false

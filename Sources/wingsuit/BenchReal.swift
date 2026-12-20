@@ -143,6 +143,14 @@ func realScenarios() -> [Scenario] {
             try await Task.sleep(nanoseconds: 1_500_000_000)
             _ = Real.command(main.socket, "Page.navigate", ["url": site])
             _ = Real.get("http://127.0.0.1:\(port)/json/activate/\(main.id)")
+            // The benchmark's sites are hosted by its authors. One that is
+            // down is not a task the agent failed.
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            let body = Real.command(main.socket, "Runtime.evaluate", ["expression": "document.body ? document.body.innerText.slice(0, 400) : ''", "returnByValue": true])
+            if let text = ((body?["result"] as? [String: Any])?["result"] as? [String: Any])?["value"] as? String,
+               text.contains("DEPLOYMENT_NOT_FOUND") || text.contains("404: NOT_FOUND") {
+                throw fail("skipped: the benchmark's \(name) site is not deployed (404)")
+            }
             return Arena(pid: pid) { _, _ in
                 let state = Real.finishState(side, site: site)
                 stop()

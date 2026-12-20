@@ -466,6 +466,8 @@ func runOne(
     var config = PilotConfig()
     config.useFastPath = false
     config.maxTurns = task.maxTurns ?? 25
+    // Published benchmarks expect an agent that works alone.
+    config.unattended = task.suite == "real" || task.suite.hasPrefix("miniwob")
     mode.configure(&config)
     config.recipeFallback = false
     let pilot = Pilot(env: env, planner: planner ?? OraclePlanner(script: []), gate: Gate(decider: decider), config: config)
