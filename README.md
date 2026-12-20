@@ -8,7 +8,14 @@ It is a clean-room answer to OpenAI's [Skydive](https://openai.com/index/meet-sk
 
 ## Results
 
-RESULTS_TABLE
+<!-- results:start -->
+55 graded runs with `claude-cli/haiku` on Apple M2.
+
+| | What it adds | Passed | Median time | Median cost |
+|---|---|---|---|---|
+| `wingsuit` | + finish in the same reply, checked locally (full wingsuit) | 41/42 | 3.7 s | $0.0012 |
+| `replay` | Saved recipe, no model | 13/13 | 0.9 s | $0 |
+<!-- results:end -->
 
 Each row adds one idea to the row above it, with the same model on the same tasks. The full breakdown, per task and per run, is in the [benchmark report](docs/reports/05-benchmark.html) and in [`bench/RESULTS.md`](bench/RESULTS.md); the raw runs are in [`bench/results`](bench/results).
 
@@ -45,7 +52,7 @@ Requirements: macOS 14 or later, Apple Silicon, Swift 6 (Xcode 16 or later).
 ```sh
 swift build
 .build/debug/wingsuit demo        # simulated desktop and model: no permissions, keys or network
-swift test                        # 28 tests
+swift test                        # 34 tests
 ```
 
 ### Run it on your Mac
@@ -154,7 +161,7 @@ python3 scripts/report.py                                                  # reb
 
 | Part | State |
 |---|---|
-| Core loop, recipes, audit log, gate | 28 unit tests pass |
+| Core loop, recipes, audit log, gate | 34 unit tests pass |
 | Live on macOS, in the background | Measured: see Results |
 | Claude through Claude Code, Codex through the Codex CLI | Run live |
 | Anthropic and Chat Completions API clients, Gemini Decision and Jev clients | Written from the vendors' documentation; **not yet run against the live APIs** (no keys were available) |

@@ -237,7 +237,7 @@ func webScenario(_ task: WebTask, browser: String) -> Scenario {
                 try await Task.sleep(nanoseconds: 1_500_000_000)
                 AXUIElementSetAttributeValue(AXUIElementCreateApplication(previous.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             }
-            stop = { process.terminate(); process.waitUntilExit(); usleep(300_000) }
+            stop = { stopProcess(process); usleep(300_000) }
         } else {
             let app = try await launchApp("Safari", bundleID: "com.apple.Safari", arguments: [page.replacingOccurrences(of: "file://", with: "")], background: background)
             pid = app.processIdentifier

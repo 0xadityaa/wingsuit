@@ -13,6 +13,34 @@ import WingsuitCore
 ///      encode, not a capture.
 ///   2. The OS reports which frames actually changed. "The screen has been
 ///      still for 120 ms" replaces "sleep one second and hope".
+private final class BoundedOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
+}
+private final class BoundedWork<T>: @unchecked Sendable {
+    let work: () async throws -> T
+    init(_ work: @escaping () async throws -> T) { self.work = work }
+}
+
+/// Run a ScreenCaptureKit call with a time limit. The capture service can
+/// stop answering (it did, for half an hour, during a benchmark), and an
+/// agent must fall back to the accessibility tree rather than wait on it.
+/// Returns nil on timeout; the abandoned call is left to finish on its own.
+func bounded<T>(_ seconds: Double, _ work: @escaping () async throws -> T) async -> T? {
+    let once = BoundedOnce(), box = BoundedWork(work)
+    return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+        Task.detached {
+            let value = try? await box.work()
+            if once.take() { continuation.resume(returning: value) }
+        }
+        Task.detached {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if once.take() { continuation.resume(returning: nil) }
+        }
+    }
+}
+
 public final class ScreenWatcher: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "wingsuit.screen")
@@ -46,7 +74,9 @@ public final class ScreenWatcher: NSObject, SCStreamOutput, SCStreamDelegate, @u
         guard CGPreflightScreenCaptureAccess() else {
             throw WingsuitError("Screen Recording permission is not granted. Run `wingsuit doctor`.")
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let content = await bounded(5, { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }) else {
+            throw WingsuitError("the screen capture service did not answer")
+        }
         let mainID = CGMainDisplayID()
         guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
             throw WingsuitError("no display found")
@@ -69,12 +99,14 @@ public final class ScreenWatcher: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
+        guard await bounded(5, { try await stream.startCapture(); return true }) == true else {
+            throw WingsuitError("the screen capture stream did not start")
+        }
         self.stream = stream
     }
 
     public func stop() async {
-        try? await stream?.stopCapture()
+        if let stream { _ = await bounded(2) { try await stream.stopCapture() } }
         stream = nil
     }
 
@@ -165,7 +197,7 @@ public final class ScreenWatcher: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// background. One image pixel is one screen point.
     public func windowShot(pid: pid_t, frame: CGRect, quality: Double = 0.6) async -> (data: Data, origin: CGPoint)? {
         guard CGPreflightScreenCaptureAccess(),
-              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return nil }
+              let content = await bounded(3, { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }) else { return nil }
         let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.frame.width > 40 }
         // The window whose frame is closest to the one accessibility reported.
         guard let window = candidates.min(by: {
@@ -176,8 +208,8 @@ public final class ScreenWatcher: NSObject, SCStreamOutput, SCStreamDelegate, @u
         config.width = Int(window.frame.width)
         config.height = Int(window.frame.height)
         config.showsCursor = false
-        guard let image = try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config),
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        guard let image = await bounded(3, { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }),
               let data = encode(CIImage(cgImage: image), quality: quality) else { return nil }
         return (data, window.frame.origin)
     }

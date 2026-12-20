@@ -1,0 +1,55 @@
+name: bench
+# Runs the benchmark on a GitHub-hosted Mac instead of a laptop. Started by
+# hand only: on a private repository a Mac runner minute costs ten plan minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Suites, comma separated (web, apps, browser, hangar)"
+        default: "hangar"
+      modes:
+        description: "Modes, comma separated. `script` needs no model."
+        default: "script"
+      model:
+        description: "provider:model (needs the CLAUDE_CODE_OAUTH_TOKEN secret for claude-cli)"
+        default: "claude-cli:haiku"
+      runs:
+        description: "Runs per task"
+        default: "1"
+
+jobs:
+  bench:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-release-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+      - name: Build
+        run: |
+          swift build -c release --product wingsuit
+          swift build -c release --product hangar
+      - name: Permissions the runner grants
+        # The hosted image pre-approves Accessibility and Screen Recording for
+        # the runner's shell. This prints what wingsuit actually has.
+        run: .build/release/wingsuit doctor
+      - name: Claude Code
+        if: ${{ inputs.modes != 'script' }}
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Benchmark
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          mkdir -p out
+          .build/release/wingsuit bench --suite "${{ inputs.suite }}" --modes "${{ inputs.modes }}" \
+            --models "${{ inputs.model }}" --runs "${{ inputs.runs }}" --out out/bench.json | tee out/bench.log
+      - name: Screenshot on failure
+        if: failure()
+        run: screencapture -x out/screen.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ github.run_id }}
+          path: out

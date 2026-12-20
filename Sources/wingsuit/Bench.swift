@@ -194,6 +194,20 @@ func waitUntil(_ timeout: Double = 8, _ condition: () -> Bool) async -> Bool {
 
 // MARK: Hangar
 
+/// Stop a child and wait for it without `waitUntilExit`, which can wait for
+/// ever off the main thread when the exit notice is missed.
+func stopProcess(_ process: Process) {
+    let pid = process.processIdentifier
+    process.terminate()
+    for attempt in 0..<60 {
+        var status: Int32 = 0
+        let reaped = waitpid(pid, &status, WNOHANG)
+        if reaped == pid || (reaped == -1 && kill(pid, 0) != 0) { return }
+        if attempt == 40 { kill(pid, SIGKILL) }
+        usleep(50_000)
+    }
+}
+
 func hangarScenario(_ task: BenchTask) -> Scenario {
     Scenario(id: task.id, suite: "hangar", app: "Hangar (SwiftUI)", prompt: task.prompt, probes: task.probes, script: task.script) { background in
         let binary = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("hangar")
@@ -211,8 +225,7 @@ func hangarScenario(_ task: BenchTask) -> Scenario {
             var state: [String: String] = [:]
             if let data = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
                let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: String] { state = parsed }
-            process.terminate()
-            process.waitUntilExit()
+            stopProcess(process)
             try? FileManager.default.removeItem(atPath: statePath)
             return task.grade(state)
         }

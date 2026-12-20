@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wingsuit: computer use at the speed of text</title>
+<meta name="description" content="An open computer-use agent for macOS. It reads the screen as text, works in an app that stays in the background, and replays work it has done before without calling a model.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+:root {
+  --paper: #f2f5f6; --panel: #ffffff; --sunk: #e6ecee; --ink: #0f1f27; --ink-2: #48606b; --ink-3: #6d838c;
+  --rule: #cfdadf; --air: #0a86a3; --air-soft: #d5eef4; --drag: #c2541d; --drag-soft: #f8e2d6;
+  --ok: #1d7f52; --ok-soft: #d9f0e4;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb; --ink-3: #7d939c;
+    --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c; --drag-soft: #40241a;
+    --ok: #4fc48d; --ok-soft: #123324; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 17px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+a { color: var(--air); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--air); outline-offset: 3px; border-radius: 3px; }
+code, pre { font-family: var(--mono); font-size: 0.86em; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 max(20px, env(safe-area-inset-left, 0px)); }
+.top { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; justify-content: space-between; padding-block: 22px; }
+.top b { font-family: var(--display); font-size: 20px; letter-spacing: -0.01em; }
+.top nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px; }
+.top nav a { color: var(--ink-2); text-decoration: none; }
+.top nav a:hover { color: var(--ink); text-decoration: underline; }
+
+.hero { padding-block: 48px 28px; }
+h1 { font-family: var(--display); font-weight: 600; font-size: clamp(42px, 8.2vw, 104px); line-height: 0.98; letter-spacing: -0.04em; margin: 0; max-width: 11ch; text-wrap: balance; }
+.lede { font-size: clamp(18px, 2.1vw, 22px); line-height: 1.5; color: var(--ink-2); max-width: 56ch; margin: 28px 0 0; }
+.lede strong { color: var(--ink); font-weight: 500; }
+
+/* The race: the same task, each way of running it, in the time it really took. */
+.race { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; margin-block: 36px 0; overflow: hidden; }
+.race-head { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--rule); }
+.race-head label { font-size: 14px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+select, button { font: inherit; font-size: 15px; color: var(--ink); }
+select { background: var(--sunk); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; max-width: 100%; }
+.ctl { display: flex; gap: 8px; align-items: center; }
+button { background: var(--ink); color: var(--paper); border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; font-weight: 500; }
+button.quiet { background: transparent; color: var(--ink-2); border: 1px solid var(--rule); }
+button.quiet[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-2); background: var(--sunk); }
+.task { padding: 16px 20px 0; font-size: 16px; color: var(--ink); max-width: 80ch; }
+.task span { color: var(--ink-3); }
+.lanes { padding: 14px 20px 20px; display: flex; flex-direction: column; gap: 18px; }
+.lane { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 76px; gap: 6px 16px; align-items: center; }
+.lane-name { font-size: 15px; font-weight: 500; line-height: 1.3; }
+.lane-name small { display: block; font-weight: 400; font-size: 13px; color: var(--ink-3); }
+.track { height: 26px; background: var(--sunk); border-radius: 5px; position: relative; overflow: hidden; }
+.bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--c); border-radius: 5px; }
+.clock { font-family: var(--mono); font-size: 15px; font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-2); }
+.lane.done .clock { color: var(--ink); font-weight: 500; }
+.steps { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; margin: 0; padding: 0; list-style: none; }
+.steps li { font-family: var(--mono); font-size: 12.5px; background: var(--sunk); color: var(--ink-2); border-radius: 4px; padding: 3px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; }
+.steps li.on { opacity: 1; }
+.race-foot { border-top: 1px solid var(--rule); padding: 12px 20px; font-size: 13.5px; color: var(--ink-3); }
+
+section { padding-block: 64px 0; }
+h2 { font-family: var(--display); font-weight: 600; font-size: clamp(28px, 4vw, 42px); line-height: 1.08; letter-spacing: -0.025em; margin: 0 0 14px; max-width: 22ch; text-wrap: balance; }
+.sub { color: var(--ink-2); max-width: 64ch; margin: 0 0 28px; }
+
+.shots { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 28px 24px; }
+.shot { grid-column: span 6; margin: 0; }
+.shot.wide { grid-column: span 12; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: center; }
+.shot img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--rule); }
+.shot h3 { font-family: var(--display); font-size: 21px; letter-spacing: -0.01em; margin: 14px 0 4px; }
+.shot.wide h3 { margin-top: 0; font-size: 26px; }
+.shot p { margin: 0; color: var(--ink-2); max-width: 52ch; }
+
+.ladder { list-style: none; margin: 0; padding: 0; counter-reset: rung; border-top: 1px solid var(--rule); }
+.ladder li { counter-increment: rung; display: grid; grid-template-columns: 2.2em minmax(0, 300px) minmax(0, 1fr) 150px; gap: 4px 16px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--rule); }
+.ladder li::before { content: counter(rung); font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
+.ladder .what { font-size: 15.5px; line-height: 1.35; }
+.ladder .what code { color: var(--ink-3); }
+.ladder .t { height: 14px; background: var(--sunk); border-radius: 4px; overflow: hidden; }
+.ladder .t i { display: block; height: 100%; background: var(--c); border-radius: 4px; }
+.ladder .n { font-family: var(--mono); font-size: 13.5px; font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-2); }
+.ladder .n b { color: var(--ink); font-weight: 500; }
+
+table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+th, td { text-align: left; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 500; color: var(--ink-3); font-size: 13.5px; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 0; padding-left: 16px; white-space: nowrap; }
+.scroll { overflow-x: auto; }
+
+.limits { columns: 2 340px; column-gap: 40px; padding: 0; margin: 0; list-style: none; }
+.limits li { break-inside: avoid; padding: 0 0 16px 18px; position: relative; color: var(--ink-2); font-size: 16px; }
+.limits li::before { content: ""; position: absolute; left: 0; top: 0.72em; width: 8px; height: 2px; background: var(--drag); }
+.limits strong { color: var(--ink); font-weight: 500; }
+
+pre { background: var(--sunk); border: 1px solid var(--rule); border-radius: 8px; padding: 18px 20px; overflow-x: auto; line-height: 1.7; margin: 0; }
+pre .c { color: var(--ink-3); }
+.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: start; }
+.reports { list-style: none; padding: 0; margin: 0; }
+.reports li { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.reports a { font-weight: 500; }
+.reports span { display: block; color: var(--ink-2); font-size: 15px; }
+footer { margin-top: 80px; border-top: 1px solid var(--rule); padding-block: 26px 48px; color: var(--ink-3); font-size: 14.5px; }
+
+@media (max-width: 760px) {
+  .lane { grid-template-columns: minmax(0, 1fr) 70px; }
+  .lane .track { grid-column: 1 / 3; grid-row: 2; }
+  .steps { grid-column: 1 / 3; }
+  .shot, .shot.wide { grid-column: span 12; }
+  .shot.wide, .two { grid-template-columns: minmax(0, 1fr); }
+  .ladder li { grid-template-columns: 1.8em minmax(0, 1fr) auto; }
+  .ladder .t { grid-column: 2 / 4; grid-row: 2; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <b>wingsuit</b>
+    <nav>
+      <a href="#results">Results</a>
+      <a href="#how">How it works</a>
+      <a href="#limits">Limits</a>
+      <a href="#try">Try it</a>
+      <a href="https://github.com/0xadityaa/wingsuit">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>Computer use at the speed of text.</h1>
+      <p class="lede">Wingsuit is an open agent that operates Mac apps for you. <strong>It reads the screen as text instead of pictures, works in an app that stays in the background, and replays work it has done before without calling a model.</strong> <span id="lede-fact"></span></p>
+
+      <div class="race" id="race">
+        <div class="race-head">
+          <label>One task, each way of running it
+            <select id="pick" aria-label="Task"></select>
+          </label>
+          <div class="ctl">
+            <button class="quiet" id="speed" aria-pressed="false" title="Play four times faster than it happened">4× speed</button>
+            <button id="go">Run again</button>
+          </div>
+        </div>
+        <p class="task" id="task"></p>
+        <div class="lanes" id="lanes"></div>
+        <div class="race-foot" id="race-foot"></div>
+      </div>
+    </div>
+
+    <section id="results">
+      <h2>What was measured</h2>
+      <p class="sub" id="results-sub"></p>
+      <div class="scroll"><table id="suites"></table></div>
+    </section>
+
+    <section id="how">
+      <h2>Where the time goes, one idea at a time</h2>
+      <p class="sub">Each row keeps everything from the row above and adds one idea, with the same model on the same tasks. The bar is the median time for a task; the count is how many runs passed.</p>
+      <ol class="ladder" id="ladder"></ol>
+    </section>
+
+    <section>
+      <h2>You stay in charge of your Mac</h2>
+      <div class="shots">
+        <figure class="shot wide">
+          <img src="img/approval.png" alt="The Wingsuit panel asking for approval before a step that sends a form" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>It asks before anything hard to undo</h3>
+            <p>Send, delete, pay and submit stop and wait for you. Local rules decide in microseconds, so the check costs nothing on ordinary steps. A saved recipe asks again every time it replays.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="img/command-bar.png" alt="The command bar open over another app" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>Type or say the task</h3>
+            <p>Control-Option-Space opens the command bar over whatever you are doing. Hold Right Option to speak; speech is transcribed on the Mac and never leaves it.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="img/done.png" alt="The panel after a finished run, listing each step" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>Every step is on the record</h3>
+            <p>The panel lists what was done as it happens, and each action is written to a tamper-evident log. Move your mouse and the agent yields; press Esc twice and it stops.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="arc" hidden>
+      <h2>ARC-AGI-3, for a harder look</h2>
+      <p class="sub">ARC-AGI-3 is a set of small games with no instructions, built to test whether an agent can work out rules by acting. The same loop was pointed at the 25 public games through the official toolkit. These scores are self-run on public games and are not verified by ARC Prize.</p>
+      <div class="scroll"><table id="arc-table"></table></div>
+    </section>
+
+    <section id="limits">
+      <h2>What these numbers do not show</h2>
+      <ul class="limits">
+        <li><strong>The tasks are ours.</strong> This is not OSWorld, and the numbers cannot be compared with ones other projects publish. No other agent has been run on these tasks yet.</li>
+        <li><strong>The tasks are short</strong>, two to ten actions each. Long work across several apps is not covered.</li>
+        <li><strong>Live websites change</strong>, so results on them will drift.</li>
+        <li><strong>The model ran through a subscription command-line tool</strong>, which adds start-up time to every run. Direct API calls have not been measured.</li>
+        <li><strong>Chrome has to be in front</strong> to receive typing. Safari and native apps work in the background.</li>
+        <li><strong>Purely visual work</strong>, such as a canvas, a game or a video, still needs screenshots, and there a model that watches live video has the advantage.</li>
+        <li><strong>The safety rules are English word lists</strong> and have not been red-teamed. The second, model-based safety tier has not been run live.</li>
+      </ul>
+    </section>
+
+    <section id="try">
+      <h2>Try it</h2>
+      <div class="two">
+        <div>
+          <p class="sub">macOS 14 or later on Apple Silicon, with Swift 6. If Claude Code or Codex is installed and signed in, you need no API key. It also runs on Anthropic, OpenAI, Gemini, Groq, Cerebras and OpenRouter keys, or on a local model through Ollama or LM Studio.</p>
+          <ul class="reports">
+            <li><a href="reports/05-benchmark.html">Benchmark report</a><span>Every run, with its steps, tokens and timing</span></li>
+            <li><a href="reports/01-architecture-map.html">Architecture map</a><span>The layers, and one command followed through them</span></li>
+            <li><a href="reports/03-perception-action-lab.html">Perception and action lab</a><span>How the agent sees and acts</span></li>
+            <li><a href="reports/04-safety-gate-lab.html">Safety gate lab</a><span>What stops, what passes, and who decides</span></li>
+          </ul>
+        </div>
+<pre><span class="c"># build, then run with no permissions, keys or network</span>
+git clone https://github.com/0xadityaa/wingsuit && cd wingsuit
+swift build
+.build/debug/wingsuit demo
+
+<span class="c"># on your Mac, in the background</span>
+.build/debug/wingsuit doctor --request
+export WINGSUIT_MODEL=claude-cli:haiku
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># the same task again replays with no model</span>
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># reproduce the numbers on this page</span>
+.build/debug/wingsuit bench --suite web,apps --modes wingsuit,replay</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const D = /*DATA*/;
+const NAMES = {
+  classic: ["Screenshot loop", "one picture and one action per model reply"],
+  tree: ["Screen as text", "the accessibility tree instead of a picture"],
+  settle: ["No fixed sleeps", "continue as soon as the screen is still"],
+  batch: ["Several actions per reply", "each runs as its line arrives"],
+  diff: ["Send only what changed", "a diff of the screen, not the whole tree"],
+  wingsuit: ["Wingsuit", "all of the above, and it finishes in the same reply"],
+  replay: ["Wingsuit, second time", "a saved recipe, no model"],
+};
+const COLOR = { classic: "var(--drag)", wingsuit: "var(--air)", replay: "var(--ok)" };
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const secs = ms => (ms / 1000).toFixed(1) + " s";
+const mode = id => D.modes.find(m => m.id === id);
+
+// Headline fact: only stated when both sides were measured.
+(() => {
+  const c = mode("classic"), w = mode("wingsuit"), r = mode("replay");
+  if (c && w && c.median && w.median) {
+    $("lede-fact").textContent = `On our tasks it finished in ${secs(w.median)} where a screenshot loop with the same model took ${secs(c.median)}.`;
+  } else if (w && w.median) {
+    $("lede-fact").textContent = `On our tasks it finished in a median of ${secs(w.median)}` + (r && r.median ? `, and ${secs(r.median)} when replaying.` : ".");
+  }
+})();
+
+// The race
+let speed = 1, raf = 0;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+D.races.forEach((r, i) => { const o = el("option", null, r.title); o.value = i; $("pick").append(o); });
+
+function draw(run) {
+  cancelAnimationFrame(raf);
+  const race = D.races[$("pick").value];
+  $("task").innerHTML = "";
+  $("task").append(document.createTextNode("“" + race.prompt + "” "), el("span", null, "in " + race.app));
+  const longest = Math.max(...race.lanes.map(l => l.wallMs));
+  const lanes = race.lanes.map(l => {
+    const row = el("div", "lane"); row.style.setProperty("--c", COLOR[l.mode] || "var(--ink-3)");
+    const name = el("div", "lane-name", NAMES[l.mode][0]); name.append(el("small", null, NAMES[l.mode][1]));
+    const track = el("div", "track"), bar = el("div", "bar"); track.append(bar);
+    const clock = el("div", "clock", "0.0 s");
+    const steps = el("ul", "steps");
+    const items = l.steps.map(s => { const li = el("li", null, s); li.title = s; steps.append(li); return li; });
+    row.append(name, track, clock, steps);
+    return { l, row, bar, clock, items };
+  });
+  $("lanes").replaceChildren(...lanes.map(x => x.row));
+  const cut = race.lanes.some(l => l.cut);
+  $("race-foot").textContent = `Each bar runs for the time that run took on ${D.machine} with ${D.model}. ` +
+    "The steps are the ones it performed; when each appears within the bar is spread evenly, not recorded." + (cut ? " Long step lists are shortened." : "");
+  const paint = t => {
+    let live = false;
+    for (const x of lanes) {
+      const done = t >= x.l.wallMs, at = Math.min(t, x.l.wallMs);
+      x.bar.style.width = (at / longest * 100) + "%";
+      x.clock.textContent = secs(at);
+      x.row.classList.toggle("done", done);
+      x.items.forEach((li, i) => li.classList.toggle("on", at >= x.l.wallMs * (i + 1) / (x.items.length + 1)));
+      if (!done) live = true;
+    }
+    return live;
+  };
+  if (!run || reduced) { paint(Infinity); return; }
+  const start = performance.now();
+  const tick = now => { if (paint((now - start) * speed)) raf = requestAnimationFrame(tick); };
+  raf = requestAnimationFrame(tick);
+}
+$("pick").onchange = () => draw(true);
+$("go").onclick = () => draw(true);
+$("speed").onclick = e => { speed = speed === 1 ? 4 : 1; e.currentTarget.setAttribute("aria-pressed", speed === 4); draw(true); };
+if (D.races.length) draw(true); else $("race").hidden = true;
+
+// Suites
+(() => {
+  $("results-sub").textContent = `${D.runs} graded runs on ${D.machine}, with ${D.model}. Every run is graded by the app's state, a file on disk, the text on screen or the answer given, never by a model. Times are medians of the runs that passed.`;
+  const cols = D.suiteModes;
+  const t = $("suites"), head = el("tr");
+  head.append(el("th", null, "Tasks"));
+  cols.forEach(m => { const th = el("th", "num", NAMES[m][0]); head.append(th); });
+  t.append(head);
+  for (const s of D.suites) {
+    const tr = el("tr"); const td = el("td", null, s.title); td.append(el("br"), Object.assign(el("small", null, s.detail), { style: "color:var(--ink-3)" })); tr.append(td);
+    cols.forEach(m => { const c = s.cells[m]; tr.append(el("td", "num", c ? `${c.passed}/${c.total}` + (c.median ? `  ${secs(c.median)}` : "") : "not run")); });
+    t.append(tr);
+  }
+})();
+
+// Ladder
+(() => {
+  const rows = D.modes.filter(m => m.median);
+  const max = Math.max(...rows.map(m => m.median));
+  for (const m of rows) {
+    const li = el("li"); li.style.setProperty("--c", COLOR[m.id] || "var(--ink-3)");
+    const what = el("div", "what"); what.append(el("b", null, NAMES[m.id][0]), el("br"), document.createTextNode(NAMES[m.id][1]));
+    what.firstChild.style.fontWeight = 500;
+    const t = el("div", "t"), i = el("i"); i.style.width = (m.median / max * 100) + "%"; t.append(i);
+    const n = el("div", "n"); n.append(el("b", null, secs(m.median)), document.createTextNode(`  ${m.passed}/${m.total}`));
+    li.append(what, t, n); $("ladder").append(li);
+  }
+})();
+
+// ARC
+if (D.arc.length) {
+  $("arc").hidden = false;
+  const t = $("arc-table"), head = el("tr");
+  ["Model", "Games", "Score", "Levels solved"].forEach((h, i) => head.append(el("th", i ? "num" : null, h)));
+  t.append(head);
+  for (const a of D.arc) {
+    const tr = el("tr");
+    tr.append(el("td", null, a.model), el("td", "num", a.games + " of 25"), el("td", "num", a.score.toFixed(2) + "%"), el("td", "num", `${a.levels}/${a.total_levels}`));
+    t.append(tr);
+  }
+}
+$("foot").textContent = `MIT licensed. Measured on ${D.machine}, ${D.os}. Wingsuit is an independent project and is not affiliated with OpenAI or Anthropic.`;
+</script>
+</body>
+</html>
