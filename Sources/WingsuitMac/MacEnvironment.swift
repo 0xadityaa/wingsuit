@@ -37,6 +37,12 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// The process that owns the topmost ordinary window at a screen point.
     /// A synthetic click lands on whatever that is, so this is checked
     /// before every click at a position.
+    /// Who is in the way, in words the model and a log reader can use.
+    static func ownerName(at point: CGPoint) -> String {
+        guard let pid = owner(at: point) else { return "nothing (the point is off screen)" }
+        return "a window of " + (NSRunningApplication(processIdentifier: pid)?.localizedName ?? "another app")
+    }
+
     static func owner(at point: CGPoint) -> pid_t? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let me = ProcessInfo.processInfo.processIdentifier
@@ -184,7 +190,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             let previous = await bringForward(covering: center)
             if let pid = self.target ?? currentPID, Self.owner(at: center) != pid {
                 await handBack(previous)
-                throw WingsuitError("another window is on top of that element, so nothing was clicked")
+                throw WingsuitError("\(Self.ownerName(at: center)) is on top of that element, so nothing was clicked")
             }
             hands.click(at: center, button: button, count: count)
             await handBack(previous)
@@ -209,7 +215,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
             // or on another desktop), clicking would hit the wrong app.
             if let pid = self.target ?? currentPID, Self.owner(at: target) != pid {
                 await handBack(previous)
-                throw WingsuitError("another window is on top at that point, so nothing was clicked; use an element number, a menu command or a key instead")
+                throw WingsuitError("\(Self.ownerName(at: target)) is on top at that point, so nothing was clicked; use an element number, a menu command or a key instead")
             }
             hands.click(at: target, button: button, count: count)
             await handBack(previous)

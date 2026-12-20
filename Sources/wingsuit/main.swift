@@ -105,6 +105,11 @@ func doctor(_ args: [String]) -> Int32 {
     let status = Permissions.check()
     let env = ProcessInfo.processInfo.environment
     func mark(_ ok: Bool) -> String { ok ? "ok     " : "MISSING" }
+    let subs = ModelConfig.subscriptions()
+    let subscriptionLines = [("claude", "Claude Code", "claude-cli:haiku"), ("codex", "Codex", "codex-cli:gpt-6-luna")].map { tool, name, spec in
+        let path = subs.first { $0.spec == spec }?.path
+        return "  \(mark(path != nil))  \(name.padding(toLength: 18, withPad: " ", startingAt: 0))  \(path.map { "\(spec)  (\($0))" } ?? "`\(tool)` not installed")"
+    }.joined(separator: "\n")
     out("""
         Permissions (System Settings > Privacy & Security). They are granted to the app that
         launches wingsuit, usually your terminal:
@@ -112,9 +117,11 @@ func doctor(_ args: [String]) -> Int32 {
           \(mark(status.screenRecording))  Screen Recording   screenshots and settle detection (optional; tree-only works)
           \(mark(status.inputMonitoring))  Input Monitoring   yield to your mouse and keyboard, Esc-Esc to stop, push-to-talk
 
-        Planner model (one is required for `run` and `listen`):
-          \(mark(env["ANTHROPIC_API_KEY"] != nil))  ANTHROPIC_API_KEY   default model claude-haiku-5-5
+        Model (one is required for `run` and `listen`). No API key is needed with a subscription:
+        \(subscriptionLines)
+          \(mark(env["ANTHROPIC_API_KEY"] != nil))  ANTHROPIC_API_KEY   API key instead of a subscription
           \(mark(env["OPENAI_API_KEY"] != nil))  OPENAI_API_KEY      with WINGSUIT_MODEL, and OPENAI_BASE_URL for other hosts
+          will use: \(ModelConfig.defaultSpec() ?? "nothing yet; install Claude Code or Codex and sign in, or set a key")
 
         Decision model for the safety gate's second tier (optional):
           \(mark(env["GEMINI_API_KEY"] != nil))  GEMINI_API_KEY      gemini-decision-2

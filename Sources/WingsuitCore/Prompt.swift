@@ -73,6 +73,10 @@ public enum Prompt {
         Separate alternative wordings with |. If the text does not appear within a second, the \
         reply stops there and you are shown the screen instead. What you typed into a field does \
         not count; expect something the app shows in response.
+        A `fill` is checked on the spot by reading the field back, and the reply stops if it \
+        fails. So when the whole task is only to put text into fields, with nothing to press \
+        afterwards, write `done` straight after the fills, with no `expect`. Do not save, submit \
+        or press anything the task did not ask for.
         This is only for tasks that end on the screen you can see now. If the task has more \
         steps after this screen (words like "continue", "next", "then", a checkout, a wizard), \
         or if any step in this reply failed, do NOT write `expect` or `done`: just end the reply \

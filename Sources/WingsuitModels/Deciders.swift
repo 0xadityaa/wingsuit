@@ -113,6 +113,24 @@ public struct JevDecider: Decider {
 /// Reads provider choices from the environment so nothing secret is ever
 /// written to a config file.
 public enum ModelConfig {
+    /// Subscriptions usable on this Mac with no API key: a vendor's
+    /// command-line tool that is installed. Signing in is the tool's own
+    /// business; an unsigned tool reports that on the first run.
+    public static func subscriptions() -> [(spec: String, name: String, path: String)] {
+        var found: [(spec: String, name: String, path: String)] = []
+        if let path = CLI.find("claude") { found.append(("claude-cli:haiku", "Claude subscription (Claude Code)", path)) }
+        if let path = CLI.find("codex") { found.append(("codex-cli:gpt-6-luna", "ChatGPT subscription (Codex)", path)) }
+        return found
+    }
+
+    /// The model `run` would use with nothing set, for display.
+    public static func defaultSpec(_ env: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        if let spec = env["WINGSUIT_MODEL"], spec.contains(":"), !spec.hasPrefix("http") { return spec }
+        if env["ANTHROPIC_API_KEY"] != nil { return "anthropic:" + (env["WINGSUIT_MODEL"] ?? "claude-haiku-5-5") }
+        if env["OPENAI_API_KEY"] != nil, let model = env["WINGSUIT_MODEL"] { return "openai:" + model }
+        return subscriptions().first?.spec
+    }
+
     public static func planner(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> Planner {
         if let spec = env["WINGSUIT_MODEL"], spec.contains(":"), !spec.hasPrefix("http") { return try planner(spec: spec, env: env) }
         let provider = env["WINGSUIT_PROVIDER"]?.lowercased()
@@ -131,8 +149,11 @@ public enum ModelConfig {
             if let effort = env["WINGSUIT_REASONING_EFFORT"] { extra["reasoning_effort"] = effort }
             return OpenAICompatPlanner(model: model, apiKey: key, baseURL: base, extra: extra)
         default:
+            // No key and nothing chosen: use a subscription the person
+            // already has, through its command-line tool.
+            if let found = subscriptions().first { return try planner(spec: found.spec, env: env) }
             throw WingsuitError("""
-                no model configured. Set one of:
+                no model found. Install and sign in to Claude Code or Codex, or set one of:
                   WINGSUIT_MODEL=claude-cli:haiku            (no key: uses your Claude subscription through the `claude` command)
                   WINGSUIT_MODEL=codex-cli:gpt-6-luna        (no key: uses your ChatGPT subscription through the `codex` command)
                   ANTHROPIC_API_KEY=...                      (uses claude-haiku-5-5; override with WINGSUIT_MODEL)
