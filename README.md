@@ -9,12 +9,13 @@ It is a clean-room answer to OpenAI's [Skydive](https://openai.com/index/meet-sk
 ## Results
 
 <!-- results:start -->
-55 graded runs with `claude-cli/haiku` on Apple M2.
+135 graded runs with `claude-cli/haiku` on Apple M2 Pro (Virtual).
 
 | | What it adds | Passed | Median time | Median cost |
 |---|---|---|---|---|
-| `wingsuit` | + finish in the same reply, checked locally (full wingsuit) | 41/42 | 3.7 s | $0.0012 |
-| `replay` | Saved recipe, no model | 13/13 | 0.9 s | $0 |
+| `classic` | Screenshot only, one action per reply, fixed 1 s wait | 32/33 | 7.7 s | $0.0011 |
+| `wingsuit` | + finish in the same reply, checked locally (full wingsuit) | 64/66 | 4.0 s | $0.0006 |
+| `replay` | Saved recipe, no model | 36/36 | 0.7 s | $0 |
 <!-- results:end -->
 
 Each row adds one idea to the row above it, with the same model on the same tasks. The full breakdown, per task and per run, is in the [benchmark report](docs/reports/05-benchmark.html) and in [`bench/RESULTS.md`](bench/RESULTS.md); the raw runs are in [`bench/results`](bench/results).
