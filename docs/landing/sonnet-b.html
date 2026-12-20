@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wingsuit: a Mac agent that reads the screen as text</title>
+<meta name="description" content="Wingsuit is an open computer-use agent for macOS. It reads the screen as text, works in an app that stays in the background, and replays work it has done before without calling a model. Measured, with the limits stated.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap">
+<style>
+:root {
+  --bg: #fcfcfb; --tint: #f2f3f6; --ink: #13161d; --ink-2: #444b59; --ink-3: #626a79;
+  --rule: #dcdfe6; --rule-2: #c3c8d3;
+  --blue: #2441c8; --teal: #0b7566; --warn: #9a5b00;
+  --m-classic: #5d6575; --m-tree: #9aa7e3; --m-settle: #7f8fdc; --m-batch: #6577d6; --m-diff: #4a5ed0;
+  --m-wingsuit: #2441c8; --m-replay: #0b7566; --m-other: #8a91a0;
+  --serif: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1117; --tint: #171b25; --ink: #e8eaf0; --ink-2: #b0b7c5; --ink-3: #8f97a8;
+    --rule: #272d3b; --rule-2: #3a4254;
+    --blue: #93a6ff; --teal: #4fd1b8; --warn: #e0a23c;
+    --m-classic: #8f97a8; --m-tree: #46528f; --m-settle: #5666b0; --m-batch: #6a7cc8; --m-diff: #8093e0;
+    --m-wingsuit: #93a6ff; --m-replay: #4fd1b8; --m-other: #727a8c;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--serif); font-size: 18px; line-height: 1.62; -webkit-font-smoothing: antialiased; font-optical-sizing: auto; }
+a { color: var(--blue); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible, button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 3px; }
+code, pre { font-family: var(--mono); font-size: 0.84em; }
+.wrap { width: 100%; max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+.prose { max-width: 40.5rem; }
+.sans { font-family: var(--sans); }
+
+/* top bar */
+.top { display: flex; flex-wrap: wrap; gap: 6px 28px; align-items: baseline; justify-content: space-between; padding-block: 20px; border-bottom: 1px solid var(--rule); font-family: var(--sans); font-size: 15px; }
+.top b { font-weight: 600; font-size: 17px; letter-spacing: -0.01em; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.top nav a { color: var(--ink-2); text-decoration: none; }
+.top nav a:hover { color: var(--ink); text-decoration: underline; }
+
+/* title block */
+.title { padding-block: 56px 8px; }
+h1 { font-weight: 500; font-size: clamp(34px, 5.6vw, 66px); line-height: 1.04; letter-spacing: -0.022em; margin: 0; max-width: 17ch; text-wrap: balance; font-variation-settings: "opsz" 60; }
+.byline { font-family: var(--sans); font-size: 14.5px; color: var(--ink-3); margin: 22px 0 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.abstract { margin: 28px 0 0; font-size: 19px; line-height: 1.6; color: var(--ink); }
+.abstract b { font-family: var(--sans); font-weight: 600; font-size: 0.82em; margin-right: 6px; }
+.abstract .data { display: block; margin-top: 12px; color: var(--ink-2); }
+
+/* figures */
+figure { margin: 0; }
+.fig { margin-block: 40px 0; }
+.fig-body { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule-2); padding-block: 16px 14px; }
+figcaption { font-family: var(--sans); font-size: 14.5px; line-height: 1.55; color: var(--ink-2); max-width: 74ch; margin-top: 12px; }
+figcaption b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; font-family: var(--sans); font-size: 14.5px; margin-bottom: 14px; }
+.controls label { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; color: var(--ink-2); }
+.controls .btns { display: flex; gap: 8px; }
+select, button { font: inherit; font-family: var(--sans); font-size: 14.5px; color: var(--ink); }
+select { background: var(--tint); border: 1px solid var(--rule-2); border-radius: 5px; padding: 7px 10px; max-width: 100%; }
+button { background: var(--ink); color: var(--bg); border: 1px solid var(--ink); border-radius: 5px; padding: 7px 14px; cursor: pointer; font-weight: 500; }
+button.quiet { background: transparent; color: var(--ink-2); border-color: var(--rule-2); }
+button.quiet[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); background: var(--tint); }
+.instr { margin: 0 0 18px; font-size: 20px; line-height: 1.45; max-width: 62ch; }
+.instr small { display: block; font-family: var(--sans); font-size: 13.5px; color: var(--ink-3); margin-bottom: 4px; }
+.instr em { font-style: italic; }
+
+/* shared plot pieces */
+.row { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding-block: 9px; }
+.row.s3 { grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) minmax(120px, 156px); }
+.name { font-family: var(--sans); font-size: 15px; font-weight: 500; line-height: 1.3; }
+.name small { display: block; font-weight: 400; font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+.name .delta { color: var(--ink-2); }
+.plot { position: relative; height: 30px; --n: 4; background-image: linear-gradient(90deg, var(--rule) 1px, transparent 1px); background-size: calc(100% / var(--n)) 100%; border-right: 1px solid var(--rule); }
+.bar { position: absolute; left: 0; top: 5px; bottom: 5px; width: var(--w, 0%); background: var(--c); border-radius: 0 3px 3px 0; }
+.bar.hatch { background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 5px); border: 1px solid var(--c); border-left: 0; }
+.val { position: absolute; top: 50%; left: calc(var(--w, 0%) + 8px); transform: translateY(-50%); font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.val.final { color: var(--ink); font-weight: 500; }
+.axis { position: relative; height: 22px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+.axis span { position: absolute; top: 4px; transform: translateX(-50%); }
+.axis span:first-child { transform: none; }
+.axis span:last-child { transform: translateX(-100%); }
+.axis-row { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr); gap: 0 20px; }
+.axis-row.s3 { grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) minmax(120px, 156px); }
+.axis-row .unit { font-family: var(--sans); font-size: 12.5px; color: var(--ink-3); padding-top: 4px; }
+.stats { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.stats b { color: var(--ink); font-weight: 500; }
+.mini { display: block; height: 4px; background: var(--rule); border-radius: 2px; margin: 4px 0 3px; overflow: hidden; }
+.mini i { display: block; height: 100%; background: var(--ink-2); }
+.sq { display: flex; flex-wrap: wrap; gap: 2px; margin: 3px 0 4px; }
+.sq i { width: 8px; height: 8px; background: var(--ink-2); border-radius: 1px; }
+.sq i.x { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
+.absent { grid-column: 1 / -1; font-family: var(--sans); font-size: 13.5px; color: var(--ink-3); padding-block: 4px; border-top: 1px dashed var(--rule-2); }
+
+/* race */
+.steps { grid-column: 2; display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; min-height: 24px; }
+.steps li { font-family: var(--mono); font-size: 12px; color: var(--ink-2); background: var(--tint); border-radius: 3px; padding: 2px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; }
+.steps li.on { opacity: 1; }
+.lane + .lane { border-top: 1px solid var(--rule); }
+.lane .name { align-self: start; padding-top: 5px; }
+.result { font-family: var(--sans); font-size: 15px; color: var(--ink); margin: 6px 0 0; min-height: 1.5em; }
+
+/* sections */
+section { padding-top: 84px; }
+h2 { font-weight: 500; font-size: clamp(26px, 3.4vw, 36px); line-height: 1.12; letter-spacing: -0.015em; margin: 0 0 18px; max-width: 24ch; text-wrap: balance; font-variation-settings: "opsz" 48; }
+p { margin: 0 0 1em; }
+.prose p { color: var(--ink); }
+.prose p.lead2 { color: var(--ink-2); }
+
+/* table */
+table { border-collapse: collapse; width: 100%; font-family: var(--sans); font-size: 15px; }
+th, td { text-align: left; padding: 9px 18px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; line-height: 1.45; }
+thead th { border-bottom: 1px solid var(--ink); font-weight: 600; font-size: 14px; }
+.tbl { border-top: 2px solid var(--ink); }
+.tbl thead th { border-top: 0; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-size: 13.5px; font-variant-numeric: tabular-nums; padding-right: 0; padding-left: 18px; white-space: nowrap; }
+.scroll { overflow-x: auto; }
+.tag { display: inline-block; font-family: var(--sans); font-size: 13.5px; border: 1px solid var(--warn); color: var(--warn); border-radius: 3px; padding: 1px 8px; margin-bottom: 10px; }
+
+/* limits */
+.limits { list-style: none; padding: 0; margin: 0; max-width: 46rem; border-top: 2px solid var(--ink); }
+.limits li { padding: 14px 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: 17px; line-height: 1.55; }
+.limits strong { color: var(--ink); font-weight: 600; }
+
+/* screens */
+.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 28px; margin-top: 8px; }
+.shots figure:first-child { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 28px; align-items: end; }
+.shots img { width: 100%; height: auto; display: block; border: 1px solid var(--rule-2); border-radius: 4px; }
+.shots figcaption { margin-top: 10px; }
+.shots figure:first-child figcaption { margin-top: 0; }
+
+/* reproduce */
+.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 36px; align-items: start; }
+pre { background: var(--tint); border: 1px solid var(--rule); border-radius: 4px; padding: 16px 18px; overflow-x: auto; line-height: 1.7; margin: 0; color: var(--ink); }
+pre .c { color: var(--ink-3); }
+.reports { list-style: none; padding: 0; margin: 0; font-family: var(--sans); border-top: 2px solid var(--ink); }
+.reports li { padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 15px; }
+.reports a { font-weight: 500; }
+.reports span { display: block; color: var(--ink-2); font-size: 14px; }
+footer { margin-top: 96px; border-top: 1px solid var(--rule); padding-block: 22px 56px; color: var(--ink-3); font-family: var(--sans); font-size: 14px; }
+footer p { margin: 0 0 6px; max-width: 70ch; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 760px) {
+  body { font-size: 17px; }
+  .title { padding-top: 36px; }
+  .row, .row.s3 { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .axis-row, .axis-row.s3 { grid-template-columns: minmax(0, 1fr); }
+  .axis-row .unit { display: none; }
+  .steps { grid-column: 1; }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: center; }
+  .stats .mini { width: 80px; margin: 0; }
+  .stats .sq { margin: 0; }
+  .shots { grid-template-columns: minmax(0, 1fr); }
+  .shots figure:first-child { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  section { padding-top: 64px; }
+  th, td { padding-right: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <b>wingsuit</b>
+    <nav aria-label="Sections">
+      <a href="#method">Method</a>
+      <a href="#ablation">Ablation</a>
+      <a href="#suites">By suite</a>
+      <a href="#limits">Limits</a>
+      <a href="#reproduce">Reproduce</a>
+      <a href="https://github.com/0xadityaa/wingsuit">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="title">
+      <h1>A Mac agent that reads the screen as text and replays what already worked</h1>
+      <p class="byline"><span>Open source, MIT, written in Swift</span><span id="by-measured"></span></p>
+      <p class="abstract prose"><b>Abstract.</b>Wingsuit operates Mac apps from a typed or spoken task. It reads the screen as text from the accessibility tree instead of screenshots, sends several actions per model reply, works in an app that stays in the background, asks before steps that are hard to undo, and replays a task it has done before with no model call. It works with any model that can stream text. <span class="data" id="abstract-data"></span></p>
+    </div>
+
+    <figure class="fig" id="race" aria-labelledby="race-cap">
+      <div class="fig-body">
+        <div class="controls">
+          <label>Task <select id="pick" aria-label="Task"></select></label>
+          <div class="btns">
+            <button type="button" class="quiet" id="speed" aria-pressed="false">4× speed</button>
+            <button type="button" id="go">Run again</button>
+          </div>
+        </div>
+        <p class="instr" id="instr"></p>
+        <div id="lanes"></div>
+        <div class="axis-row" aria-hidden="true"><span class="unit">seconds of wall time</span><div class="axis" id="race-axis"></div></div>
+        <p class="result" id="race-result" aria-live="polite"></p>
+      </div>
+      <figcaption id="race-cap"></figcaption>
+    </figure>
+
+    <section id="method">
+      <h2>What changes compared with a screenshot loop</h2>
+      <div class="prose">
+        <p>A classic computer-use agent runs a strict cycle: take a screenshot, send it to a model, wait for one action, perform it, sleep, repeat. Every action costs a full model round trip, and every round trip carries a picture.</p>
+        <p class="lead2">Wingsuit removes round trips instead of making each one faster, and it stops asking the model at all for work it has already done. Table 1 lists the changes; the next section measures them one at a time.</p>
+      </div>
+      <figure class="fig">
+        <div class="tbl scroll">
+          <table>
+            <thead><tr><th scope="col">Classic loop</th><th scope="col">Wingsuit</th></tr></thead>
+            <tbody>
+              <tr><td>Screenshot every turn</td><td>The screen as text, from the accessibility tree. A screenshot only when the text is not enough</td></tr>
+              <tr><td>One action per model reply</td><td>Many actions per reply, up to the next point where the model has to look</td></tr>
+              <tr><td>Act after the reply finishes</td><td>Each action runs the moment its line arrives</td></tr>
+              <tr><td>Sleep a fixed time after acting</td><td>Continue as soon as the screen is still</td></tr>
+              <tr><td>JSON tool calls</td><td>One short text line per action (<code>click 12</code>)</td></tr>
+              <tr><td>A whole model turn just to see that it worked</td><td>The model writes what it expects to appear (<code>expect "sent"</code>), the agent checks the live screen itself, and the task ends in the same reply</td></tr>
+              <tr><td>Ask a model on every repeat of a task</td><td>Replay the steps that worked last time, with no model, and fall back to the model if the screen has changed</td></tr>
+              <tr><td>Take over the screen</td><td>Press and type through accessibility, in an app that stays in the background</td></tr>
+              <tr><td>Ask a large model if each action is safe</td><td>Local rules first; a small decision model only for unclear cases</td></tr>
+              <tr><td>Cloud speech recognition</td><td>On-device speech model</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption><b>Table 1.</b>Design differences, from the project README. Where a task is purely visual (a canvas, a game, a video), a model that watches live video has an advantage that Wingsuit does not match.</figcaption>
+      </figure>
+    </section>
+
+    <section id="ablation">
+      <h2>The ablation: what each idea is worth</h2>
+      <div class="prose">
+        <p>The benchmark is a ladder. Each rung keeps everything from the rung above and adds one idea, with the same model on the same tasks. We recorded how long each task took, what it cost, and whether it passed. A pass is decided by the state of the app, a file on disk, the text on screen or the answer given, never by a model.</p>
+      </div>
+      <figure class="fig" id="abl" aria-labelledby="abl-cap">
+        <div class="fig-body">
+          <div id="abl-rows"></div>
+          <div class="axis-row s3" aria-hidden="true"><span class="unit">median seconds</span><div class="axis" id="abl-axis"></div><span></span></div>
+        </div>
+        <figcaption id="abl-cap"></figcaption>
+      </figure>
+    </section>
+
+    <section id="suites">
+      <h2>The same comparison, suite by suite</h2>
+      <div class="prose"><p id="suites-sub"></p></div>
+      <figure class="fig" id="suite-fig" aria-labelledby="suite-cap">
+        <div class="fig-body">
+          <div id="suite-rows"></div>
+          <div class="axis-row s3" aria-hidden="true"><span class="unit">median seconds</span><div class="axis" id="suite-axis"></div><span></span></div>
+        </div>
+        <figcaption id="suite-cap"><b>Figure 3.</b>Median time of the runs that passed, for each suite and mode. Each square is one run; a hollow square did not pass. A cell with few runs is less certain than one with many.</figcaption>
+      </figure>
+    </section>
+
+    <section id="arc" hidden>
+      <h2>ARC-AGI-3, as a harder look</h2>
+      <div class="prose">
+        <p>ARC-AGI-3 is a set of small games with no instructions, built to test whether an agent can work out the rules by acting. The same loop was pointed at the public games through the official toolkit.</p>
+      </div>
+      <figure class="fig">
+        <div class="tbl scroll"><table id="arc-table"></table></div>
+        <figcaption><span class="tag">Self-run on public games. Not verified by ARC Prize.</span><br><b>Table 2.</b>Results on ARC-AGI-3 public games, run by us. They have not been submitted to or checked by ARC Prize, and should not be read as a leaderboard entry.</figcaption>
+      </figure>
+    </section>
+
+    <section id="limits">
+      <h2>What these numbers do not show</h2>
+      <ul class="limits">
+        <li><strong>The tasks are ours.</strong> This is not OSWorld, and the numbers cannot be compared with ones other projects publish. No other agent has been run on these tasks yet.</li>
+        <li><strong>The tasks are short</strong>, two to ten actions each. Long work across several apps is not covered.</li>
+        <li><strong>Live websites change</strong>, so results on them will drift.</li>
+        <li><strong>The model ran through a subscription command-line tool</strong>, which adds start-up time to every run. Direct API calls have not been measured.</li>
+        <li><strong>Chrome has to be in front</strong> to receive typing. Safari and native apps work in the background. The screenshot-only row ran in front; the other rows ran mostly in the background.</li>
+        <li><strong>Purely visual work</strong>, such as a canvas, a game or a video, still needs screenshots, and there a model that watches live video has the advantage.</li>
+        <li><strong>The safety rules are English word lists</strong> and have not been red-teamed. The second, model-based safety tier has not been run live.</li>
+      </ul>
+    </section>
+
+    <section id="control">
+      <h2>You stay in charge of the Mac</h2>
+      <div class="shots">
+        <figure>
+          <img src="../img/approval.png" alt="The Wingsuit panel asking for approval before a step that sends a form" width="2200" height="1280" loading="lazy">
+          <figcaption><b>It asks before anything hard to undo.</b>Send, delete, pay and submit stop and wait for you. Local rules decide first, so ordinary steps are not slowed. A saved recipe asks again every time it replays.</figcaption>
+        </figure>
+        <figure>
+          <img src="../img/command-bar.png" alt="The command bar open over another app" width="2200" height="1280" loading="lazy">
+          <figcaption><b>Type or say the task.</b>Control-Option-Space opens the command bar over whatever you are doing. Hold Right Option to speak; speech is transcribed on the Mac and never leaves it.</figcaption>
+        </figure>
+        <figure>
+          <img src="../img/done.png" alt="The panel after a finished run, listing each step" width="2200" height="1280" loading="lazy">
+          <figcaption><b>Every step is on the record.</b>The panel lists what was done as it happens, and each action is written to a hash-chained log. Move your mouse and the agent yields; press Esc twice and it stops.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="reproduce">
+      <h2>Reproduce it</h2>
+      <div class="two">
+        <div>
+          <p>macOS 14 or later on Apple Silicon, with Swift 6. If Claude Code or Codex is installed and signed in, you need no API key. It also runs on Anthropic, OpenAI, Gemini, Groq, Cerebras and OpenRouter keys, or on a local model through Ollama or LM Studio. Screen contents and the task text are sent to whichever model provider you choose.</p>
+          <ul class="reports">
+            <li><a href="../reports/05-benchmark.html">Benchmark report</a><span>Every run, with its steps, tokens and timing</span></li>
+            <li><a href="../reports/01-architecture-map.html">Architecture map</a><span>The layers, and one command followed through them</span></li>
+            <li><a href="../reports/03-perception-action-lab.html">Perception and action lab</a><span>How the agent sees and acts</span></li>
+            <li><a href="../reports/04-safety-gate-lab.html">Safety gate lab</a><span>What stops, what passes, and who decides</span></li>
+            <li><a href="https://github.com/0xadityaa/wingsuit">Source on GitHub</a><span>Swift package, tests, benchmark harness</span></li>
+          </ul>
+        </div>
+<pre><span class="c"># build, then run with no permissions, keys or network</span>
+git clone https://github.com/0xadityaa/wingsuit && cd wingsuit
+swift build
+.build/debug/wingsuit demo
+
+<span class="c"># on your Mac, in the background</span>
+.build/debug/wingsuit doctor --request
+export WINGSUIT_MODEL=claude-cli:haiku
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># the same task again replays with no model</span>
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># reproduce the numbers on this page</span>
+.build/debug/wingsuit bench --suite web,apps --modes wingsuit,replay</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const D = {"machine":"Apple M2","os":"Version 26.5.1 (Build 25F80)","runs":55,"model":"claude-cli/haiku","modes":[{"passed":41,"total":42,"median":3686.417125,"cost":0.0012375700000000003,"id":"wingsuit"},{"passed":13,"total":13,"median":860.063416,"cost":0,"id":"replay"}],"suiteModes":["wingsuit","replay"],"races":[{"title":"Safari (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"wingsuit","wallMs":5594.329042,"steps":["fill 103 \"Ada Lovelace\"","fill 105 \"555-0100\"","click 113","click 116","click 132"],"cut":false},{"mode":"replay","wallMs":2588.047875,"steps":["fill 105 \"Ada Lovelace\"","fill 107 \"555-0100\"","click 115","click 118","click 134","expect \"\\\"form\\\"|\\\"telephone\\\"\""],"cut":false}]},{"title":"Chrome (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"wingsuit","wallMs":3436.599584,"steps":["fill 18 \"Ada Lovelace\"","fill 20 \"555-0100\"","click 26","click 28","click 41"],"cut":false},{"mode":"replay","wallMs":414.69720800000005,"steps":["fill 17 \"Ada Lovelace\"","fill 19 \"555-0100\"","click 25","click 27","click 40"],"cut":false}]},{"title":"TextEdit (AppKit): Replace everything in this document with exactly this li","prompt":"Replace everything in this document with exactly this line: Wingsuit was here.","app":"TextEdit (AppKit)","suite":"apps","lanes":[{"mode":"wingsuit","wallMs":12174.380625,"steps":["fill 1 \"Wingsuit was here.\"","click 1","key cmd+a","type \"Wingsuit was here.\""],"cut":false},{"mode":"replay","wallMs":144.65829200000002,"steps":["fill 1 \"Wingsuit was here.\""],"cut":false}]},{"title":"Finder: Create a new folder named Reports in the folder shown in","prompt":"Create a new folder named Reports in the folder shown in this window.","app":"Finder","suite":"apps","lanes":[{"mode":"wingsuit","wallMs":8235.546166999999,"steps":["menu \"File > New Folder\"","type \"Reports\\n\"","expect \"Reports\""],"cut":false},{"mode":"replay","wallMs":2085.3839580000003,"steps":["menu \"File > New Folder\"","type \"Reports\\n\""],"cut":false}]},{"title":"Safari (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Safari (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":6059.747084,"steps":["fill 62 \"2\"","click 66","fill 79 \"Ada Lovelace\"","fill 81 \"12 Analytical Way\"","fill 83 \"London\"","click 84","click 90","expect \"order placed|thank you|confirmed|order confirmation\""],"cut":false},{"mode":"replay","wallMs":1252.738042,"steps":["fill 61 \"2\"","click 65","fill 75 \"Ada Lovelace\"","fill 77 \"12 Analytical Way\"","fill 79 \"London\"","click 80","click 90","expect \"Thank you|confirmed|Order placed|confirmation\""],"cut":false}]},{"title":"Chrome (local page): On this web page, subscribe jo@park.dev to the Pro plan:","prompt":"On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":3157.1847080000002,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank you|confirmed\""],"cut":false},{"mode":"replay","wallMs":868.28675,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank you|confirmed\""],"cut":false}]},{"title":"Chrome (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":3805.0069580000004,"steps":["fill 13 \"2\"","click 16","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38","expect \"order placed|thank you|confirmed|order confirmed\""],"cut":false},{"mode":"replay","wallMs":676.983625,"steps":["fill 13 \"2\"","click 16","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38","expect \"order placed|thank you|confirmed|order confirmed\""],"cut":false}]}],"suites":[{"title":"Live websites","detail":"Wikipedia, Hacker News, DuckDuckGo, GitHub and httpbin, in Safari and Chrome","cells":{"wingsuit":{"passed":20,"total":20,"median":3766.4473335000002,"cost":0.00173564},"replay":{"passed":4,"total":4,"median":954.5522915,"cost":0.0}}},{"title":"Mac apps","detail":"TextEdit, Calculator, Finder, System Settings, Dictionary","cells":{"wingsuit":{"passed":10,"total":10,"median":3371.436521,"cost":0.0007627200000000006},"replay":{"passed":4,"total":4,"median":1084.4137085,"cost":0.0}}},{"title":"Local web pages","detail":"a form, a three-page checkout and a pricing table, in Safari and Chrome","cells":{"wingsuit":{"passed":11,"total":12,"median":3686.417125,"cost":0.00100573},"replay":{"passed":5,"total":5,"median":860.063416,"cost":0}}}],"arc":[{"model":"claude-cli/haiku","games":25,"score":0.9496371886515873,"levels":9,"total_levels":183},{"model":"claude-cli/haiku","games":25,"score":1.0425801345468935,"levels":8,"total_levels":183},{"model":"claude-cli/sonnet","games":5,"score":31.428571428571427,"levels":16,"total_levels":36}]};
+const MODEL_ORDER = ["classic", "tree", "settle", "batch", "diff", "wingsuit", "replay"];
+const NAMES = {
+  classic: ["Screenshot loop", "one picture and one action per model reply"],
+  tree: ["Screen as text", "the accessibility tree instead of a picture"],
+  settle: ["No fixed sleeps", "continue as soon as the screen is still"],
+  batch: ["Several actions per reply", "each runs as its line arrives"],
+  diff: ["Send only what changed", "a diff of the screen, not the whole tree"],
+  wingsuit: ["Wingsuit", "all of the above, and it finishes in the same reply"],
+  replay: ["Wingsuit, second time", "a saved recipe, no model"],
+};
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const nm = id => NAMES[id] || [id, ""];
+const col = id => "var(--m-" + (NAMES[id] ? id : "other") + ")";
+const fmtT = ms => ms < 500 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s";
+const fmtC = c => c === 0 ? "$0" : c < 0.0001 ? "under $0.0001" : "$" + (c >= 0.01 ? c.toFixed(2) : c.toFixed(4));
+const mode = id => D.modes.find(m => m.id === id);
+const trunc = (s, n) => s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "") + "…";
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Axis: nice step, at most six intervals, with headroom for value labels.
+function axisFor(maxMs, headroom) {
+  const need = Math.max(maxMs, 1) * headroom / 1000;
+  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find(s => Math.ceil(need / s) <= 6) || 300;
+  const n = Math.max(1, Math.ceil(need / step));
+  return { step, n, max: n * step * 1000 };
+}
+function drawAxis(host, ax) {
+  host.replaceChildren();
+  for (let i = 0; i <= ax.n; i++) {
+    const s = el("span", null, String(+(i * ax.step).toFixed(2)));
+    s.style.left = (i / ax.n * 100) + "%";
+    host.append(s);
+  }
+}
+function plotCell(ax) { const p = el("div", "plot"); p.style.setProperty("--n", ax.n); return p; }
+function barEl(id, ms, ax) {
+  const b = el("div", "bar" + (id === "classic" ? " hatch" : ""));
+  b.style.setProperty("--c", col(id)); b.style.setProperty("--w", (ms / ax.max * 100) + "%");
+  return b;
+}
+
+// Byline and abstract: every figure comes from D, and a comparison only when both sides exist.
+(() => {
+  $("by-measured").textContent = `Measured on ${D.machine}, ${D.runs} graded runs, model ${D.model}`;
+  const w = mode("wingsuit"), r = mode("replay"), c = mode("classic");
+  const out = [];
+  out.push(`We ran ${D.runs} graded runs with ${D.model} on ${D.machine}.`);
+  if (w && w.median) out.push(`The full agent passed ${w.passed} of ${w.total}, with a median of ${fmtT(w.median)} and a median cost of ${fmtC(w.cost)}.`);
+  if (r && r.median) out.push(`Replaying a saved recipe, with no model call, passed ${r.passed} of ${r.total}, with a median of ${fmtT(r.median)}.`);
+  if (c && c.median && w && w.median) out.push(`The screenshot loop with the same model passed ${c.passed} of ${c.total}, with a median of ${fmtT(c.median)}.`);
+  out.push("The tasks are our own and short; the limits are stated below.");
+  $("abstract-data").textContent = out.join(" ");
+})();
+
+// Figure 1: one task, each mode, in the time it really took.
+let speed = 1, raf = 0;
+(() => {
+  if (!D.races.length) { $("race").hidden = true; return; }
+  D.races.forEach((r, i) => { const o = el("option", null, `${r.app}: ${trunc(r.prompt, 58)}`); o.value = i; $("pick").append(o); });
+  if (reduced) $("go").hidden = $("speed").hidden = true;
+  function draw(run) {
+    cancelAnimationFrame(raf);
+    const race = D.races[$("pick").value];
+    const lanesData = race.lanes.slice().sort((a, b) => MODEL_ORDER.indexOf(a.mode) - MODEL_ORDER.indexOf(b.mode));
+    const ax = axisFor(Math.max(...lanesData.map(l => l.wallMs)), 1.2);
+    drawAxis($("race-axis"), ax);
+    $("instr").replaceChildren(el("small", null, `Instruction, given in ${race.app}`), document.createTextNode("“" + race.prompt + "”"));
+    const lanes = lanesData.map(l => {
+      const row = el("div", "row lane");
+      const name = el("div", "name", nm(l.mode)[0]); name.append(el("small", null, nm(l.mode)[1]));
+      const plot = plotCell(ax), bar = barEl(l.mode, 0, ax), val = el("span", "val", "0.0 s");
+      plot.append(bar, val);
+      const steps = el("ul", "steps");
+      const items = l.steps.map(s => { const li = el("li", null, s); li.title = s; steps.append(li); return li; });
+      row.append(name, plot, steps);
+      return { l, row, plot, val, items };
+    });
+    $("lanes").replaceChildren(...lanes.map(x => x.row));
+    const cut = lanesData.some(l => l.cut);
+    $("race-cap").replaceChildren(
+      el("b", null, "Figure 1."),
+      document.createTextNode(`One instruction, run once in each mode that has a recording, drawn to scale in the wall time that run took on ${D.machine} with ${D.model}. The steps are the ones it performed; where each appears inside its bar is spread evenly, not recorded.` + (cut ? " Long step lists are shortened." : " One run per mode, so this shows what happened, not an average."))
+    );
+    const final = lanesData.length > 1 ? (() => {
+      const a = lanesData[0], z = lanesData[lanesData.length - 1];
+      return z.wallMs < a.wallMs ? `On this task, ${nm(z.mode)[0].toLowerCase()} took ${fmtT(z.wallMs)} against ${fmtT(a.wallMs)} for ${nm(a.mode)[0].toLowerCase()}: ${(a.wallMs / z.wallMs).toFixed(1)}× less wall time.` : "";
+    })() : "";
+    const paint = t => {
+      let live = false;
+      for (const x of lanes) {
+        const done = t >= x.l.wallMs, at = Math.min(t, x.l.wallMs);
+        x.plot.style.setProperty("--w", (at / ax.max * 100) + "%");
+        x.plot.firstChild.style.setProperty("--w", (at / ax.max * 100) + "%");
+        x.val.textContent = fmtT(at);
+        x.val.classList.toggle("final", done);
+        x.items.forEach((li, i) => li.classList.toggle("on", at >= x.l.wallMs * (i + 1) / (x.items.length + 1)));
+        if (!done) live = true;
+      }
+      $("race-result").textContent = live ? "" : final;
+      return live;
+    };
+    if (!run || reduced) { paint(Infinity); return; }
+    const start = performance.now();
+    const tick = now => { if (paint((now - start) * speed)) raf = requestAnimationFrame(tick); };
+    paint(0); raf = requestAnimationFrame(tick);
+  }
+  $("pick").onchange = () => draw(true);
+  $("go").onclick = () => draw(true);
+  $("speed").onclick = e => { speed = speed === 1 ? 4 : 1; e.currentTarget.setAttribute("aria-pressed", speed === 4); draw(true); };
+  draw(true);
+})();
+
+// Figure 2: the ablation ladder.
+(() => {
+  const rows = D.modes.filter(m => m.median);
+  if (!rows.length) { $("ablation").hidden = true; return; }
+  const ids = MODEL_ORDER.concat(rows.map(m => m.id).filter(i => !MODEL_ORDER.includes(i)));
+  const ax = axisFor(Math.max(...rows.map(m => m.median)), 1.3);
+  drawAxis($("abl-axis"), ax);
+  let prev = null;
+  const host = $("abl-rows");
+  for (const id of ids) {
+    const m = rows.find(x => x.id === id);
+    if (!m) {
+      continue;
+    }
+    const row = el("div", "row s3");
+    const name = el("div", "name", nm(id)[0]);
+    if (nm(id)[1]) name.append(el("small", null, nm(id)[1]));
+    if (prev) {
+      const ratio = prev.median / m.median;
+      const t = ratio >= 1.1 ? `median ${ratio.toFixed(1)}× lower than ${nm(prev.id)[0].toLowerCase()}`
+        : ratio <= 1 / 1.1 ? `median ${(1 / ratio).toFixed(1)}× higher than ${nm(prev.id)[0].toLowerCase()}`
+        : `median about the same as ${nm(prev.id)[0].toLowerCase()}`;
+      name.append(el("small", "delta", t));
+    }
+    const plot = plotCell(ax), bar = barEl(id, m.median, ax), val = el("span", "val final", fmtT(m.median));
+    val.style.setProperty("--w", (m.median / ax.max * 100) + "%");
+    plot.append(bar, val);
+    const st = el("div", "stats");
+    const b = el("b", null, `${m.passed}/${m.total}`); st.append(b, document.createTextNode(" passed"));
+    const mini = el("span", "mini"), fill = el("i"); fill.style.width = (m.total ? m.passed / m.total * 100 : 0) + "%"; mini.append(fill);
+    st.append(mini, document.createTextNode(`median cost ${fmtC(m.cost)}`));
+    row.append(name, plot, st);
+    host.append(row);
+    prev = m;
+  }
+  const gone = ids.filter(i => !rows.find(m => m.id === i));
+  if (gone.length) { const a = el("div", "absent", "Not in this data set: " + gone.map(i => nm(i)[0].toLowerCase()).join(", ") + "."); a.style.cssText = "border-top:1px dashed var(--rule-2);margin-top:6px;padding-top:8px"; host.append(a); }
+  const totals = new Set(rows.map(m => m.total));
+  const missing = ids.filter(i => !rows.find(m => m.id === i) && MODEL_ORDER.includes(i)).length;
+  $("abl-cap").replaceChildren(el("b", null, "Figure 2."), document.createTextNode(
+    "Median wall time of the runs that passed, for each rung of the ladder, with the pass count and median cost beside it. The note under a row compares it with the previous rung that was measured." +
+    (totals.size > 1 ? " The rungs do not all cover the same number of runs, so read the count beside each median." : "") +
+    (missing ? ` ${missing} of the ${MODEL_ORDER.length} rungs are not in this data set, and no comparison is drawn against them.` : "")));
+})();
+
+// Figure 3: suites.
+(() => {
+  const cols = D.suiteModes || [];
+  if (!D.suites.length || !cols.length) { $("suites").hidden = true; return; }
+  const all = D.suites.flatMap(s => cols.map(m => s.cells[m]).filter(c => c && c.median));
+  if (!all.length) { $("suites").hidden = true; return; }
+  $("suites-sub").textContent = `${D.runs} graded runs on ${D.machine}, with ${D.model}. Every run is graded by the app's state, a file on disk, the text on screen or the answer given. Times are medians of the runs that passed.`;
+  const ax = axisFor(Math.max(...all.map(c => c.median)), 1.3);
+  drawAxis($("suite-axis"), ax);
+  const host = $("suite-rows");
+  D.suites.forEach((s, si) => {
+    const h = el("div", "name"); h.style.cssText = "padding-top:" + (si ? "18px" : "0") + ";font-size:16px";
+    h.append(document.createTextNode(s.title), el("small", null, s.detail));
+    host.append(h);
+    for (const m of cols) {
+      const c = s.cells[m];
+      const row = el("div", "row s3");
+      row.append(el("div", "name", nm(m)[0]));
+      if (!c) { const p = plotCell(ax); p.append(el("span", "val", "not run")); row.append(p, el("div", "stats")); host.append(row); continue; }
+      const plot = plotCell(ax);
+      if (c.median) { plot.append(barEl(m, c.median, ax)); const v = el("span", "val final", fmtT(c.median)); v.style.setProperty("--w", (c.median / ax.max * 100) + "%"); plot.append(v); }
+      const st = el("div", "stats");
+      st.append(el("b", null, `${c.passed}/${c.total}`), document.createTextNode(" passed"));
+      if (c.total <= 48) {
+        const sq = el("span", "sq");
+        for (let i = 0; i < c.total; i++) sq.append(el("i", i < c.passed ? "" : "x"));
+        st.append(sq);
+      } else st.append(el("br"));
+      st.append(document.createTextNode(`median cost ${fmtC(c.cost)}`));
+      row.append(plot, st);
+      host.append(row);
+    }
+  });
+})();
+
+// ARC-AGI-3 (self-run, not verified by ARC Prize).
+if (D.arc && D.arc.length) {
+  $("arc").hidden = false;
+  const t = $("arc-table"), thead = el("thead"), head = el("tr");
+  ["Model", "Games", "Score", "Levels solved"].forEach((h, i) => { const th = el("th", i ? "num" : null, h); th.scope = "col"; head.append(th); });
+  thead.append(head); t.append(thead);
+  const tb = el("tbody");
+  for (const a of D.arc) {
+    const tr = el("tr");
+    tr.append(el("td", null, a.model), el("td", "num", String(a.games)), el("td", "num", a.score.toFixed(2) + "%"), el("td", "num", `${a.levels}/${a.total_levels}`));
+    tb.append(tr);
+  }
+  t.append(tb);
+}
+$("foot").replaceChildren(
+  Object.assign(el("p"), { textContent: `MIT licensed. Measured on ${D.machine}, ${D.os}. Wingsuit is an independent project and is not affiliated with OpenAI or Anthropic.` }),
+  Object.assign(el("p"), { innerHTML: 'ARC-AGI-3 results are self-run on public games and not verified by ARC Prize. <a href="https://github.com/0xadityaa/wingsuit">github.com/0xadityaa/wingsuit</a>' })
+);
+</script>
+</body>
+</html>

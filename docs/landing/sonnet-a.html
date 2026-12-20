@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wingsuit: a Mac agent that reads apps as text</title>
+<meta name="description" content="An open computer-use agent for macOS. It reads the screen as text, works in an app that stays in the background, and replays work it has done before without calling a model.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+:root {
+  --paper: #f2f5f6; --panel: #ffffff; --sunk: #e6ecee; --ink: #0f1f27; --ink-2: #48606b; --ink-3: #62787f;
+  --rule: #cfdadf; --air: #0a86a3; --air-soft: #d5eef4; --drag: #c2541d; --drag-soft: #f8e2d6;
+  --ok: #1d7f52; --ok-soft: #d9f0e4; --stop: #b3263a;
+  --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb; --ink-3: #7d939c;
+    --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c; --drag-soft: #40241a;
+    --ok: #4fc48d; --ok-soft: #123324; --stop: #f07184; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 17px; line-height: 1.6; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+a { color: var(--air); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--air); outline-offset: 3px; border-radius: 3px; }
+code, pre { font-family: var(--mono); font-size: 0.86em; }
+.wrap { max-width: 1200px; margin: 0 auto; padding-inline: max(20px, env(safe-area-inset-left, 0px)); }
+.top { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; justify-content: space-between; padding-block: 20px; }
+.top b { font-family: var(--display); font-size: 20px; letter-spacing: -0.01em; }
+.top nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px; }
+.top nav a { color: var(--ink-2); text-decoration: none; }
+.top nav a:hover { color: var(--ink); text-decoration: underline; }
+
+/* Hero: text on the left, the recorder on the right */
+.hero { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 28px 44px; align-items: start; padding-block: 28px 20px; }
+h1 { font-family: var(--display); font-weight: 600; font-size: clamp(34px, 4.1vw, 54px); line-height: 1.04; letter-spacing: -0.035em; margin: 0; text-wrap: balance; }
+.lede { font-size: 18px; line-height: 1.55; color: var(--ink-2); margin: 22px 0 0; max-width: 46ch; }
+.lede strong { color: var(--ink); font-weight: 500; }
+.fact { font-family: var(--mono); font-size: 14px; line-height: 1.55; color: var(--ink-2); border-left: 3px solid var(--air); padding: 2px 0 2px 14px; margin: 24px 0 0; max-width: 50ch; }
+.fact:empty { display: none; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-top: 26px; font-size: 16px; }
+.cta a { font-weight: 500; }
+
+/* The recorder is always an instrument screen: dark in both themes */
+.scope {
+  --paper: #0d161a; --panel: #142127; --sunk: #0a1114; --ink: #dde8ec; --ink-2: #9db2bb; --ink-3: #8aa0a9;
+  --rule: #25373f; --air: #42c2dd; --air-soft: #123642; --drag: #f0884c; --ok: #4fc48d;
+  color-scheme: dark; color: var(--ink); background: var(--panel); border: 1px solid #2d434c; border-radius: 10px; overflow: hidden; min-width: 0;
+}
+.scope-head { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; align-items: baseline; padding: 12px 18px; border-bottom: 1px solid var(--rule); font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); background: var(--sunk); }
+.scope-head b { color: var(--ink); font-weight: 500; }
+.scope-head i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--air); margin-right: 8px; }
+.scope.live .scope-head i { animation: blink 1.2s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }
+.pick { padding: 14px 18px 0; display: flex; flex-direction: column; gap: 6px; }
+.pick label { font-size: 13px; color: var(--ink-3); font-family: var(--mono); }
+select { font: inherit; font-size: 14.5px; color: var(--ink); background: var(--sunk); border: 1px solid var(--rule); border-radius: 6px; padding: 8px 10px; width: 100%; min-width: 0; text-overflow: ellipsis; }
+.prompt { margin: 0; padding: 12px 18px 4px; font-size: 15.5px; line-height: 1.5; color: var(--ink); }
+.prompt span { color: var(--ink-3); }
+.lanes { padding: 8px 18px 4px; display: flex; flex-direction: column; gap: 18px; }
+.lane { min-width: 0; }
+.lane-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.lane-name { font-size: 15px; font-weight: 500; line-height: 1.3; min-width: 0; }
+.lane-name small { display: block; font-weight: 400; font-size: 12.5px; color: var(--ink-3); }
+.clock { font-family: var(--mono); font-size: 26px; font-variant-numeric: tabular-nums; color: var(--ink-2); line-height: 1; white-space: nowrap; }
+.lane.done .clock { color: var(--c); }
+.trace { position: relative; height: 48px; margin-top: 8px; background-color: var(--sunk); background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px); background-size: var(--gs, 20%) 100%; border-radius: 4px; overflow: hidden; border: 1px solid var(--rule); }
+.fill { position: absolute; inset: 0 auto 0 0; width: 0; background: color-mix(in srgb, var(--c) 26%, transparent); border-right: 2px solid var(--c); }
+.mk { position: absolute; top: 9px; bottom: 9px; width: 2px; margin-left: -1px; background: var(--c); opacity: 0.28; border-radius: 1px; }
+.mk.on { opacity: 1; }
+.mk.on::before { content: ""; position: absolute; top: -4px; left: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.endlab { position: absolute; bottom: 4px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.log { margin-top: 7px; font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); display: flex; gap: 10px; min-width: 0; min-height: 20px; }
+.log b { color: var(--ink-3); font-weight: 400; white-space: nowrap; }
+.log span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.axis { position: relative; height: 22px; margin: 6px 18px 0; }
+.axis i { position: absolute; top: 0; font-style: normal; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); transform: translateX(-50%); white-space: nowrap; }
+.axis i:first-child { transform: none; }
+.axis i.r { transform: translateX(-100%); }
+.head { position: absolute; top: -2px; width: 0; height: 0; margin-left: -6px; border: 6px solid transparent; border-bottom: 8px solid var(--ink); border-top: 0; }
+.deck { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; padding: 8px 18px 14px; }
+.deck input[type=range] { flex: 1 1 140px; min-width: 0; accent-color: var(--air); }
+button { font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 500; line-height: 1.1; min-height: 36px; }
+button:hover { border-color: var(--air); }
+button[aria-pressed="true"] { background: var(--air-soft); border-color: var(--air); }
+.deck .play { background: var(--air); border-color: var(--air); color: #05161b; min-width: 84px; }
+.deck .t { font-family: var(--mono); font-size: 13px; color: var(--ink-2); min-width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.readouts { border-top: 1px solid var(--rule); padding: 12px 18px; display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 13px; color: var(--ink-2); background: var(--sunk); }
+.readouts b { color: var(--ink); font-weight: 500; }
+.readouts .none { color: var(--ink-3); }
+.scope-foot { padding: 10px 18px 14px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); background: var(--sunk); }
+
+/* Sections */
+section { padding-block: 72px 0; }
+h2 { font-family: var(--display); font-weight: 600; font-size: clamp(26px, 3.4vw, 38px); line-height: 1.1; letter-spacing: -0.025em; margin: 0 0 14px; max-width: 24ch; text-wrap: balance; }
+h3 { font-family: var(--display); font-weight: 600; margin: 0; }
+.sub { color: var(--ink-2); max-width: 66ch; margin: 0 0 28px; }
+
+/* Gauges per mode */
+.gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px; margin: 0 0 40px; padding: 0; list-style: none; }
+.gauge { background: var(--panel); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 6px; padding: 16px 18px 18px; min-width: 0; }
+.gauge h3 { font-size: 17px; letter-spacing: -0.01em; }
+.gauge p { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); line-height: 1.4; }
+.gauge .big { font-family: var(--mono); font-size: 38px; line-height: 1; margin: 18px 0 10px; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+.gauge .big small { font-size: 16px; color: var(--ink-3); letter-spacing: 0; margin-left: 4px; }
+.tape { height: 10px; border-radius: 2px; background: var(--sunk); overflow: hidden; }
+.tape i { display: block; height: 100%; background: var(--c); }
+.gauge dl { margin: 14px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 14px; }
+.gauge dt { color: var(--ink-3); }
+.gauge dd { margin: 0; font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.scalenote { font-size: 14px; color: var(--ink-3); margin: -22px 0 36px; max-width: 66ch; }
+
+table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+th, td { text-align: left; padding: 11px 16px 11px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 500; color: var(--ink-3); font-size: 13.5px; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 0; padding-left: 16px; white-space: nowrap; }
+td small { display: block; color: var(--ink-3); font-size: 13.5px; line-height: 1.4; }
+td.num small { font-size: 12.5px; }
+td.num b { font-weight: 500; }
+.scroll { overflow-x: auto; }
+
+.idea td:first-child { color: var(--drag); }
+.idea td:last-child { color: var(--ink); }
+.idea th:first-child { color: var(--drag); }
+.idea th:last-child { color: var(--air); }
+
+.shots { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 32px 24px; }
+.shot { grid-column: span 6; margin: 0; }
+.shot.wide { grid-column: span 12; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px; align-items: center; }
+.shot img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--rule); }
+.shot h3 { font-size: 21px; letter-spacing: -0.01em; margin: 14px 0 4px; }
+.shot.wide h3 { margin-top: 0; font-size: 26px; }
+.shot p { margin: 0; color: var(--ink-2); max-width: 52ch; }
+
+.flag { display: inline-block; font-family: var(--mono); font-size: 13px; color: var(--drag); background: var(--drag-soft); padding: 4px 10px; border-radius: 4px; margin: 0 0 16px; }
+.limits { columns: 2 340px; column-gap: 44px; padding: 0; margin: 0; list-style: none; }
+.limits li { break-inside: avoid; padding: 0 0 16px 18px; position: relative; color: var(--ink-2); font-size: 16px; }
+.limits li::before { content: ""; position: absolute; left: 0; top: 0.72em; width: 8px; height: 2px; background: var(--drag); }
+.limits strong { color: var(--ink); font-weight: 500; }
+
+pre { background: var(--sunk); border: 1px solid var(--rule); border-radius: 8px; padding: 18px 20px; overflow-x: auto; line-height: 1.7; margin: 0; }
+pre .c { color: var(--ink-3); }
+.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: start; }
+.reports { list-style: none; padding: 0; margin: 0; }
+.reports li { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.reports a { font-weight: 500; }
+.reports span { display: block; color: var(--ink-2); font-size: 15px; }
+footer { margin-top: 84px; border-top: 1px solid var(--rule); padding-block: 26px 48px; color: var(--ink-3); font-size: 14.5px; }
+
+@media (max-width: 980px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .lede, .fact { max-width: 60ch; }
+}
+@media (max-width: 760px) {
+  body { font-size: 16.5px; }
+  .shot, .shot.wide { grid-column: span 12; }
+  .shot.wide, .two { grid-template-columns: minmax(0, 1fr); }
+  section { padding-block: 56px 0; }
+}
+@media (max-width: 480px) {
+  .scope-head, .pick, .prompt, .lanes, .deck, .readouts, .scope-foot { padding-inline: 14px; }
+  .axis { margin-inline: 14px; }
+  .clock { font-size: 22px; }
+  table { font-size: 14.5px; }
+  #suites th.num { white-space: normal; }
+  #suites td:first-child { min-width: 120px; }
+  #suites td:first-child small { display: none; }
+  th, td { padding-right: 10px; }
+  td.num, th.num { padding-left: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <b>wingsuit</b>
+    <nav aria-label="Page">
+      <a href="#measured">Results</a>
+      <a href="#idea">How it works</a>
+      <a href="#limits">Limits</a>
+      <a href="#try">Try it</a>
+      <a href="https://github.com/0xadityaa/wingsuit">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>A Mac agent that reads apps as text, not screenshots.</h1>
+        <p class="lede">Wingsuit is an open computer-use agent. You give it a task by text or voice and it operates the app. <strong>It sends several actions per model reply, works in an app that stays in the background, and replays a task it has done before with no model.</strong></p>
+        <p class="fact" id="lede-fact"></p>
+        <p class="cta">
+          <a href="../reports/05-benchmark.html">Every run in the benchmark report</a>
+          <a href="https://github.com/0xadityaa/wingsuit">Source on GitHub</a>
+        </p>
+      </div>
+
+      <div class="scope" id="scope" role="group" aria-label="Playback of a recorded run">
+        <div class="scope-head"><span><i></i><b>Run recorder</b></span><span id="scope-meta"></span></div>
+        <div class="pick">
+          <label for="pick">Recorded task</label>
+          <select id="pick"></select>
+        </div>
+        <p class="prompt" id="task"></p>
+        <div class="lanes" id="lanes"></div>
+        <div class="axis" id="axis" aria-hidden="true"></div>
+        <div class="deck">
+          <button class="play" id="play" type="button">Play</button>
+          <button id="speed" type="button" aria-pressed="false" title="Play four times faster than it happened">4× speed</button>
+          <input type="range" id="scrub" min="0" max="1000" step="10" value="0" aria-label="Playhead position">
+          <span class="t" id="tnow">0.00 s</span>
+        </div>
+        <div class="readouts" id="readouts"></div>
+        <div class="scope-foot" id="scope-foot"></div>
+      </div>
+    </div>
+
+    <section id="measured">
+      <h2>What was measured</h2>
+      <p class="sub" id="results-sub"></p>
+      <ul class="gauges" id="gauges"></ul>
+      <p class="scalenote" id="scalenote"></p>
+      <div class="scroll"><table id="suites"></table></div>
+    </section>
+
+    <section id="idea">
+      <h2>What is different from a screenshot loop</h2>
+      <p class="sub">A classic computer-use agent runs a strict cycle: take a screenshot, send it to a model, wait for one action, perform it, sleep, repeat. Every action costs a full model round trip and every round trip carries a picture. Wingsuit changes each part of that cycle.</p>
+      <div class="scroll">
+        <table class="idea">
+          <tr><th>Classic loop</th><th>Wingsuit</th></tr>
+          <tr><td>Screenshot every turn</td><td>The screen as text, from the accessibility tree. A screenshot only when the text is not enough</td></tr>
+          <tr><td>One action per model reply</td><td>Many actions per reply, up to the next point where the model has to look</td></tr>
+          <tr><td>Act after the reply finishes</td><td>Each action runs the moment its line arrives</td></tr>
+          <tr><td>Sleep a fixed time after acting</td><td>Continue as soon as the screen is still</td></tr>
+          <tr><td>A whole model turn just to see that it worked</td><td>The model writes what it expects to appear (<code>expect "sent"</code>), the agent checks the live screen itself, and the task ends in the same reply</td></tr>
+          <tr><td>Ask a model on every repeat of a task</td><td>Replay the steps that worked last time, with no model, and fall back to the model if the screen has changed</td></tr>
+          <tr><td>Take over the screen</td><td>Press and type through accessibility, in an app that stays in the background</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>You stay in charge of your Mac</h2>
+      <div class="shots">
+        <figure class="shot wide">
+          <img src="../img/approval.png" alt="The Wingsuit panel asking for approval before a step that sends a form" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>It asks before anything hard to undo</h3>
+            <p>Send, delete, pay and submit stop and wait for you. Local rules decide first, so the check costs nothing on ordinary steps. A saved recipe asks again every time it replays.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="../img/command-bar.png" alt="The command bar open over another app" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>Type or say the task</h3>
+            <p>Control-Option-Space opens the command bar over whatever you are doing. Hold Right Option to speak; speech is transcribed on the Mac and never leaves it.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="../img/done.png" alt="The panel after a finished run, listing each step" width="2200" height="1280" loading="lazy">
+          <figcaption>
+            <h3>Every step is on the record</h3>
+            <p>The panel lists what was done as it happens, and each action is written to a hash-chained log. Move your mouse and the agent yields; press Esc twice and it stops.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="arc" hidden>
+      <h2>ARC-AGI-3, for a harder look</h2>
+      <p class="flag">Self-run on public games. Not verified by ARC Prize.</p>
+      <p class="sub">ARC-AGI-3 is a set of small games with no instructions, built to test whether an agent can work out rules by acting. The same loop was pointed at the public games through the official toolkit. These scores come from our own runs and have not been checked by ARC Prize.</p>
+      <div class="scroll"><table id="arc-table"></table></div>
+    </section>
+
+    <section id="limits">
+      <h2>What these numbers do not show</h2>
+      <ul class="limits">
+        <li><strong>The tasks are ours.</strong> This is not OSWorld, and the numbers cannot be compared with ones other projects publish. No other agent has been run on these tasks yet.</li>
+        <li><strong>The tasks are short</strong>, two to ten actions each. Long work across several apps is not covered.</li>
+        <li><strong>Live websites change</strong>, so results on them will drift.</li>
+        <li><strong>The model ran through a subscription command-line tool</strong>, which adds start-up time to every run. Direct API calls have not been measured.</li>
+        <li><strong>Chrome has to be in front</strong> to receive typing. Safari and native apps work in the background.</li>
+        <li><strong>Purely visual work</strong>, such as a canvas, a game or a video, still needs screenshots, and there a model that watches live video has the advantage.</li>
+        <li><strong>The safety rules are English word lists</strong> and have not been red-teamed. The second, model-based safety tier has not been run live.</li>
+        <li><strong>Times are medians of the runs that passed.</strong> Read the pass count next to each one.</li>
+      </ul>
+    </section>
+
+    <section id="try">
+      <h2>Try it</h2>
+      <div class="two">
+        <div>
+          <p class="sub">macOS 14 or later on Apple Silicon, with Swift 6. It is model-agnostic: with Claude Code or Codex installed and signed in you need no API key; it also takes Anthropic, OpenAI, Gemini, Groq, Cerebras and OpenRouter keys, or a local model through Ollama or LM Studio. Screen contents and your task text go to whichever provider you choose.</p>
+          <ul class="reports">
+            <li><a href="../reports/05-benchmark.html">Benchmark report</a><span>Every run, with its steps, tokens and timing</span></li>
+            <li><a href="../reports/01-architecture-map.html">Architecture map</a><span>The layers, and one command followed through them</span></li>
+            <li><a href="../reports/03-perception-action-lab.html">Perception and action lab</a><span>How the agent sees and acts</span></li>
+            <li><a href="../reports/04-safety-gate-lab.html">Safety gate lab</a><span>What stops, what passes, and who decides</span></li>
+            <li><a href="https://github.com/0xadityaa/wingsuit">Source on GitHub</a><span>MIT licensed</span></li>
+          </ul>
+        </div>
+<pre><span class="c"># build, then run with no permissions, keys or network</span>
+git clone https://github.com/0xadityaa/wingsuit && cd wingsuit
+swift build
+.build/debug/wingsuit demo
+
+<span class="c"># on your Mac, in the background</span>
+.build/debug/wingsuit doctor --request
+export WINGSUIT_MODEL=claude-cli:haiku
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># the same task again replays with no model</span>
+.build/debug/wingsuit run "work out 17 times 23" --app Calculator --background
+
+<span class="c"># reproduce the numbers on this page</span>
+.build/debug/wingsuit bench --suite web,apps --modes wingsuit,replay</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const D = {"machine":"Apple M2","os":"Version 26.5.1 (Build 25F80)","runs":55,"model":"claude-cli/haiku","modes":[{"passed":41,"total":42,"median":3686.417125,"cost":0.0012375700000000003,"id":"wingsuit"},{"passed":13,"total":13,"median":860.063416,"cost":0,"id":"replay"}],"suiteModes":["wingsuit","replay"],"races":[{"title":"Safari (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"wingsuit","wallMs":5594.329042,"steps":["fill 103 \"Ada Lovelace\"","fill 105 \"555-0100\"","click 113","click 116","click 132"],"cut":false},{"mode":"replay","wallMs":2588.047875,"steps":["fill 105 \"Ada Lovelace\"","fill 107 \"555-0100\"","click 115","click 118","click 134","expect \"\\\"form\\\"|\\\"telephone\\\"\""],"cut":false}]},{"title":"Chrome (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"wingsuit","wallMs":3436.599584,"steps":["fill 18 \"Ada Lovelace\"","fill 20 \"555-0100\"","click 26","click 28","click 41"],"cut":false},{"mode":"replay","wallMs":414.69720800000005,"steps":["fill 17 \"Ada Lovelace\"","fill 19 \"555-0100\"","click 25","click 27","click 40"],"cut":false}]},{"title":"TextEdit (AppKit): Replace everything in this document with exactly this li","prompt":"Replace everything in this document with exactly this line: Wingsuit was here.","app":"TextEdit (AppKit)","suite":"apps","lanes":[{"mode":"wingsuit","wallMs":12174.380625,"steps":["fill 1 \"Wingsuit was here.\"","click 1","key cmd+a","type \"Wingsuit was here.\""],"cut":false},{"mode":"replay","wallMs":144.65829200000002,"steps":["fill 1 \"Wingsuit was here.\""],"cut":false}]},{"title":"Finder: Create a new folder named Reports in the folder shown in","prompt":"Create a new folder named Reports in the folder shown in this window.","app":"Finder","suite":"apps","lanes":[{"mode":"wingsuit","wallMs":8235.546166999999,"steps":["menu \"File > New Folder\"","type \"Reports\\n\"","expect \"Reports\""],"cut":false},{"mode":"replay","wallMs":2085.3839580000003,"steps":["menu \"File > New Folder\"","type \"Reports\\n\""],"cut":false}]},{"title":"Safari (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Safari (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":6059.747084,"steps":["fill 62 \"2\"","click 66","fill 79 \"Ada Lovelace\"","fill 81 \"12 Analytical Way\"","fill 83 \"London\"","click 84","click 90","expect \"order placed|thank you|confirmed|order confirmation\""],"cut":false},{"mode":"replay","wallMs":1252.738042,"steps":["fill 61 \"2\"","click 65","fill 75 \"Ada Lovelace\"","fill 77 \"12 Analytical Way\"","fill 79 \"London\"","click 80","click 90","expect \"Thank you|confirmed|Order placed|confirmation\""],"cut":false}]},{"title":"Chrome (local page): On this web page, subscribe jo@park.dev to the Pro plan:","prompt":"On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":3157.1847080000002,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank you|confirmed\""],"cut":false},{"mode":"replay","wallMs":868.28675,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank you|confirmed\""],"cut":false}]},{"title":"Chrome (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"wingsuit","wallMs":3805.0069580000004,"steps":["fill 13 \"2\"","click 16","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38","expect \"order placed|thank you|confirmed|order confirmed\""],"cut":false},{"mode":"replay","wallMs":676.983625,"steps":["fill 13 \"2\"","click 16","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38","expect \"order placed|thank you|confirmed|order confirmed\""],"cut":false}]}],"suites":[{"title":"Live websites","detail":"Wikipedia, Hacker News, DuckDuckGo, GitHub and httpbin, in Safari and Chrome","cells":{"wingsuit":{"passed":20,"total":20,"median":3766.4473335000002,"cost":0.00173564},"replay":{"passed":4,"total":4,"median":954.5522915,"cost":0.0}}},{"title":"Mac apps","detail":"TextEdit, Calculator, Finder, System Settings, Dictionary","cells":{"wingsuit":{"passed":10,"total":10,"median":3371.436521,"cost":0.0007627200000000006},"replay":{"passed":4,"total":4,"median":1084.4137085,"cost":0.0}}},{"title":"Local web pages","detail":"a form, a three-page checkout and a pricing table, in Safari and Chrome","cells":{"wingsuit":{"passed":11,"total":12,"median":3686.417125,"cost":0.00100573},"replay":{"passed":5,"total":5,"median":860.063416,"cost":0}}}],"arc":[{"model":"claude-cli/haiku","games":25,"score":0.9496371886515873,"levels":9,"total_levels":183},{"model":"claude-cli/haiku","games":25,"score":1.0425801345468935,"levels":8,"total_levels":183},{"model":"claude-cli/sonnet","games":5,"score":31.428571428571427,"levels":16,"total_levels":36}]};
+const NAMES = {
+  classic: ["Screenshot loop", "one picture and one action per model reply"],
+  tree: ["Screen as text", "the accessibility tree instead of a picture"],
+  settle: ["No fixed sleeps", "continue as soon as the screen is still"],
+  batch: ["Several actions per reply", "each runs as its line arrives"],
+  diff: ["Send only what changed", "a diff of the screen, not the whole tree"],
+  wingsuit: ["Wingsuit", "all of the above, and it finishes in the same reply"],
+  replay: ["Wingsuit, second time", "a saved recipe, no model"],
+  script: ["Reference script", "a hand-written solution that checks the harness"],
+};
+const RANK = { tree: 72, settle: 56, batch: 42, diff: 28 };
+const name = id => (NAMES[id] || [id, ""])[0];
+const desc = id => (NAMES[id] || [id, ""])[1];
+function color(id) {
+  if (id === "classic") return "var(--drag)";
+  if (id === "wingsuit") return "var(--air)";
+  if (id === "replay") return "var(--ok)";
+  if (RANK[id] != null) return `color-mix(in srgb, var(--drag) ${RANK[id]}%, var(--air))`;
+  return "var(--ink-2)";
+}
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const secs = ms => (ms / 1000).toFixed(1) + " s";
+const secs2 = ms => (ms / 1000).toFixed(2) + " s";
+const money = c => c ? "$" + c.toFixed(4) : "$0";
+const mode = id => D.modes.find(m => m.id === id);
+const hasText = (...ids) => ids.every(i => mode(i) && mode(i).median);
+
+// Hero fact: a comparison is only stated when both sides were measured.
+(() => {
+  const c = mode("classic"), w = mode("wingsuit"), r = mode("replay");
+  let t = "";
+  if (hasText("classic", "wingsuit")) {
+    t = `Median ${secs(w.median)} with Wingsuit against ${secs(c.median)} for a screenshot loop with the same model (${D.model}, ${D.machine}).`;
+  } else if (w && w.median) {
+    t = `Median ${secs(w.median)} per task with ${D.model} on ${D.machine}` + (r && r.median ? `, and ${secs(r.median)} when replaying a saved recipe with no model.` : ".");
+  }
+  $("lede-fact").textContent = t;
+})();
+
+// ---- The recorder ----
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const S = { t: 0, rate: 1, playing: false, last: 0, raf: 0, longest: 1, lanes: [], pad: 0 };
+$("scope-meta").textContent = `${D.machine} · ${D.model}`;
+D.races.forEach((r, i) => { const o = el("option", null, r.title); o.value = i; $("pick").append(o); });
+
+function niceStep(max) {
+  const opts = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20].map(s => s * 1000);
+  return opts.find(s => max / s <= 7) || 20000;
+}
+
+function load() {
+  const race = D.races[$("pick").value];
+  $("task").replaceChildren(document.createTextNode("“" + race.prompt + "” "), el("span", null, "in " + race.app));
+  S.longest = Math.max(...race.lanes.map(l => l.wallMs));
+  const step = niceStep(S.longest), gs = (step / S.longest * 100) + "%";
+  $("scrub").max = Math.ceil(S.longest);
+  S.lanes = race.lanes.map(l => {
+    const row = el("div", "lane"); row.style.setProperty("--c", color(l.mode));
+    row.setAttribute("aria-label", `${name(l.mode)}: ${l.steps.length} steps in ${secs2(l.wallMs)}`);
+    const top = el("div", "lane-top");
+    const nm = el("div", "lane-name", name(l.mode)); nm.append(el("small", null, desc(l.mode)));
+    const clock = el("div", "clock", "0.00 s");
+    top.append(nm, clock);
+    const trace = el("div", "trace"); trace.style.setProperty("--gs", gs);
+    const fill = el("div", "fill");
+    trace.append(fill);
+    const marks = l.steps.map((s, i) => {
+      const m = el("div", "mk"); const p = l.wallMs * (i + 1) / (l.steps.length + 1);
+      m.style.left = (p / S.longest * 100) + "%"; m.title = s; trace.append(m);
+      return { m, p, s };
+    });
+    const end = l.wallMs / S.longest * 100;
+    const lab = el("div", "endlab", secs2(l.wallMs));
+    if (end > 80) { lab.style.right = (100 - end + 1.5) + "%"; } else { lab.style.left = (end + 1.5) + "%"; }
+    trace.append(lab);
+    const log = el("div", "log"); const lk = el("b", null, ""), lt = el("span", null, "");
+    log.append(lk, lt);
+    row.append(top, trace, log);
+    return { l, row, fill, clock, marks, lk, lt };
+  });
+  $("lanes").replaceChildren(...S.lanes.map(x => x.row));
+  // time axis
+  const ax = $("axis"); ax.replaceChildren();
+  for (let v = 0; v <= S.longest; v += step) {
+    const i = el("i", null, (v / 1000) + (v === 0 ? " s" : ""));
+    const p = v / S.longest * 100; i.style.left = p + "%"; if (p > 94) i.className = "r"; ax.append(i);
+  }
+  const head = el("div", "head"); head.id = "head"; ax.append(head);
+  // derived readouts: same task, both sides measured
+  const ro = $("readouts"); ro.replaceChildren();
+  const byMode = id => race.lanes.find(l => l.mode === id);
+  let any = false;
+  [["classic", "wingsuit"], ["wingsuit", "replay"]].forEach(([slow, fast]) => {
+    const a = byMode(slow), b = byMode(fast);
+    if (a && b && a.wallMs > 0 && b.wallMs > 0) {
+      any = true;
+      const p = el("div"); const x = (a.wallMs / b.wallMs);
+      p.append(el("b", null, name(fast)), document.createTextNode(` ran this task ${x.toFixed(1)}× faster than ${name(slow)} (${secs2(b.wallMs)} against ${secs2(a.wallMs)})`));
+      ro.append(p);
+    }
+  });
+  if (!any) ro.append(el("div", "none", "Only one way of running this task was recorded."));
+  $("scope-foot").textContent = `One real run per way of running the task, on ${D.machine} with ${D.model}. Each trace runs for the time that run took. The ticks are the steps it performed; where each tick sits inside the run is spread evenly, not recorded.`;
+  seek(reduced ? S.longest : 0);
+  if (!reduced) play(); else pause();
+}
+
+function render() {
+  const t = S.t;
+  for (const x of S.lanes) {
+    const at = Math.min(t, x.l.wallMs), done = t >= x.l.wallMs;
+    x.fill.style.width = (at / S.longest * 100) + "%";
+    x.clock.textContent = secs2(at);
+    x.row.classList.toggle("done", done);
+    let n = 0; x.marks.forEach(k => { const on = at >= k.p; k.m.classList.toggle("on", on); if (on) n++; });
+    x.lk.textContent = done ? `done, ${x.marks.length} steps` : (n ? `step ${n}/${x.marks.length}` : "working");
+    x.lt.textContent = n ? x.marks[n - 1].s : (done ? "" : "");
+  }
+  $("head").style.left = (t / S.longest * 100) + "%";
+  $("tnow").textContent = secs2(t);
+  $("scrub").value = t;
+  $("play").textContent = S.playing ? "Pause" : (t >= S.longest ? "Replay" : "Play");
+}
+function seek(t) { S.t = Math.max(0, Math.min(S.longest, t)); render(); }
+function pause() { S.playing = false; cancelAnimationFrame(S.raf); $("scope").classList.remove("live"); render(); }
+function play() {
+  if (S.t >= S.longest) S.t = 0;
+  S.playing = true; S.last = performance.now(); $("scope").classList.add("live");
+  cancelAnimationFrame(S.raf);
+  const tick = now => {
+    S.t = Math.min(S.longest, S.t + (now - S.last) * S.rate); S.last = now;
+    if (S.t >= S.longest) { pause(); return; }
+    render(); S.raf = requestAnimationFrame(tick);
+  };
+  S.raf = requestAnimationFrame(tick); render();
+}
+$("play").onclick = () => S.playing ? pause() : play();
+$("speed").onclick = e => { S.rate = S.rate === 1 ? 4 : 1; e.currentTarget.setAttribute("aria-pressed", S.rate === 4); };
+$("scrub").oninput = e => { if (S.playing) pause(); seek(+e.target.value); };
+$("pick").onchange = () => { pause(); load(); };
+if (D.races.length) load(); else document.querySelector(".scope").hidden = true;
+
+// ---- Measured ----
+(() => {
+  $("results-sub").textContent = `${D.runs} graded runs on ${D.machine}, with ${D.model}. Every run is graded by the app's state, a file on disk, the text on screen or the answer given, never by a model. Times are medians of the runs that passed.`;
+  const rows = D.modes.filter(m => m.median);
+  const max = Math.max(...rows.map(m => m.median), 1);
+  for (const m of rows) {
+    const li = el("li", "gauge"); li.style.setProperty("--c", color(m.id));
+    const h = el("h3", null, name(m.id)); const p = el("p", null, desc(m.id));
+    const big = el("div", "big", (m.median / 1000).toFixed(1)); big.append(el("small", null, "s median"));
+    const tape = el("div", "tape"), i = el("i"); i.style.width = (m.median / max * 100) + "%"; tape.append(i);
+    const dl = el("dl");
+    dl.append(el("dt", null, "Passed"), el("dd", null, `${m.passed}/${m.total}`), el("dt", null, "Median cost"), el("dd", null, money(m.cost)));
+    li.append(h, p, big, tape, dl);
+    $("gauges").append(li);
+  }
+  if (rows.length) $("scalenote").textContent = "Bars share one scale. Each mode ran its own set of tasks, so read the pass count next to each time.";
+  else $("scalenote").hidden = true;
+
+  const cols = D.suiteModes, t = $("suites"), head = el("tr");
+  head.append(el("th", null, "Tasks"));
+  cols.forEach(m => head.append(el("th", "num", name(m))));
+  t.append(head);
+  for (const s of D.suites) {
+    const tr = el("tr"); const td = el("td", null, s.title); td.append(el("small", null, s.detail)); tr.append(td);
+    cols.forEach(m => {
+      const c = s.cells[m], cell = el("td", "num");
+      if (c) { cell.append(el("b", null, `${c.passed}/${c.total}`)); if (c.median) cell.append(el("small", null, `${secs(c.median)} · ${money(c.cost)}`)); }
+      else cell.textContent = "not run";
+      tr.append(cell);
+    });
+    t.append(tr);
+  }
+})();
+
+// ---- ARC ----
+if (D.arc.length) {
+  $("arc").hidden = false;
+  const t = $("arc-table"), head = el("tr");
+  ["Model", "Public games", "Score", "Levels solved"].forEach((h, i) => head.append(el("th", i ? "num" : null, h)));
+  t.append(head);
+  for (const a of D.arc) {
+    const tr = el("tr");
+    tr.append(el("td", null, a.model), el("td", "num", String(a.games)), el("td", "num", a.score.toFixed(2) + "%"), el("td", "num", `${a.levels}/${a.total_levels}`));
+    t.append(tr);
+  }
+}
+$("foot").textContent = `MIT licensed. Measured on ${D.machine}, ${D.os}. Wingsuit is an independent project and is not affiliated with OpenAI or Anthropic.`;
+</script>
+</body>
+</html>
