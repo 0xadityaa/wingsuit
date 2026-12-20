@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: "Suites, comma separated (web, apps, browser, hangar)"
+        description: "Suites, comma separated (web, apps, browser, hangar, miniwob, miniwob-safari)"
         default: "hangar"
       modes:
         description: "Modes, comma separated. `script` needs no model."
@@ -16,6 +16,9 @@ on:
       runs:
         description: "Runs per task"
         default: "1"
+      tasks:
+        description: "Only these task ids, comma separated (empty: all in the suites)"
+        default: ""
 
 jobs:
   bench:
@@ -44,7 +47,8 @@ jobs:
         run: |
           mkdir -p out
           .build/release/wingsuit bench --suite "${{ inputs.suite }}" --modes "${{ inputs.modes }}" \
-            --models "${{ inputs.model }}" --runs "${{ inputs.runs }}" --out out/bench.json | tee out/bench.log
+            --models "${{ inputs.model }}" --runs "${{ inputs.runs }}" ${{ inputs.tasks && format('--tasks "{0}"', inputs.tasks) || '' }} \
+            --out out/bench.json | tee out/bench.log
       - name: Screenshot on failure
         if: failure()
         run: screencapture -x out/screen.png || true

@@ -200,6 +200,41 @@ let liveTasks: [WebTask] = [
     },
 ]
 
+/// Open a page in Safari, or in a separate Chrome with an empty profile.
+/// Returns the browser's pid and a way to close it again.
+func openBrowser(_ browser: String, page: String, profile folder: String, background: Bool) async throws -> (pid_t, () -> Void) {
+    let isChrome = browser == "Chrome"
+    let pid: pid_t
+    let stop: () -> Void
+    if isChrome {
+        // A separate Chrome with its own empty profile: it shares
+        // nothing with a Chrome the person already has open.
+        let binary = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        guard FileManager.default.isExecutableFile(atPath: binary) else { throw WingsuitError("skipped: Google Chrome is not installed") }
+        let previous = Frontmost.app()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["--user-data-dir=\(folder)/profile", "--no-first-run", "--no-default-browser-check",
+                             "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--new-window",
+                             "--window-size=1100,800", page]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        pid = process.processIdentifier
+        if background, let previous {
+            // Chrome puts itself in front when it starts. Hand focus back.
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(previous.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        stop = { stopProcess(process); usleep(300_000) }
+    } else {
+        let app = try await launchApp("Safari", bundleID: "com.apple.Safari", arguments: [page.replacingOccurrences(of: "file://", with: "")], background: background)
+        pid = app.processIdentifier
+        stop = { quit(app) }
+    }
+    return (pid, stop)
+}
+
 func webScenario(_ task: WebTask, browser: String) -> Scenario {
     let isChrome = browser == "Chrome"
     return Scenario(
@@ -215,34 +250,7 @@ func webScenario(_ task: WebTask, browser: String) -> Scenario {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for (name, html) in task.files { try html.write(toFile: folder + "/" + name, atomically: true, encoding: .utf8) }
         let page = task.url ?? "file://" + folder + "/" + task.start
-        let pid: pid_t
-        let stop: () -> Void
-        if isChrome {
-            // A separate Chrome with its own empty profile: it shares
-            // nothing with a Chrome the person already has open.
-            let binary = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-            guard FileManager.default.isExecutableFile(atPath: binary) else { throw WingsuitError("skipped: Google Chrome is not installed") }
-            let previous = Frontmost.app()
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: binary)
-            process.arguments = ["--user-data-dir=\(folder)/profile", "--no-first-run", "--no-default-browser-check",
-                                 "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--new-window",
-                                 "--window-size=1100,800", page]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            pid = process.processIdentifier
-            if background, let previous {
-                // Chrome puts itself in front when it starts. Hand focus back.
-                try await Task.sleep(nanoseconds: 1_500_000_000)
-                AXUIElementSetAttributeValue(AXUIElementCreateApplication(previous.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            }
-            stop = { stopProcess(process); usleep(300_000) }
-        } else {
-            let app = try await launchApp("Safari", bundleID: "com.apple.Safari", arguments: [page.replacingOccurrences(of: "file://", with: "")], background: background)
-            pid = app.processIdentifier
-            stop = { quit(app) }
-        }
+        let (pid, stop) = try await openBrowser(browser, page: page, profile: folder, background: background)
         return Arena(pid: pid) { final, outcome in
             let screen = (final?.elements ?? []).map { $0.label + " " + ($0.value ?? "") }.joined(separator: " | ")
             stop()

@@ -345,7 +345,7 @@ let appScenarios: [Scenario] = [
     },
 ]
 
-let allScenarios: [Scenario] = benchTasks.map(hangarScenario) + appScenarios + browserScenarios
+let allScenarios: [Scenario] = benchTasks.map(hangarScenario) + appScenarios + browserScenarios + miniwobScenarios
 
 // MARK: - Modes
 
@@ -513,7 +513,7 @@ func bench(_ args: [String]) async -> Int32 {
     let runs = option("--runs", in: args).flatMap(Int.init) ?? 1
     let wantedTasks = option("--tasks", in: args)?.split(separator: ",").map(String.init)
     let suite = option("--suite", in: args) ?? "all"
-    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && (suite == "all" || suite.split(separator: ",").contains(Substring($0.suite))) }
+    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && ((suite == "all" && !$0.suite.hasPrefix("miniwob")) || suite.split(separator: ",").contains(Substring($0.suite))) }
     let modelSpecs = option("--models", in: args)?.split(separator: ",").map(String.init) ?? []
     // A fresh planner per run: some planners hold a session open.
     var planners: [() -> Planner] = []
