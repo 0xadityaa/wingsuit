@@ -37,6 +37,14 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     /// The process that owns the topmost ordinary window at a screen point.
     /// A synthetic click lands on whatever that is, so this is checked
     /// before every click at a position.
+    /// Whether a point (top-left origin, as accessibility reports it) lies
+    /// where app windows can be, clear of the Dock and the menu bar.
+    static func inUsableArea(_ point: CGPoint) -> Bool {
+        guard let height = NSScreen.screens.first?.frame.height else { return false }
+        let flipped = CGPoint(x: point.x, y: height - point.y)
+        return NSScreen.screens.contains { $0.visibleFrame.contains(flipped) }
+    }
+
     /// Who is in the way, in words the model and a log reader can use.
     static func ownerName(at point: CGPoint) -> String {
         guard let pid = owner(at: point) else { return "nothing (the point is off screen)" }
@@ -46,6 +54,7 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
     static func owner(at point: CGPoint) -> pid_t? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let me = ProcessInfo.processInfo.processIdentifier
+        var dock: pid_t?
         for window in list {
             // Front to back, every layer: a floating panel, a banner or a
             // menu over the point takes the click just as a window would.
@@ -54,6 +63,12 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point) else { continue }
+            // The Dock owns a transparent window the size of the whole screen
+            // (seen on macOS 15, where it sits above every app). It only
+            // takes clicks where the Dock itself is drawn, which is outside
+            // the area macOS leaves for app windows.
+            if dock == nil { dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier ?? -1 }
+            if owner == dock, inUsableArea(point) { continue }
             return owner
         }
         return nil
