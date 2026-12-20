@@ -2,6 +2,14 @@ import XCTest
 @testable import WingsuitCore
 
 final class ActionParserTests: XCTestCase {
+    func testDragParsesAndPrintsBack() {
+        XCTAssertEqual(ActionParser.parse("drag 12 to 15"), .drag(.element(12), .element(15)))
+        XCTAssertEqual(ActionParser.parse("drag @80,220 to @140,90"), .drag(.point(80, 220), .point(140, 90)))
+        XCTAssertEqual(ActionParser.parse("drag 3 @10,20"), .drag(.element(3), .point(10, 20)))
+        XCTAssertNil(ActionParser.parse("drag 12"))
+        XCTAssertEqual(Action.drag(.element(12), .point(5, 6)).line, "drag 12 to @5,6")
+    }
+
     func testRoundTrip() {
         let actions: [Action] = [
             .click(.element(12), button: .left, count: 1),

@@ -289,6 +289,29 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                 throw WingsuitError("no menu command \"\(path)\"; write the path as it appears in the menu bar, e.g. \"File > New Folder\"")
             }
             return "chosen"
+        case .drag(let from, let to):
+            func resolve(_ target: Target) throws -> CGPoint {
+                switch target {
+                case .element(let id): return try point(of: id).0
+                case .point(let x, let y):
+                    return CGPoint(x: x * observation.imageScale + observation.imageOriginX,
+                                   y: y * observation.imageScale + observation.imageOriginY)
+                }
+            }
+            let start = try resolve(from), end = try resolve(to)
+            await overlay?.ping(at: start, label: "")
+            // A drag is the real pointer held down across the screen: the
+            // window has to be in front and own both ends.
+            let previous = await bringForward(covering: start)
+            for spot in [start, end] {
+                if let pid = self.target ?? currentPID, Self.owner(at: spot) != pid {
+                    await handBack(previous)
+                    throw WingsuitError("\(Self.ownerName(at: spot)) is on top at one end of the drag, so nothing was dragged")
+                }
+            }
+            hands.drag(from: start, to: end)
+            await handBack(previous)
+            return "dragged"
         case .scroll(let target, let direction, let amount):
             var at: CGPoint?
             switch target {

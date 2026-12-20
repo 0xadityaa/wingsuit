@@ -27,6 +27,7 @@ enum Phrase {
         let name = (label?.isEmpty == false) ? "“\(label!)”" : "it"
         func clip(_ s: String) -> String { s.count > 44 ? String(s.prefix(44)) + "…" : s }
         switch action {
+        case .drag: return "Drag"
         case .click(.element, let button, let count):
             return (button == .right ? "Right-click " : count == 2 ? "Double-click " : "Press ") + name
         case .click(.point(let x, let y), _, _): return "Click at \(Int(x)), \(Int(y))"

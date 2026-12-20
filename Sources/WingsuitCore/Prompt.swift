@@ -27,6 +27,7 @@ public enum Prompt {
           key cmd+t                press a key or shortcut (cmd, shift, alt, ctrl + a key name)
           menu "File > New Folder" choose a menu-bar command by its path; works for any app command
           scroll 12 down 5         scroll an element, or the window if you leave the number out
+          drag 12 to 15            press on one element or point, move, release on another (`drag @80,220 to @140,90`)
           open "Safari"            launch or switch to an app
           url "https://…"          open a link in the default browser
           wait 1                   pause, in seconds, for something slow

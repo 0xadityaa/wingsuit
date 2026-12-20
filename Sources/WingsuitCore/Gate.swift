@@ -69,6 +69,15 @@ public struct Gate: Sendable {
         switch action {
         case .wait, .look, .say, .ask, .done, .scroll, .open, .expect:
             return .safe
+        case .drag(let from, let to):
+            // Dropping something on the Trash, or on a control named for a
+            // risky step, is that step.
+            for end in [from, to] {
+                if case .element(let id) = end, let label = obs.element(id)?.label, let word = Self.hasWord(label, Self.riskyWords + ["trash", "bin"]) {
+                    return .unsure("dragging onto \"\(label)\" may \(word) something", askIfNoDecider: true)
+                }
+            }
+            return .safe
         case .select(_, let option):
             // An "Actions" menu can hold Delete just as a button can.
             if let word = Self.hasWord(option, Self.riskyWords) {

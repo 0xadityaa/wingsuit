@@ -58,6 +58,7 @@ public struct Recipe: Codable, Sendable {
         clean && !steps.isEmpty && steps.allSatisfy { step in
             guard let action = ActionParser.parse(step.line) else { return false }
             if case .click(.point, _, _) = action { return false }
+            if case .drag = action { return false }
             return action.elementID == nil || step.key != nil
         }
     }

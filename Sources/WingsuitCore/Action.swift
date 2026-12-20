@@ -31,6 +31,8 @@ public enum Action: Equatable, Sendable {
     /// Choose a menu-bar command by its path, e.g. "File > New Folder".
     case menu(String)
     case scroll(Target?, ScrollDirection, Int)
+    /// Press at one place, move, release at another. Always the real pointer.
+    case drag(Target, Target)
     case open(String)
     case url(String)
     case wait(Double)
@@ -106,6 +108,14 @@ public enum Action: Equatable, Sendable {
         case .menu(let path): return "menu \(q(path))"
         case .scroll(let target, let dir, let n):
             return "scroll " + (target.map { t($0) + " " } ?? "") + "\(dir.rawValue) \(n)"
+        case .drag(let from, let to):
+            func t(_ target: Target) -> String {
+                switch target {
+                case .element(let id): return "\(id)"
+                case .point(let x, let y): return "@\(Int(x)),\(Int(y))"
+                }
+            }
+            return "drag \(t(from)) to \(t(to))"
         case .open(let app): return "open \(q(app))"
         case .url(let u): return "url \(q(u))"
         case .wait(let s): return "wait \(s)"
@@ -171,6 +181,10 @@ public enum ActionParser {
             guard let dirToken = rest.first, let dir = ScrollDirection(rawValue: dirToken.text.lowercased()) else { return nil }
             let amount = rest.count > 1 ? Int(rest[1].text) ?? 3 : 3
             return .scroll(tgt, dir, max(1, min(amount, 50)))
+        case "drag":
+            let ends = args.filter { $0.quoted || $0.text.lowercased() != "to" }
+            guard ends.count == 2, let from = target(ends[0]), let to = target(ends[1]) else { return nil }
+            return .drag(from, to)
         case "open":
             return text(0).map { .open($0) }
         case "url":

@@ -42,6 +42,24 @@ public final class Hands {
         }
     }
 
+    /// Press, move in small steps, release. Pages that implement dragging
+    /// themselves need the intermediate moves, not only the two ends.
+    public func drag(from start: CGPoint, to end: CGPoint) {
+        move(to: start)
+        usleep(30_000)
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left))
+        usleep(60_000)
+        let steps = 12
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            let at = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: at, mouseButton: .left))
+            usleep(15_000)
+        }
+        usleep(60_000)
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left))
+    }
+
     public func scroll(at point: CGPoint?, direction: ScrollDirection, amount: Int) {
         if let point { move(to: point) }
         let (dy, dx): (Int32, Int32) = switch direction {
