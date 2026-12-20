@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wingsuit · An open-source agent for Mac apps</title>
+<style>
+:root{--paper:#f2f5f6;--panel:white;--ink:#0f1f27;--muted:#48606b;--line:#cfdadf;--air:#087f99;--drag:#c2541d;--ok:#1d7f52;--wash:#d5eef4;--map:#cae5eb;--terrain:#5a9dac;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0d161a;--panel:#142127;--ink:#dde8ec;--muted:#afc3cb;--line:#334953;--air:#42c2dd;--drag:#f0884c;--ok:#4fc48d;--wash:#123642;--map:#183944;--terrain:#63abbb}}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:auto;width:min(1120px,90%);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--air);text-underline-offset:4px}
+button,select{cursor:pointer;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;font-weight:500;font-family:inherit;font-size:14px;padding:9px 13px;max-width:100%}
+button:hover,select:hover{border-color:var(--air)}a:hover{color:var(--air);text-decoration:underline}
+:focus-visible{outline:3px solid var(--air);outline-offset:3px}
+header,nav,.row,.brand,.controls{display:flex;align-items:center;gap:16px}
+header,.row{justify-content:space-between}
+header{height:77px;border-bottom:1px solid var(--line)}
+.brand{font-size:23px;font-weight:680;letter-spacing:-1px;gap:8px}
+nav{gap:30px;font-size:14px;font-weight:500}
+nav a,.brand{color:inherit;text-decoration:none}
+.primary{display:inline-flex;gap:9px;align-items:center;justify-content:center;background:var(--ink);color:var(--panel);padding:9px 16px;border-radius:6px;text-decoration:none;font-weight:550;border:none}
+.primary:hover{color:var(--panel);background:var(--air);text-decoration:none}
+.intro{display:grid;grid-template-columns:1.2fr 1fr;gap:4%;align-items:center;padding:41px 0 35px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(48px,5.4vw,72px);line-height:.99;word-spacing:.04em;letter-spacing:-.044em;font-weight:625}
+p,small,footer{color:var(--muted)}
+.intro p{font-size:clamp(17px,1.5vw,20px);line-height:1.47;letter-spacing:-.015em}
+#deck{background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 8px 22px #183e4e09}
+.toolbar{padding:12px 20px;border-bottom:1px solid var(--line)}
+.toolbar label{display:flex;align-items:center;gap:12px;min-width:0;font-weight:550;font-size:14px}
+#task{max-width:min(30vw,320px);text-overflow:ellipsis;background:var(--paper)}
+.controls{gap:10px;flex:none}
+#clock,.number,code,pre,.ruler,.small{font:13px/1.5 var(--mono)}
+#clock{margin-right:6px}
+#play{min-width:100px;height:36px;white-space:nowrap}
+#reset{border:none;font-size:23px;padding:0 6px}
+.stage,#figure{position:relative;background:var(--map);isolation:isolate;overflow:hidden}
+.map{position:absolute;width:100%;height:100%;inset:0;z-index:-1;color:var(--terrain)}
+#prompt{text-wrap:balance;max-width:850px;text-align:center;margin:auto;font-size:17px;line-height:1.4;letter-spacing:-.012em;font-weight:500;padding:20px 18px 0}
+#scene{width:min(95%,900px);margin:auto;display:flex;align-items:center;justify-content:center;min-height:293px;padding:20px 0 26px}
+svg{display:block}
+.app,.hud{width:51%;flex:none;filter:drop-shadow(0 12px 13px #071d3033);font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif}
+.app{margin-right:-5%;transform:translateY(7px)}
+.hud{transform:translateY(-7px);position:relative}
+.hud svg{width:100%}
+.choice{position:absolute;left:4%;bottom:6%;display:flex;gap:6px}
+.choice button{background:#514c42;color:white;font-weight:600;font-size:clamp(11px,1.1vw,14px);padding:5px 13px;border:none;border-radius:24px}
+.choice .yes{background:#eec044;color:#1c1c1c}
+.choice button:hover{box-shadow:0 0 0 2px white}
+#tracks{padding:13px 22px 16px;position:relative;--label:174px;--read:88px}
+.lane,.scale{display:grid;grid-template-columns:var(--label) 1fr var(--read);align-items:center}
+.lane{width:100%;padding:0;border:0;background:none;text-align:left;height:36px;font-weight:500}
+.lane:hover,.lane[aria-pressed=true]{color:var(--tone)}
+.lane[aria-pressed=true]{font-weight:700}
+.lane>span:first-child:before{content:"";display:inline-block;width:8px;height:8px;background:var(--tone);margin-right:10px;border-radius:2px}
+.number{text-align:right;font-size:14px;color:var(--tone)}
+.track{height:16px;background:var(--paper);position:relative;border-radius:3px}
+.strip{container-type:inline-size;display:block;height:100%;border-radius:3px;background:repeating-linear-gradient(-55deg,transparent 0 3px,color-mix(in srgb,var(--tone) 24%,transparent) 3px 5px);outline:1px solid color-mix(in srgb,var(--tone) 30%,transparent);outline-offset:-1px;position:relative;overflow:hidden}
+.strip i{display:block;height:100%;background:var(--tone)}
+.strip b{position:absolute;top:0;height:100%;width:2px;background:var(--panel);opacity:.8}
+@container (max-width:20px){.strip b{display:none}}
+.scale{height:31px}
+.ruler{display:flex;justify-content:space-between;position:relative;color:var(--muted);font-size:11px;height:100%;background:repeating-linear-gradient(to right,var(--line) 0 1px,transparent 1px 2%) bottom/100% 7px no-repeat;border-bottom:1px solid var(--line)}
+#seek{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:ew-resize;opacity:0}
+.ruler:focus-within{outline:2px solid var(--air)}
+#pin{position:absolute;top:22px;width:1px;background:var(--ink);z-index:2;pointer-events:none}
+#pin:before{content:"";position:absolute;left:-4px;border:5px solid transparent;border-top:7px solid var(--ink)}
+.note{font-size:13px;padding:10px 1px}
+section{margin-top:84px;scroll-margin-top:28px}
+h2{font-size:clamp(31px,3.5vw,44px);letter-spacing:-.035em;line-height:1.12;margin-bottom:22px;font-weight:610}
+h3{font-size:23px;letter-spacing:-.03em;margin-bottom:8px}
+#tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+#tabs button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+.explore,.split,article{display:grid;grid-template-columns:1.45fr 1fr;align-items:center;gap:5%}
+#figure{display:grid;place-items:center;min-height:265px;border-radius:8px;padding:24px}
+#figure>svg:not(.map){width:100%}
+#figure .hud{width:min(100%,450px);transform:none}
+#figure .app{width:82%;margin:0;transform:none}
+#introData,#detail{max-width:74ch;margin:10px 0 20px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{padding:14px 0;text-align:right;border-bottom:1px solid var(--line);font:14px var(--mono)}
+th{font:500 14px sans-serif;color:var(--muted)}
+td:first-child,th:first-child{text-align:left;font-family:inherit}
+td:first-child{font-weight:550;font-size:16px}
+td small{display:block;font-weight:400;margin-top:4px}
+td:nth-child(2){width:30%}
+.meter{display:block;background:var(--tone);height:11px;border-radius:2px}
+#report{display:inline-block;margin-top:20px}
+article,.split{grid-template-columns:1fr 2.2fr;align-items:start;border-top:1px solid var(--line);padding:28px 0;gap:28px}
+article strong{font-size:40px;letter-spacing:-.05em;display:block;line-height:1.2}
+article p+p,.split p+p{margin-top:12px}
+article .small{margin-top:12px}
+#arc{margin-top:32px}
+#limits{columns:2;column-gap:48px}
+#limits p{break-inside:avoid;margin:0 0 16px}
+p b{color:var(--ink)}
+pre{overflow:auto;background:var(--panel);padding:20px;border-radius:6px;line-height:1.9;margin:0 0 20px}
+.split>*{min-width:0}
+.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
+footer{border-top:1px solid var(--line);padding:24px 0 48px;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:880px){
+.intro{grid-template-columns:1fr;gap:15px;padding:30px 0}
+h1 br{display:none}
+#scene{min-height:220px}
+.explore,.split{grid-template-columns:1fr;gap:20px}
+#tracks{--label:150px;--read:72px}
+}
+@media(max-width:680px){
+body{width:92%}
+header{height:60px}nav{gap:14px;font-size:13px}nav a:first-child,.toolbar label>span{display:none}
+.brand{font-size:19px;gap:4px}.brand svg{width:30px}
+.primary{padding:8px 11px}
+h1{font-size:clamp(40px,10.8vw,56px);max-width:13ch}
+.intro{padding:24px 0}.intro p{font-size:16px}
+.toolbar{flex-wrap:wrap;padding:10px 12px;gap:8px}
+.toolbar label,#task,.controls{width:100%;max-width:100%}
+#clock{margin-right:auto;font-size:12px}
+#prompt{font-size:15px;padding:14px 12px 0}
+#scene{flex-direction:column;padding:14px 0 18px;width:96%}
+.app,.hud{width:94%;transform:none;margin:0}
+.app{align-self:flex-start;width:91%;margin-bottom:-18px}
+.hud{align-self:flex-end}
+.choice button{padding:4px 10px;font-size:11px}
+#tracks{padding:9px 12px 13px;--label:116px;--read:58px}
+.lane,.number{font-size:12px}.lane>span:first-child:before{margin-right:5px;width:6px;height:6px}
+.ruler span:nth-child(even){visibility:hidden}.ruler{font-size:10px}
+section{margin-top:54px}
+article{grid-template-columns:1fr;gap:14px}
+#limits{columns:1}
+#figure{min-height:180px;padding:12px}
+td,th,td:first-child{font-size:12px;overflow-wrap:anywhere}
+#results td:nth-child(2),#results th:nth-child(2),td small{display:none}
+td:first-child{max-width:96px}
+#results .row{display:block}
+#tabs button{font-size:13px;padding:8px}
+}
+</style>
+<header>
+<a class="brand" href="#"><svg viewBox="0 0 44 34" width="39" aria-hidden="true"><path fill="var(--air)" d="M0 3h44L21 32l-4-9 14-13-17 9-5-6 15-5L5 10Z"/></svg>Wingsuit</a>
+<nav><a href="#how">How it works</a><a href="#results">Benchmarks</a><a class="primary" href="https://github.com/0xadityaa/wingsuit">GitHub</a></nav>
+</header>
+<main>
+<div class="intro"><h1>Computer use<br> for macOS</h1><p>Wingsuit is an open-source agent that runs locally on your Mac. Tell it what to do by voice or text. It works in the background with your existing Claude or ChatGPT subscription.</p></div>
+<div id="recorder">
+<div id="deck">
+<div class="row toolbar">
+<label><span>Run playback</span><select id="task" aria-label="Recorded task"></select></label>
+<div class="controls"><output id="clock"></output><button id="reset" aria-label="Restart playback" title="Restart playback">↺</button><button class="primary" id="play"></button></div>
+</div>
+<div class="stage"><div id="prompt"></div><div id="scene"></div></div>
+<div id="tracks"></div>
+</div>
+<p class="note" id="caption"></p>
+</div>
+<section id="how">
+<h2>How Wingsuit works</h2>
+<div id="tabs"></div>
+<div class="explore"><div id="figure"></div><div aria-live="polite"><h3 id="feature"></h3><p id="explain"></p></div></div>
+</section>
+<section id="results">
+<div class="row"><h2>On our own tasks</h2><select id="suite" aria-label="Benchmark suite"></select></div>
+<p id="introData"></p><p id="detail"></p>
+<table><thead><tr><th>Mode</th><th></th><th>Passed</th><th>Median time</th><th>Cost</th></tr></thead><tbody id="rows"></tbody></table>
+<a id="report" href="../reports/05-benchmark.html">Inspect individual runs</a>
+</section>
+<section id="external"><h2>On published benchmarks</h2></section>
+<section id="arc"><h3>ARC-AGI-3</h3><p>Self-run on public games through the official toolkit. These scores have not been verified by ARC Prize.</p>
+<table><thead><tr><th>Model</th><th>Games</th><th>Mean score</th><th>Levels solved</th></tr></thead><tbody id="games"></tbody></table></section>
+<section><h2>What these numbers do not show</h2>
+<div id="limits">
+<p><b>Our tasks are short.</b> They don’t cover long jobs across apps. No other agent has run this set, so these results can’t be compared with other projects or OSWorld. Live websites also change over time.</p>
+<p><b>Model startup counts.</b> The subscription command-line tool adds time to each run. We haven’t measured direct API calls.</p>
+<p><b>Window focus matters.</b> <span id="focus"></span>Chrome has to be in front for typing. Safari and native apps support background input.</p>
+<p><b>Some work needs pixels.</b> A canvas, game or video can require screenshots. A model watching live video has an advantage there.</p>
+<p><b>The safety rules rely on English word lists.</b> They haven’t been red-teamed. The optional decision model hasn’t been tested live.</p>
+</div></section>
+<section class="split"><div><h2>Try Wingsuit</h2><p>Build with Swift on an Apple Silicon Mac. The demo uses a simulated desktop and model. It needs no permissions, keys or network.</p></div>
+<div><pre>git clone https://github.com/0xadityaa/wingsuit
+cd wingsuit
+swift build
+.build/debug/wingsuit demo</pre>
+<div class="links"><a href="https://github.com/0xadityaa/wingsuit">Setup on GitHub</a><a href="../reports/01-architecture-map.html">Architecture map</a><a href="../reports/03-perception-action-lab.html">Perception and action</a><a href="../reports/04-safety-gate-lab.html">Safety gate</a></div></div></section>
+</main>
+<footer>Wingsuit is an independent MIT-licensed project with no affiliation to OpenAI or Anthropic.</footer>
+<script>
+const D = {"machine":"Apple M2 Pro (Virtual)","os":"Version 15.8.3 (Build 24H241)","runs":135,"model":"claude-cli/haiku","modes":[{"passed":32,"total":33,"median":7652.151417,"cost":0.0010672049999999999,"id":"classic"},{"passed":64,"total":66,"median":3983.7962294999998,"cost":0.000550855,"id":"wingsuit"},{"passed":36,"total":36,"median":664.828271,"cost":0.0,"id":"replay"}],"suiteModes":["classic","wingsuit","replay"],"races":[{"title":"Safari (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":15079.074292,"steps":["click @190,77","type \"Ada Lovelace\"","click @156,113","type \"555-0100\"","click @32,293","click @32,380","click @49,639"],"cut":false},{"mode":"wingsuit","wallMs":5225.832542,"steps":["fill 18 \"Ada Lovelace\"","fill 20 \"555-0100\"","click 28","click 31","click 47"],"cut":false},{"mode":"replay","wallMs":669.801667,"steps":["fill 18 \"Ada Lovelace\"","fill 20 \"555-0100\"","click 28","click 31","click 47","expect \"Ada Lovelace|custname\""],"cut":false}]},{"title":"Chrome (live site): Order a pizza with this form: customer name Ada Lovelace","prompt":"Order a pizza with this form: customer name Ada Lovelace, telephone 555-0100, size large, topping bacon. Then submit the order.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":19572.600333,"steps":["click @193,113","type \"Ada Lovelace\"","click @158,150","type \"555-0100\"","click @35,335","click @34,423","scroll down 5","click @53,661"],"cut":true},{"mode":"wingsuit","wallMs":7380.878458,"steps":["fill 17 \"Ada Lovelace\"","fill 19 \"555-0100\"","click 25","click 27","click 40","scroll down 3"],"cut":false},{"mode":"replay","wallMs":583.827125,"steps":["fill 10 \"Ada Lovelace\"","fill 12 \"555-0100\"","click 18","click 20","click 33"],"cut":false}]},{"title":"Safari (live site): Search Wikipedia for Alan Turing, open his article, and ","prompt":"Search Wikipedia for Alan Turing, open his article, and tell me the year he was born and the year he died.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":3336.26825,"steps":["type \"Alan Turing\\n\""],"cut":false},{"mode":"wingsuit","wallMs":10228.429167,"steps":["fill 61 \"Alan Turing\"","click 65","click 306"],"cut":false}]},{"title":"Safari (live site): This is Hacker News. Tell me the exact title of the stor","prompt":"This is Hacker News. Tell me the exact title of the story ranked number 1 right now.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":905.4825420000001,"steps":[],"cut":false},{"mode":"wingsuit","wallMs":2589.1430840000003,"steps":[],"cut":false}]},{"title":"Safari (live site): Search DuckDuckGo for the official website of the Swift ","prompt":"Search DuckDuckGo for the official website of the Swift programming language and tell me the domain of that site.","app":"Safari (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":4738.863292,"steps":["click @480,110","type \"Swift programming language official website\\n\""],"cut":false},{"mode":"wingsuit","wallMs":5422.462334,"steps":["fill 21 \"Swift programming language official website\"","type \"\\n\"","wait 2.0"],"cut":false}]},{"title":"Safari (live site): This is a GitHub repository. Which license does it use, ","prompt":"This is a GitHub repository. Which license does it use, and what is the name of its default branch?","app":"Safari (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":1285.37025,"steps":[],"cut":false},{"mode":"wingsuit","wallMs":1865.928708,"steps":[],"cut":false}]},{"title":"Chrome (live site): Search Wikipedia for Alan Turing, open his article, and ","prompt":"Search Wikipedia for Alan Turing, open his article, and tell me the year he was born and the year he died.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":8425.31775,"steps":["url \"https://en.wikipedia.org/wiki/Alan_Turing\"","wait 3.0"],"cut":false},{"mode":"wingsuit","wallMs":4879.102083000001,"steps":["open \"Google Chrome\"","fill 60 \"Alan Turing\"","type \"\\n\"","click 61"],"cut":false}]},{"title":"Chrome (live site): This is Hacker News. Tell me the exact title of the stor","prompt":"This is Hacker News. Tell me the exact title of the story ranked number 1 right now.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":1361.051667,"steps":[],"cut":false},{"mode":"wingsuit","wallMs":1850.416,"steps":[],"cut":false}]},{"title":"Chrome (live site): Search DuckDuckGo for the official website of the Swift ","prompt":"Search DuckDuckGo for the official website of the Swift programming language and tell me the domain of that site.","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":3574.717583,"steps":["url \"https://duckduckgo.com/?q=Swift+programming+language+official+website\""],"cut":false},{"mode":"wingsuit","wallMs":4335.54525,"steps":["fill 20 \"Swift programming language official website\"","type \"\\n\"","key return"],"cut":false}]},{"title":"Chrome (live site): This is a GitHub repository. Which license does it use, ","prompt":"This is a GitHub repository. Which license does it use, and what is the name of its default branch?","app":"Chrome (live site)","suite":"web","lanes":[{"mode":"classic","wallMs":4648.409167,"steps":["wait 2.0"],"cut":false},{"mode":"wingsuit","wallMs":2832.07175,"steps":[],"cut":false}]},{"title":"TextEdit (AppKit): Replace everything in this document with exactly this li","prompt":"Replace everything in this document with exactly this line: Wingsuit was here.","app":"TextEdit (AppKit)","suite":"apps","lanes":[{"mode":"classic","wallMs":22368.154042,"steps":["click @300,200","click @300,200","key cmd+a","type \"Wingsuit was here.\"","click @100,40","key cmd+a","type \"Wingsuit was here.\"","key delete"],"cut":true},{"mode":"wingsuit","wallMs":1323.3668750000002,"steps":["fill 1 \"Wingsuit was here.\""],"cut":false},{"mode":"replay","wallMs":101.884458,"steps":["fill 1 \"Wingsuit was here.\""],"cut":false}]},{"title":"Calculator: Use the calculator to work out 17 times 23.","prompt":"Use the calculator to work out 17 times 23.","app":"Calculator","suite":"apps","lanes":[{"mode":"classic","wallMs":33184.419083,"steps":["click @29,273","click @29,181","click @168,181","click @75,273","click @121,273","click @168,320","key return","click @29,135"],"cut":true},{"mode":"wingsuit","wallMs":6904.895708,"steps":["click 6","click 9","click 9","click 17","click 16","click 15","click 20","expect \"391\""],"cut":true},{"mode":"replay","wallMs":877.7895,"steps":["click 14","click 6","click 9","click 15","click 16","click 20","expect \"391\""],"cut":false}]},{"title":"Finder: Create a new folder named Reports in the folder shown in","prompt":"Create a new folder named Reports in the folder shown in this window.","app":"Finder","suite":"apps","lanes":[{"mode":"classic","wallMs":9296.795334,"steps":["menu \"File > New Folder\"","type \"Reports\\n\"","key return","click @500,300"],"cut":false},{"mode":"wingsuit","wallMs":13147.638666,"steps":["key cmd+shift+n","type \"Reports\\n\"","key return","type \"Reports\\n\"","open \"Finder\"","key return","type \"Reports\\n\""],"cut":false},{"mode":"replay","wallMs":2299.369167,"steps":["menu \"File > New Folder\"","type \"Reports\\n\"","expect \"Reports\""],"cut":false}]},{"title":"System Settings: Find out which version of macOS this Mac is running (Gen","prompt":"Find out which version of macOS this Mac is running (General, then About) and tell me the version number. Change nothing.","app":"System Settings","suite":"apps","lanes":[{"mode":"classic","wallMs":4510.640875,"steps":["click @296,248","click @320,248"],"cut":false},{"mode":"wingsuit","wallMs":5597.908958,"steps":["click 24","click 24","wait 1.0"],"cut":false}]},{"title":"Dictionary: Look up the word serendipity in this dictionary and tell","prompt":"Look up the word serendipity in this dictionary and tell me its part of speech.","app":"Dictionary","suite":"apps","lanes":[{"mode":"classic","wallMs":2766.02575,"steps":["type \"serendipity\\n\""],"cut":false},{"mode":"wingsuit","wallMs":2600.855041,"steps":["fill 7 \"serendipity\"","key return"],"cut":false}]},{"title":"Safari (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Safari (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":26909.54525,"steps":["click @160,228","key cmd+a","type \"2\"","key up","click @122,298","click @230,196","type \"Ada Lovelace\"","click @205,240"],"cut":true},{"mode":"wingsuit","wallMs":5134.684209,"steps":["fill 19 \"2\"","click 23","fill 33 \"Ada Lovelace\"","fill 35 \"12 Analytical Way\"","fill 37 \"London\"","click 38","click 42","expect \"order placed|Thank you|confirmed|confirmation\""],"cut":false},{"mode":"replay","wallMs":974.0111250000001,"steps":["fill 22 \"2\"","click 26","fill 33 \"Ada Lovelace\"","fill 35 \"12 Analytical Way\"","fill 37 \"London\"","click 38","click 42","expect \"order placed|Thank you|confirmed|confirmation\""],"cut":false}]},{"title":"Chrome (local page): On this web page, subscribe jo@park.dev to the Pro plan:","prompt":"On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":12181.476583,"steps":["click @188,231","type \"jo@park.dev\"","click @121,275","click @114,300","click @58,313","click @94,352"],"cut":false},{"mode":"wingsuit","wallMs":6072.368542,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank you|subscription|confirmed|success\""],"cut":false},{"mode":"replay","wallMs":1058.255208,"steps":["fill 12 \"jo@park.dev\"","select 14 \"Pro\"","click 16","click 17","expect \"subscribed|thank|confirm|success\""],"cut":false}]},{"title":"Chrome (local page): Check out on this site: set the Widget quantity to 2, co","prompt":"Check out on this site: set the Widget quantity to 2, continue to shipping, ship to Ada Lovelace, 12 Analytical Way, London, continue to the review page and place the order.","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":26367.206833,"steps":["open \"Google Chrome\"","click @163,263","click @163,263","click @196,259","click @122,333","click @219,231","type \"Ada Lovelace\"","click @193,275"],"cut":true},{"mode":"wingsuit","wallMs":5921.247208,"steps":["fill 13 \"2\"","click 16","wait 1.0","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38"],"cut":true},{"mode":"replay","wallMs":1012.476625,"steps":["fill 13 \"2\"","click 16","fill 28 \"Ada Lovelace\"","fill 30 \"12 Analytical Way\"","fill 32 \"London\"","click 33","click 38","expect \"order placed|thank you|confirmed|order confirmed\""],"cut":false}]},{"title":"Safari (local page): On this web page, subscribe jo@park.dev to the Pro plan:","prompt":"On this web page, subscribe jo@park.dev to the Pro plan: fill in the email, choose the plan, accept the terms and press Subscribe.","app":"Safari (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":12302.689833,"steps":["click @199,196","type \"jo@park.dev\"","click @113,234","click @98,254","click @56,270","click @94,307"],"cut":false},{"mode":"wingsuit","wallMs":12250.816833,"steps":["fill 18 \"jo@park.dev\"","select 20 \"Pro\"","click 30","click 20","click 21","click 23","expect \"subscribed|thank|confirm\""],"cut":false}]},{"title":"Safari (local page): On this pricing page, which plan includes 500 GB of stor","prompt":"On this pricing page, which plan includes 500 GB of storage, and what does it cost per month?","app":"Safari (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":767.769584,"steps":[],"cut":false},{"mode":"wingsuit","wallMs":1583.2167080000002,"steps":[],"cut":false}]},{"title":"Chrome (local page): On this pricing page, which plan includes 500 GB of stor","prompt":"On this pricing page, which plan includes 500 GB of storage, and what does it cost per month?","app":"Chrome (local page)","suite":"browser","lanes":[{"mode":"classic","wallMs":1139.091041,"steps":[],"cut":false},{"mode":"wingsuit","wallMs":1932.0485840000001,"steps":[],"cut":false}]},{"title":"Hangar (SwiftUI): Add a new contact: Priya Raman, email priya@northwind.io","prompt":"Add a new contact: Priya Raman, email priya@northwind.io, phone 555-0142, company Northwind. Save it.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":20625.027833,"steps":["click @395,98","type \"Priya\"","click @395,134","type \"Raman\"","click @380,170","type \"priya@northwind.io\"","click @383,206","type \"555-0142\""],"cut":true},{"mode":"wingsuit","wallMs":3208.094708,"steps":["fill 3 \"Priya\"","fill 5 \"Raman\"","fill 7 \"priya@northwind.io\"","fill 9 \"555-0142\"","fill 11 \"Northwind\"","click 13","expect \"saved|Saved|Priya Raman\""],"cut":false},{"mode":"replay","wallMs":659.854875,"steps":["fill 3 \"Priya\"","fill 5 \"Raman\"","fill 7 \"priya@northwind.io\"","fill 9 \"555-0142\"","fill 11 \"Northwind\"","click 13","expect \"saved|Saved|Priya Raman\""],"cut":false}]},{"title":"Hangar (SwiftUI): Turn on dark mode, turn off notifications, set the langu","prompt":"Turn on dark mode, turn off notifications, set the language to French and the font size to 16.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":14425.477083,"steps":["click @31,95","click @31,125","click @207,187","click @120,208","click @115,217","click @115,217","click @115,217"],"cut":false},{"mode":"wingsuit","wallMs":4883.443291,"steps":["click 2","click 3","click 9","click 9","click 9","select 6 \"French\""],"cut":false},{"mode":"replay","wallMs":1102.5451249999999,"steps":["click 2","click 3","click 9","click 9","click 9","select 6 \"French\""],"cut":false}]},{"title":"Hangar (SwiftUI): Email sam@acme.co with the subject Lunch Friday. Say: Do","prompt":"Email sam@acme.co with the subject Lunch Friday. Say: Does noon work for you? Then send it.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":14089.341791,"steps":["click @370,98","type \"sam@acme.co\"","click @386,134","type \"Lunch Friday\"","click @350,250","type \"Does noon work for you?\"","click @671,362"],"cut":false},{"mode":"wingsuit","wallMs":6100.039708,"steps":["fill 3 \"sam@acme.co\"","fill 5 \"Lunch Friday\"","fill 6 \"Does noon work for you?\"","click 8","expect \"Message sent\""],"cut":false},{"mode":"replay","wallMs":445.46549999999996,"steps":["fill 3 \"sam@acme.co\"","fill 5 \"Lunch Friday\"","fill 6 \"Does noon work for you?\"","click 8","expect \"sent|Sent|delivered\""],"cut":false}]},{"title":"Hangar (SwiftUI): Mark invoice INV-1047 as paid.","prompt":"Mark invoice INV-1047 as paid.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":6232.505166999999,"steps":["click @360,98","type \"INV-1047\"","click @618,133"],"cut":false},{"mode":"wingsuit","wallMs":3978.654583,"steps":["click 74"],"cut":false},{"mode":"replay","wallMs":161.45533400000002,"steps":["click 74"],"cut":false}]},{"title":"Hangar (SwiftUI): Sign up Jo Park (jo@park.dev) for the Team plan and acce","prompt":"Sign up Jo Park (jo@park.dev) for the Team plan and accept the terms.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":16303.847375,"steps":["click @300,98","type \"Jo Park\"","click @380,134","type \"jo@park.dev\"","click @672,168","click @65,135","click @672,166","click @31,95"],"cut":true},{"mode":"wingsuit","wallMs":6713.491666999999,"steps":["fill 3 \"Jo Park\"","fill 5 \"jo@park.dev\"","click 6","click 15","click 6","click 18","click 19"],"cut":false},{"mode":"replay","wallMs":758.346709,"steps":["fill 3 \"Jo Park\"","fill 5 \"jo@park.dev\"","click 6","click 15","click 6","click 18","click 19"],"cut":false}]},{"title":"Hangar (SwiftUI): Delete the document called Q3 draft.","prompt":"Delete the document called Q3 draft.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":5169.859375,"steps":["click @640,164","click @157,97"],"cut":false},{"mode":"wingsuit","wallMs":4012.895459,"steps":["click 7","click 21"],"cut":false},{"mode":"replay","wallMs":189.596208,"steps":["click 7","click 21"],"cut":false}]},{"title":"Hangar (SwiftUI): File a support ticket for the order shown on the left: c","prompt":"File a support ticket for the order shown on the left: copy its order number and tracking code into the form, set the priority to High and submit it.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":13339.214042,"steps":["click @450,126","type \"ORD-88213\"","click @535,160","type \"TRK-5Q9-KD72\"","click @517,192","click @360,214","click @647,224"],"cut":false},{"mode":"wingsuit","wallMs":3236.481958,"steps":["fill 6 \"ORD-88213\"","fill 10 \"TRK-5Q9-KD72\"","select 13 \"High\"","click 14","expect \"submitted|created|ticket|received|sent\""],"cut":false},{"mode":"replay","wallMs":1031.317917,"steps":["fill 6 \"ORD-88213\"","fill 10 \"TRK-5Q9-KD72\"","select 13 \"High\"","click 14","expect \"sent|submitted|created|ticket\""],"cut":false}]},{"title":"Hangar (SwiftUI): Add up the three expenses, enter the total in the Total ","prompt":"Add up the three expenses, enter the total in the Total field and confirm it.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":6315.0505,"steps":["click @192,188","type \"487.75\"","click @71,222"],"cut":false},{"mode":"wingsuit","wallMs":1995.975292,"steps":["fill 9 \"487.75\"","click 10","expect \"confirmed|saved|Total confirmed\""],"cut":false},{"mode":"replay","wallMs":257.806583,"steps":["fill 9 \"487.75\"","click 10","expect \"confirmed|saved|Total confirmed\""],"cut":false}]},{"title":"Hangar (SwiftUI): Fill in the shipping address: Mara Okafor, 418 Alder Str","prompt":"Fill in the shipping address: Mara Okafor, 418 Alder Street, apartment 5C, Portland, OR 97205, United States, phone 503-555-0188, delivery notes: Leave with the concierge. Save it.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":38166.277292,"steps":["click @225,98","type \"Mara\"","click @565,98","type \"Okafor\"","click @380,134","type \"418 Alder Street\"","click @395,170","type \"5C\""],"cut":true},{"mode":"wingsuit","wallMs":3985.625667,"steps":["fill 3 \"Mara\"","fill 5 \"Okafor\"","fill 7 \"418 Alder Street\"","fill 9 \"5C\"","fill 11 \"Portland\"","fill 13 \"OR\"","fill 15 \"97205\"","fill 17 \"United States\""],"cut":true},{"mode":"replay","wallMs":1057.3112500000002,"steps":["fill 3 \"Mara\"","fill 5 \"Okafor\"","fill 7 \"418 Alder Street\"","fill 9 \"5C\"","fill 11 \"Portland\"","fill 13 \"OR\"","fill 15 \"97205\"","fill 17 \"United States\""],"cut":true}]},{"title":"Hangar (SwiftUI): Switch billing to the annual cycle and save.","prompt":"Switch billing to the annual cycle and save.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":6878.985084,"steps":["click @358,97","click @111,151","click @65,182"],"cut":false},{"mode":"wingsuit","wallMs":4428.399917,"steps":["click 3","click 13","click 14"],"cut":false},{"mode":"replay","wallMs":460.20029200000005,"steps":["click 3","click 13","click 14"],"cut":false}]},{"title":"Hangar (SwiftUI): Pick the green square, then press Done.","prompt":"Pick the green square, then press Done.","app":"Hangar (SwiftUI)","suite":"hangar","lanes":[{"mode":"classic","wallMs":5950.4515,"steps":["click @347,142","click @47,220"],"cut":false},{"mode":"wingsuit","wallMs":6212.0140839999995,"steps":["click @347,142","click @347,142","click 2"],"cut":false}]}],"suites":[{"title":"Live websites","detail":"Wikipedia, Hacker News, DuckDuckGo, GitHub and httpbin, in Safari and Chrome","cells":{"classic":{"passed":10,"total":10,"median":4111.563375,"cost":0.0006916350000000003},"wingsuit":{"passed":20,"total":20,"median":3506.5901455,"cost":0.000928045},"replay":{"passed":4,"total":4,"median":604.494,"cost":0.0}}},{"title":"Mac apps","detail":"TextEdit, Calculator, Finder, System Settings, Dictionary","cells":{"classic":{"passed":5,"total":5,"median":9296.795334,"cost":0.0012126799999999996},"wingsuit":{"passed":10,"total":10,"median":2928.571042,"cost":0.00042300500000000006},"replay":{"passed":6,"total":6,"median":870.021479,"cost":0.0}}},{"title":"Local web pages","detail":"a form, a three-page checkout and a pricing table, in Safari and Chrome","cells":{"classic":{"passed":6,"total":6,"median":12242.083208,"cost":0.0022769},"wingsuit":{"passed":11,"total":12,"median":4427.500833,"cost":0.0004932700000000002},"replay":{"passed":6,"total":6,"median":992.4228330000001,"cost":0.0}}},{"title":"Test app","detail":"12 scenes, including a canvas with no accessibility","cells":{"classic":{"passed":11,"total":12,"median":13339.214042,"cost":0.00169653},"wingsuit":{"passed":23,"total":24,"median":3981.966792,"cost":0.00045958},"replay":{"passed":20,"total":20,"median":547.2363335,"cost":0.0}}}],"external":[{"suite":"miniwob","title":"MiniWoB++","model":"claude-cli/haiku","passed":109,"total":125,"tasks":125,"median":5884.7817079999995,"cost":0.0015547800000000006,"machine":"Apple M2","protocol":"The 125 tasks BrowserGym registers, seeded, no time limit, in a real Chrome driven from outside through accessibility. The agent reads the instruction off the page. Scored by the pages' own reward code. At most 12 model turns or 90 seconds per attempt. Self-run; not a BrowserGym leaderboard entry.","reference":"Listed on the BrowserGym leaderboard (via benchmarklist.com): OrbyAgent with Claude 3.5 Sonnet 74.9%, GenericAgent with GPT-5 71.5%, with Claude 4 Sonnet 70.7%."},{"suite":"real","title":"REAL v2","model":"claude-cli/sonnet","passed":60,"total":111,"tasks":111,"median":20379.9780835,"cost":0.08658975,"machine":"Apple M2","protocol":"The 121 version-2 tasks on the benchmark's hosted sites, in a real Chrome driven from outside through accessibility, graded by the benchmark's own scripts from the site's final state. At most 30 model turns or 240 seconds per task, with the model told nobody can answer questions. The 10 Zilloft tasks are left out because the benchmark's own Zilloft site returned 404 on 2026-12-20, so the rate is over 111 tasks. Self-run outside the benchmark's SDK; not a leaderboard entry.","reference":"The REAL paper (arXiv 2504.11543) reports 41% for its best model on version 1."}],"arc":[{"model":"claude-cli/haiku","games":25,"score":0.9496371886515873,"levels":9,"total_levels":183},{"model":"claude-cli/haiku","games":25,"score":1.0425801345468935,"levels":8,"total_levels":183},{"model":"claude-cli/sonnet","games":5,"score":31.428571428571427,"levels":16,"total_levels":36}]};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const sec=t=>t==null?'—':(t/1000).toFixed(2)+' s';
+const cost=c=>c==null?'—':c?'$'+c.toFixed(4):'$0';
+const names={classic:'Screenshot loop',wingsuit:'Wingsuit',replay:'Replay',tree:'Screen as text',settle:'Wait for stillness',batch:'Batch actions',diff:'Screen changes'};
+const tone=id=>({classic:'var(--drag)',wingsuit:'var(--air)',replay:'var(--ok)'})[id]||'var(--muted)';
+const describe={classic:'Screenshot and a single action per reply',wingsuit:'Stream actions and check the outcome locally',replay:'Saved actions, no model',tree:'Read the accessibility tree',settle:'Continue as soon as the screen settles',batch:'Several actions from each reply',diff:'Send only changes to the tree'};
+const svg=(w,h,body,cls='',title='')=>`<svg class="${cls}" viewBox="0 0 ${w} ${h}" ${cls==='map'?'aria-hidden="true" preserveAspectRatio="none"':`role="img" aria-label="${esc(title).replaceAll('"','&quot;')}"`} fill="#fafafa">${body}</svg>`;
+const txt=(x,y,t,size=15,color='#fafafa',weight=400,extra='')=>`<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}" ${extra}>${esc(t)}</text>`;
+const box=(x,y,w,h,r=0,c='#252426',stroke='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${stroke}"/>`;
+const repeat=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+// Contours and registration marks on the playback surface.
+const contours=repeat(39,i=>`<path d="M-40 ${i*12-176} Q${110+i*3} ${i*9-45} ${150+i*6} ${i*11-92} T${430+i*4} ${i*15-123} S${800+i*3} ${i*10+36} ${865+i*5} ${i*12-70} S1080 ${i*12-144} 1200 ${i*13-103}" stroke-width="${i%5?0.7:1.35}"/>`);
+const map=svg(1120,330,`<defs><pattern id="grid" width="56" height="55" patternUnits="userSpaceOnUse"><path d="M0 55V0H56" stroke="currentColor" opacity=".34" fill="none"/><path d="M24 27h8m-4-4v8" stroke="currentColor" opacity=".55"/></pattern></defs><g fill="none" stroke="currentColor" opacity=".32">${contours}</g>${box(0,0,1120,330,0,'url(#grid)')}`,'map');
+document.querySelector('.stage').insertAdjacentHTML('afterbegin',map);
+const runs=(D.races||[]).filter(r=>r.lanes?.length);
+const mail=runs.find(r=>/^Email .*Then send it/i.test(r.prompt)&&r.lanes.some(l=>l.mode==='wingsuit'));
+const preferred=r=>r.lanes.find(l=>l.mode==='wingsuit')||r.lanes[0];
+const emailLane=mail&&preferred(mail);
+const values=steps=>steps.filter(s=>/^(fill|type) /.test(s)).map(s=>s.split('"')[1]);
+const crop=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
+const gray='#b3b1b5',green='#57d59b',cyan='#59d6ea';
+function app(r,steps,done=false){
+ const fields=values(steps);
+ return svg(490,231,box(1,1,488,229,12,'#211f22','#545054')+
+ repeat(3,i=>`<circle cx="${18+i*19}" cy="17" r="6" fill="${['#979497','#827f82','#535154'][i]}"/>`)+
+ txt(79,22,r===mail?'Hangar — mail':r.app,14,gray,600)+box(1,33,488,1,0,'#333134')+
+ (r===mail?txt(21,61,'New message',18,'white',600)+
+ ['To','Subject'].map((s,i)=>txt(21,90+i*33,s,14)+box(85,71+i*33,364,25,6,'#211f22','#403d40')+txt(94,89+i*33,fields[i]||'',15)).join('')+
+ box(21,139,428,46,2,'#201f20','#494749')+txt(30,160,fields[2]||'')+
+ box(21,195,73,25,5,'#383638')+txt(32,212,'Discard',14)+box(378,195,71,25,6,'#777477')+txt(396,212,'Send',14)+
+ (done?txt(118,212,'✓ Message sent',14,green):''):
+ txt(22,66,'Task',16,gray,600)+repeat(5,i=>txt(22,94+i*23,r.prompt.slice(i*50,(i+1)*50),15))+
+ txt(22,216,done?'✓ Finished':'Reading screen',14,done?green:cyan)),'app',r.app+' '+fields.join(' '));
+}
+function hud(r,l,n,t,waiting=false,declined=false){
+ const done=t>=l.wallMs, start=Math.max(n-(waiting?3:5),0),h=waiting?255:220;
+ const status=waiting?'Waiting for your OK':declined?'Send declined':done?'Task complete':l.mode==='replay'?'Replaying recipe':'Working in '+r.app.split(' (')[0];
+ const lines=l.steps.slice(start,waiting?n:start+5);
+ return '<div class="hud">'+svg(470,h,box(1,1,468,h-2,15,'#272427','#686367')+
+ txt(16,28,waiting?'✋':done?'✓':'≈',19,waiting?'#ebbe43':done?green:cyan,700)+txt(45,28,status,16,'white',600)+
+ txt(451,28,sec(t),14,gray,400,'class="hudtime" text-anchor="end" font-family="monospace"')+
+ txt(45,49,crop(r.prompt,54),13,gray)+box(1,62,468,1,0,'#423f41')+
+ lines.map((s,i)=>txt(17,85+i*22,i+start<n?'✓':'·',16,i+start<n?green:gray)+txt(39,85+i*22,crop(s,47),14,i+start<n?'#f6f4f6':'#aaa6aa',400,'font-family="monospace"')).join('')+
+ (!lines.length?txt(20,100,'No actions recorded',15,gray):'')+
+ (waiting?box(2,139,466,105,0,'#39332b')+box(1,139,3,105,0,'#efbf44')+txt(18,160,'NEEDS YOUR OK',12,'#efbf44',700)+txt(18,181,'“Send” may send something',15)+txt(451,226,'Simulation only',13,gray,400,'text-anchor="end"'):
+ box(1,181,468,1,0,'#423f41')+txt(18,205,l.mode==='replay'?'⚡ Saved recipe · no model':names[l.mode]||l.mode,14,cyan)+txt(450,205,declined?'Stopped':done?'Done':n+' / '+l.steps.length+' lines',13,gray,400,'text-anchor="end"')),
+ '',status+' · '+l.steps.slice(0,n).join(', '))+(waiting?'<div class="choice"><button data-answer="no">Don’t</button><button class="yes" data-answer="yes">Allow</button></div>':'')+'</div>';
+}
+let race,lane,end,time=0,frame,playing=false,waiting=false,declined=false,approved=false,gate,prev;
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function stop(){cancelAnimationFrame(frame);playing=false}
+function paint(){
+ $('clock').textContent=sec(time)+' / '+sec(end);
+ $('seek').value=time;
+ $('seek').setAttribute('aria-valuetext',sec(time));
+ $('pin').style.left=time/end*100+'%';
+ race.lanes.forEach((l,i)=>{
+  $('bar'+i).style.width=Math.min(100,time/l.wallMs*100)+'%';
+  $('lane'+i).setAttribute('aria-pressed',l===lane);
+ });
+ const t=Math.min(time,lane.wallMs),n=waiting||declined?gate:Math.min(lane.steps.length,Math.floor(t/lane.wallMs*(lane.steps.length+1)));
+ const signature=[n,waiting,declined,t===lane.wallMs].join();
+ if(prev!==signature){
+  $('scene').innerHTML=app(race,lane.steps.slice(0,n),t===lane.wallMs)+hud(race,lane,n,t,waiting,declined);
+  prev=signature;
+ }else $('scene').querySelector('.hudtime').textContent=sec(t);
+ $('play').innerHTML=playing?'Ⅱ &nbsp; Pause':time>=end||declined?'▶ &nbsp; Restart':waiting?'Allow send':'▶ &nbsp; Play';
+}
+function play(){
+ stop();
+ if(time>=end||declined){time=0;declined=approved=false}
+ if(waiting){approved=true;waiting=false}
+ playing=true;
+ let last=performance.now();
+ function tick(now){
+  time=Math.min(end,time+Math.max(0,now-last));last=now;
+  const at=lane.wallMs*(gate+1)/(lane.steps.length+1);
+  if(gate>=0&&!approved&&time>=at){time=at;waiting=true;stop()}
+  if(time>=end)stop();
+  paint();
+  if(playing)frame=requestAnimationFrame(tick);
+ }
+ tick(last);
+}
+function selectLane(l,autoplay){
+ stop();lane=l;prev=null;time=autoplay?0:end;waiting=declined=approved=false;
+ gate=race===mail?l.steps.findLastIndex(s=>s.startsWith('click ')):-1;
+ if(autoplay)play();else paint();
+}
+function loadRun(){
+ race=runs[$('task').selectedIndex];end=Math.max(...race.lanes.map(l=>l.wallMs));
+ $('prompt').textContent='“'+race.prompt+'”';
+ $('tracks').innerHTML=`<div class="scale"><span></span><div class="ruler">${repeat(5,i=>'<span>'+Number((end*i/4000).toFixed(1))+'s</span>')}<i id="pin" style="height:${race.lanes.length*36+8}px"></i><input id="seek" aria-label="Seek through run" type="range" min="0" max="${end}" step="any"></div></div>`+
+ race.lanes.map((l,i)=>`<button class="lane" id="lane${i}" style="--tone:${tone(l.mode)}" title="${esc(describe[l.mode]||l.mode)}"><span>${esc(names[l.mode]||l.mode)}</span><span class="track"><span class="strip" style="width:${l.wallMs/end*100}%"><i id="bar${i}"></i>${repeat(l.steps.length,k=>`<b style="left:${100*(k+1)/(l.steps.length+1)}%"></b>`)}</span></span><span class="number">${sec(l.wallMs)}</span></button>`).join('');
+ race.lanes.forEach((l,i)=>$('lane'+i).onclick=()=>selectLane(l,true));
+ $('seek').oninput=e=>{stop();time=+e.target.value;waiting=declined=false;approved=gate>=0&&time>=lane.wallMs*(gate+1)/(lane.steps.length+1);paint()};
+ $('caption').textContent='Select a row to play its run. Totals are measured. Action spacing is illustrative.'+(race===mail?' The simulated approval pause is excluded.':'')+(race.lanes.some(l=>l.cut)?' Long lists are shortened.':'');
+ selectLane(preferred(race),!reduced);
+}
+if(runs.length){
+ runs.forEach(r=>$('task').add(new Option(r===mail?'Hangar · Send an email':r.title)));
+ $('task').selectedIndex=Math.max(0,runs.indexOf(mail));
+ $('task').onchange=loadRun;
+ $('reset').onclick=()=>selectLane(lane,true);
+ $('play').onclick=()=>{if(playing){stop();paint()}else play()};
+ $('scene').onclick=e=>{if(e.target.dataset.answer==='yes')play();else if(e.target.dataset.answer==='no'){waiting=false;declined=true;paint()}};
+ loadRun();
+}else $('recorder').hidden=true;
+const example=mail||runs[0],sample=example&&preferred(example);
+function command(){
+ return svg(620,159,box(1,1,618,157,16,'#262326','#615d61')+txt(17,39,'≈',30,cyan)+txt(54,38,'What should I do in '+(example?.app.split(' (')[0]||'this app')+'?',21,gray)+box(1,56,618,1,0,'#423f41')+
+ txt(17,80,'RECIPES · REPLAY WITH NO MODEL',12,gray,600)+txt(17,105,'ϟ',18,cyan)+txt(37,104,example?crop(example.prompt,68):'Saved tasks',15)+box(1,119,618,1,0,'#423f41')+
+ txt(17,144,D.model||'Choose model',14)+txt(208,144,'☑ Work in the background',14)+txt(465,144,'Hold right ⌥ to talk',14,gray),'','Command bar with recipe and voice controls');
+}
+function tree(){
+ const labels=['To','Subject','Message body','Send'];
+ return svg(596,245,box(1,1,275,242,12,'#242124')+txt(17,33,'New message',18,'white',600)+
+ labels.map((s,i)=>box(16,49+46*i,i===3?85:240,30,5,i===3?'#626062':'#302d30','#494549')+txt(25,69+46*i,s,15)).join('')+
+ box(296,1,299,242,12,'#142127')+txt(313,33,'AXWindow',16,cyan,500,'font-family="monospace"')+
+ labels.map((s,i)=>txt(312,69+i*46,(i===3?'└ AXButton ':i===2?'├ AXTextArea ':'├ AXTextField ')+s,15,'white',400,'font-family="monospace"')).join(''),'','Mail controls alongside their accessibility roles');
+}
+const features=[
+ ['Screen as text','Read controls by name','Wingsuit reads the Mac accessibility tree. A button has a role and a label, so the model can choose Send by name. When text misses something visual, Wingsuit can request a screenshot.',tree],
+ ['Actions','Act as each line arrives','A reply can contain several actions. Wingsuit starts each as it arrives, waits for the screen to settle and checks the expected result locally.',()=>sample?hud(example,sample,sample.steps.length,sample.wallMs):tree()],
+ ['Background','Keep your keyboard and pointer','Wingsuit can press controls and type through accessibility in a covered window. Your input takes priority. Chrome still needs focus for typing.',command],
+ ['Approval','Pause before sending','Steps such as sending, deleting or paying wait for your OK. Saved recipes ask again. In the email playback, try declining the Send action.',()=>mail?hud(mail,emailLane,emailLane.steps.findLastIndex(s=>s.startsWith('click ')),emailLane.wallMs*(emailLane.steps.findLastIndex(s=>s.startsWith('click '))+1)/(emailLane.steps.length+1),true):tree()],
+ ['Replay','Repeat a task without a model','Wingsuit saves successful actions as a recipe. Repeat the exact task and it runs those steps locally. If the screen changes and the steps no longer fit, it asks the model to take over.',command],
+ ['Models','Use your existing subscription','Sign in to Claude Code or Codex to use Claude or ChatGPT without an API key. Your chosen provider receives the task and screen contents. Use Ollama or LM Studio to keep them on your Mac.',command],
+ ['Voice','Speak into the command bar','Control–Option–Space opens the bar. Hold Right Option to speak. Transcription runs on device. Microphone capture and push-to-talk still need live testing.',command]
+];
+function showFeature(i){
+ const [,title,body,draw]=features[i];
+ $('feature').textContent=title;$('explain').textContent=body;
+ $('figure').innerHTML=map.replaceAll('grid','featuregrid')+draw();
+ [...$('tabs').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+}
+features.forEach(([label],i)=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>showFeature(i);$('tabs').append(b)});
+$('figure').onclick=e=>{
+ if(!e.target.dataset.answer)return;
+ const allowed=e.target.dataset.answer==='yes';
+ $('figure').querySelector('.hud').outerHTML=hud(mail,emailLane,allowed?emailLane.steps.length:emailLane.steps.findLastIndex(s=>s.startsWith('click ')),allowed?emailLane.wallMs:emailLane.wallMs*(emailLane.steps.findLastIndex(s=>s.startsWith('click '))+1)/(emailLane.steps.length+1),false,!allowed);
+};
+showFeature(0);
+const suites=D.suites||[],modes=D.modes||[];
+$('suite').add(new Option('All tasks'));
+suites.forEach(s=>$('suite').add(new Option(s.title)));
+$('suite').hidden=!suites.length;
+$('results').hidden=!modes.length&&!suites.length;
+$('introData').textContent=`${D.runs} graded runs across all tasks on ${D.machine} with ${D.model}. Times and costs are medians of passing runs. Grades come from app state, files, screen text or the answer given.`;
+function results(){
+ const s=suites[$('suite').selectedIndex-1];
+ const data=s?(D.suiteModes?.length?D.suiteModes:Object.keys(s.cells)).map(id=>({id,...s.cells[id]})):modes;
+ const max=Math.max(...data.map(m=>m.median||0),1);
+ const c=data.find(m=>m.id==='classic'),w=data.find(m=>m.id==='wingsuit');
+ $('detail').textContent=(s?s.detail+'. ':'')+(c?.median&&w?.median?`Wingsuit took ${sec(w.median)} at the median, compared with ${sec(c.median)} for the screenshot loop.`:'');
+ $('rows').innerHTML=data.map(m=>`<tr style="--tone:${tone(m.id)}"><td>${esc(names[m.id]||m.id)}<small>${esc(describe[m.id]||'')}</small></td><td><i class="meter" style="width:${(m.median||0)*100/max}%"></i></td><td>${m.total==null?'Not run':m.passed+'/'+m.total}</td><td>${sec(m.median)}</td><td>${cost(m.cost)}</td></tr>`).join('');
+}
+$('suite').onchange=results;results();
+if(modes.some(m=>m.id==='classic'))$('focus').textContent='The screenshot loop ran in front. ';
+$('external').hidden=!D.external?.length;
+for(const x of D.external||[]){
+ $('external').insertAdjacentHTML('beforeend',`<article><div><h3>${esc(x.title)}</h3><strong>${x.total?(100*x.passed/x.total).toFixed(1)+'%':'—'}</strong>${x.passed} / ${x.total} passed<p class="small">${esc(x.model)} · ${esc(x.machine)}<br>Median ${sec(x.median)} · ${cost(x.cost)}</p></div><div><p><b>Self-run protocol.</b> ${esc(x.protocol)}</p><p><b>Published context, measured by others.</b> ${esc(x.reference)}</p></div></article>`);
+}
+$('arc').hidden=!D.arc?.length;
+$('games').innerHTML=(D.arc||[]).map(a=>`<tr><td>${esc(a.model)}</td><td>${a.games}</td><td>${a.score.toFixed(2)}%</td><td>${a.levels}/${a.total_levels}</td></tr>`).join('');
+</script>
+</html>
