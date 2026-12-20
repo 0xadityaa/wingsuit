@@ -42,6 +42,16 @@
 | wingsuit | + finish in the same reply, checked locally (full wingsuit) | claude-cli/haiku | 23/24 | 4.0 s | $0.0005 | 6,226 | 2 |
 | replay | Saved recipe, no model | none | 20/20 | 0.5 s | $0 | 0 | 0 |
 
+## MiniWoB++
+
+The 125 tasks BrowserGym registers, seeded, no time limit, in a real Chrome driven from outside through accessibility. The agent reads the instruction off the page. Scored by the pages' own reward code. At most 12 model turns or 90 seconds per attempt. Self-run; not a BrowserGym leaderboard entry.
+
+| Model | Passed | Rate | Median time | Median cost | Machine |
+|---|---|---|---|---|---|
+| claude-cli/haiku | 109/125 | 87.2% | 5.9 s | $0.0016 | Apple M2 |
+
+For reference, not measured here: Listed on the BrowserGym leaderboard (via benchmarklist.com): OrbyAgent with Claude 3.5 Sonnet 74.9%, GenericAgent with GPT-5 71.5%, with Claude 4 Sonnet 70.7%.
+
 ## ARC-AGI-3 (public games, official toolkit, not verified by ARC Prize)
 
 | Model | Games | Budget per game | Mean score | Levels | Actions used |

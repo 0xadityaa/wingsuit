@@ -98,7 +98,10 @@ func miniwobScenario(_ task: String, browser: String) -> Scenario {
             + "When the page says \"Episode finished\", stop: the attempt is over and cannot be retried.",
         probes: "MiniWoB++ task \(task)",
         front: isChrome,
-        ready: { observation in observation.elements.count > 1 && !observation.elements.contains { $0.label == "START" } }
+        ready: { observation in observation.elements.count > 1 && !observation.elements.contains { $0.label == "START" } },
+        // These are tasks of a few actions. An attempt that has not finished
+        // in 12 model turns or 90 seconds is counted as failed.
+        maxTurns: 12, maxSeconds: 90
     ) { background in
         let html = try Miniwob.html()
         let seed = Miniwob.seeds[browser + task, default: 0]

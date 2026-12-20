@@ -202,7 +202,7 @@ let liveTasks: [WebTask] = [
 
 /// Open a page in Safari, or in a separate Chrome with an empty profile.
 /// Returns the browser's pid and a way to close it again.
-func openBrowser(_ browser: String, page: String, profile folder: String, background: Bool) async throws -> (pid_t, () -> Void) {
+func openBrowser(_ browser: String, page: String, profile folder: String, background: Bool, extra: [String] = []) async throws -> (pid_t, () -> Void) {
     let isChrome = browser == "Chrome"
     let pid: pid_t
     let stop: () -> Void
@@ -216,7 +216,7 @@ func openBrowser(_ browser: String, page: String, profile folder: String, backgr
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["--user-data-dir=\(folder)/profile", "--no-first-run", "--no-default-browser-check",
                              "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--new-window",
-                             "--window-size=1100,800", page]
+                             "--window-size=1100,800"] + extra + [page]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()

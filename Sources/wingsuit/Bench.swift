@@ -180,6 +180,9 @@ struct Scenario {
     var front = false
     /// The task's page or window has finished appearing.
     var ready: ((Observation) -> Bool)?
+    /// Limits for one attempt, when the suite sets its own.
+    var maxTurns: Int?
+    var maxSeconds: Double?
     var open: (_ background: Bool) async throws -> Arena
 }
 
@@ -462,7 +465,7 @@ func runOne(
 
     var config = PilotConfig()
     config.useFastPath = false
-    config.maxTurns = 25
+    config.maxTurns = task.maxTurns ?? 25
     mode.configure(&config)
     config.recipeFallback = false
     let pilot = Pilot(env: env, planner: planner ?? OraclePlanner(script: []), gate: Gate(decider: decider), config: config)
@@ -470,7 +473,7 @@ func runOne(
     pilot.confirm = { _, _ in approvals += 1; return true }
     // No single run may hold up the benchmark: stop it after five minutes.
     let deadline = Task {
-        try? await Task.sleep(nanoseconds: 300_000_000_000)
+        try? await Task.sleep(nanoseconds: UInt64((task.maxSeconds ?? 300) * 1_000_000_000))
         if !Task.isCancelled { pilot.interrupt.stop() }
     }
     let result = await pilot.run(task: task.prompt, recipe: recipe)
@@ -513,7 +516,9 @@ func bench(_ args: [String]) async -> Int32 {
     let runs = option("--runs", in: args).flatMap(Int.init) ?? 1
     let wantedTasks = option("--tasks", in: args)?.split(separator: ",").map(String.init)
     let suite = option("--suite", in: args) ?? "all"
-    let tasks = allScenarios.filter { (wantedTasks?.contains($0.id) ?? true) && ((suite == "all" && !$0.suite.hasPrefix("miniwob")) || suite.split(separator: ",").contains(Substring($0.suite))) }
+    // REAL's tasks are read from its checkout, so only when asked for.
+    let known = allScenarios + (suite.split(separator: ",").contains("real") ? realScenarios() : [])
+    let tasks = known.filter { (wantedTasks?.contains($0.id) ?? true) && ((suite == "all" && !$0.suite.hasPrefix("miniwob")) || suite.split(separator: ",").contains(Substring($0.suite))) }
     let modelSpecs = option("--models", in: args)?.split(separator: ",").map(String.init) ?? []
     // A fresh planner per run: some planners hold a session open.
     var planners: [() -> Planner] = []

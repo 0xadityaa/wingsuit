@@ -12,7 +12,26 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 files = [pathlib.Path(p) for p in sys.argv[1:]] or sorted((root / "bench/results").glob("*.json"))
-merged = {"records": [], "tasks": {}, "modes": {}, "files": [], "arc": []}
+# Benchmarks other people publish results on. `reference` rows are what the
+# survey found on 2026-12-20; they are not our measurements.
+EXTERNAL = {
+    "miniwob": {
+        "title": "MiniWoB++",
+        "protocol": "The 125 tasks BrowserGym registers, seeded, no time limit, in a real Chrome driven from outside through "
+                    "accessibility. The agent reads the instruction off the page. Scored by the pages' own reward code. "
+                    "At most 12 model turns or 90 seconds per attempt. Self-run; not a BrowserGym leaderboard entry.",
+        "reference": "Listed on the BrowserGym leaderboard (via benchmarklist.com): OrbyAgent with Claude 3.5 Sonnet 74.9%, "
+                     "GenericAgent with GPT-5 71.5%, with Claude 4 Sonnet 70.7%.",
+    },
+    "real": {
+        "title": "REAL v2",
+        "protocol": "The 121 version-2 tasks on the benchmark's hosted sites, in a real Chrome driven from outside through "
+                    "accessibility, graded by the benchmark's own scripts from the site's final state. At most 30 model "
+                    "turns or 240 seconds per task. Self-run outside the benchmark's SDK; not a leaderboard entry.",
+        "reference": "The REAL paper (arXiv 2504.11543) reports 41% for its best model on version 1.",
+    },
+}
+merged = {"records": [], "tasks": {}, "modes": {}, "files": [], "arc": [], "external": []}
 for path in files:
     data = json.loads(path.read_text())
     if "games" in data:
@@ -30,7 +49,10 @@ for path in files:
         merged["tasks"][task["id"]] = task
     for mode in data["modes"]:
         merged["modes"][mode["id"]] = mode["title"]
-    merged["records"] += data["records"]
+    for record in data["records"]:
+        record["machine"] = data["machine"]
+        # Published benchmarks are reported on their own, never mixed into our task set.
+        (merged["external"] if record["suite"] in EXTERNAL else merged["records"]).append(record)
 
 css = (root / "docs/reports/_shared.css").read_text()
 template = (root / "scripts/report.template.html").read_text()
@@ -76,6 +98,26 @@ for suite, title in [(None, "All tasks"), ("web", "Live websites (Safari and Chr
                 "$0" if mode == "replay" else ("not reported" if not cost else fmt(cost, "${:.4f}")),
                 fmt(median([r["input"] for r in ok]), "{:,.0f}"), fmt(median([r["turns"] for r in ok]), "{:g}")))
     lines.append("")
+external = []
+for suite, info in EXTERNAL.items():
+    for model in sorted({r["model"] for r in merged["external"] if r["suite"] == suite}):
+        rows = [r for r in merged["external"] if r["suite"] == suite and r["model"] == model and r["mode"] == "wingsuit"]
+        if not rows:
+            continue
+        ok = [r for r in rows if r["success"]]
+        external.append({"suite": suite, "title": info["title"], "model": model, "passed": len(ok), "total": len(rows),
+                         "tasks": len({r["task"] for r in rows}), "median": median([r["wallMs"] for r in ok]),
+                         "cost": median([r.get("costUSD") or 0 for r in ok]), "machine": rows[0]["machine"],
+                         "protocol": info["protocol"], "reference": info["reference"]})
+for suite, info in EXTERNAL.items():
+    found = [e for e in external if e["suite"] == suite]
+    if not found:
+        continue
+    lines += [f"## {info['title']}", "", info["protocol"], "", "| Model | Passed | Rate | Median time | Median cost | Machine |", "|---|---|---|---|---|---|"]
+    for e in found:
+        lines.append(f"| {e['model']} | {e['passed']}/{e['total']} | {100 * e['passed'] / e['total']:.1f}% | "
+                     f"{fmt(e['median'] and e['median'] / 1000, '{:.1f} s')} | {fmt(e['cost'], '${:.4f}')} | {e['machine']} |")
+    lines += ["", "For reference, not measured here: " + info["reference"], ""]
 if merged["arc"]:
     lines += ["## ARC-AGI-3 (public games, official toolkit, not verified by ARC Prize)", "",
               "| Model | Games | Budget per game | Mean score | Levels | Actions used |", "|---|---|---|---|---|---|"]
@@ -125,6 +167,7 @@ site = {"machine": merged["files"][0]["machine"], "os": merged["files"][0]["os"]
         "modes": site_modes, "suiteModes": suite_modes, "races": races,
         "suites": [{"title": t, "detail": d, "cells": {m: cell(pick(m, suite=s)) for m in suite_modes}}
                    for s, t, d in SUITES if any(r["suite"] == s for r in records)],
+        "external": external,
         "arc": [{k: a[k] for k in ("model", "games", "score", "levels", "total_levels")} for a in merged["arc"]]}
 page = (root / "scripts/site.template.html").read_text().replace("/*DATA*/", json.dumps(site, separators=(",", ":")))
 (root / "docs/index.html").write_text(page)
