@@ -45,6 +45,14 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
         return NSScreen.screens.contains { $0.visibleFrame.contains(flipped) }
     }
 
+    /// Whether a field shows what was typed. A password field reports
+    /// bullets, so there only the length can be compared.
+    static func landed(_ shown: String?, _ typed: String) -> Bool {
+        guard let shown else { return false }
+        if shown == typed { return true }
+        return !typed.isEmpty && shown.count == typed.count && shown.allSatisfy { $0 == "•" || $0 == "●" || $0 == "*" }
+    }
+
     /// Who is in the way, in words the model and a log reader can use.
     static func ownerName(at point: CGPoint) -> String {
         guard let pid = owner(at: point) else { return "nothing (the point is off screen)" }
@@ -249,8 +257,23 @@ public final class MacEnvironment: Environment, @unchecked Sendable {
                 // Key events are delivered asynchronously. Wait for the field
                 // to show the text rather than guessing how long that takes.
                 for _ in 0..<40 {
-                    if hands.value(handle) == text { return "typed" }
+                    if Self.landed(hands.value(handle), text) { return "typed" }
                     try await Task.sleep(nanoseconds: 15_000_000)
+                }
+                // A browser can report a field as focused while its page has
+                // not actually taken the keyboard (seen in Chrome when the
+                // fill is the first thing done on a page). When the app is
+                // in front, a real click on the field settles it: click,
+                // select what is there, type again.
+                if !background, let pid = self.target ?? currentPID, Self.owner(at: center) == pid {
+                    hands.click(at: center)
+                    try await Task.sleep(nanoseconds: 120_000_000)
+                    if !(hands.value(handle) ?? "").isEmpty { try hands.key("cmd+a") }
+                    if text.isEmpty { try hands.key("delete") } else { try hands.type(text) }
+                    for _ in 0..<40 {
+                        if Self.landed(hands.value(handle), text) { return "typed" }
+                        try await Task.sleep(nanoseconds: 15_000_000)
+                    }
                 }
                 throw WingsuitError("typed, but the \(element.role) now shows \"\(hands.value(handle) ?? "")\" (it may not accept typed text)")
             }

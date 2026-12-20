@@ -52,6 +52,16 @@ The 125 tasks BrowserGym registers, seeded, no time limit, in a real Chrome driv
 
 For reference, not measured here: Listed on the BrowserGym leaderboard (via benchmarklist.com): OrbyAgent with Claude 3.5 Sonnet 74.9%, GenericAgent with GPT-5 71.5%, with Claude 4 Sonnet 70.7%.
 
+## REAL v2
+
+The 121 version-2 tasks on the benchmark's hosted sites, in a real Chrome driven from outside through accessibility, graded by the benchmark's own scripts from the site's final state. At most 30 model turns or 240 seconds per task. Self-run outside the benchmark's SDK; not a leaderboard entry.
+
+| Model | Passed | Rate | Median time | Median cost | Machine |
+|---|---|---|---|---|---|
+| claude-cli/sonnet | 60/111 | 54.1% | 20.4 s | $0.0866 | Apple M2 |
+
+For reference, not measured here: The REAL paper (arXiv 2504.11543) reports 41% for its best model on version 1.
+
 ## ARC-AGI-3 (public games, official toolkit, not verified by ARC Prize)
 
 | Model | Games | Budget per game | Mean score | Levels | Actions used |
