@@ -48,7 +48,8 @@ The 125 tasks BrowserGym registers, seeded, no time limit, in a real Chrome driv
 
 | Model | Passed | Rate | Median time | Median cost | Machine |
 |---|---|---|---|---|---|
-| claude-cli/haiku | 109/125 | 87.2% | 5.9 s | $0.0016 | Apple M2 |
+| claude-cli/haiku | 112/125 | 89.6% | 4.7 s | $0.0015 | Apple M2 |
+| claude-cli/sonnet | 106/125 | 84.8% | 4.5 s | $0.0164 | Apple M2 |
 
 For reference, not measured here: Listed on the BrowserGym leaderboard (via benchmarklist.com): OrbyAgent with Claude 3.5 Sonnet 74.9%, GenericAgent with GPT-5 71.5%, with Claude 4 Sonnet 70.7%.
 
