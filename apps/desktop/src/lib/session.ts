@@ -69,6 +69,7 @@ const offline: DaemonStatus = {
   version: '',
 }
 export function useSession() {
+  const [checking, check] = useState(true)
   const [daemon, setDaemon] = useState(offline)
   const [tab, setTab] = useState<Tab>('overview')
   const [hud, setHud] = useState(new URLSearchParams(location.search).get('view') === 'hud')
@@ -82,7 +83,18 @@ export function useSession() {
   const [target, setTarget] = useState('')
   const connectedTarget = daemon.mode.startsWith('app:') ? daemon.mode.slice(4) : ''
   const [humanStopped, setHumanStopped] = useState(false)
-  const needsRestart = daemon.connected && (humanStopped || (!preview && target !== connectedTarget))
+  const reconnecting = !daemon.connected && daemon.pid !== null
+  const connection = checking
+    ? 'Connecting'
+    : reconnecting
+      ? 'Reconnecting'
+      : !daemon.connected
+        ? 'Offline'
+        : humanStopped
+          ? 'Stopped'
+          : 'Ready'
+  const needsRestart =
+    daemon.connected && (humanStopped || (!preview && target !== connectedTarget))
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
   function update(r?: Run) {
     current.current = r
@@ -207,6 +219,7 @@ export function useSession() {
       p.then((fn) => (alive ? clean.push(fn) : fn())).catch(fail)
     }
     function status(d: DaemonStatus) {
+      check(false)
       setDaemon(d)
       if (!d.connected) {
         lastSeq = -1
@@ -225,7 +238,10 @@ export function useSession() {
     watch(on('daemon-status', status))
     watch(on('navigate', (e) => setTab(e.tab)))
     watch(on('shortcut-toggle', () => document.querySelector<HTMLInputElement>('#task')?.focus()))
-    call('daemon_status').then(status).catch(fail)
+    call('daemon_status')
+      .then(status)
+      .catch(fail)
+      .finally(() => check(false))
     call('app_info')
       .then((info) => setVersion(info.version))
       .catch(fail)
@@ -330,11 +346,12 @@ export function useSession() {
     }
   }
   async function reply(allow: boolean) {
-    if (!run?.gate) return
+    if (!run?.gate || (allow && Date.now() >= run.gate.deadline)) return
     try {
       if (!(await call('approval_reply', { approvalId: run.gate.id, allow })).ok)
-        throw Error('Approval expired')
-      if (current.current?.gate?.id === run.gate.id) update({ ...run, phase: 'Acting', gate: undefined })
+        throw Error('Approval expired. Run the task again to review it.')
+      if (current.current?.gate?.id === run.gate.id)
+        update({ ...run, phase: 'Acting', gate: undefined })
     } catch (e) {
       fail(e)
     }
@@ -342,7 +359,8 @@ export function useSession() {
   async function stop() {
     if (!active || !run) return
     try {
-      if (!(await call('run_stop', { runId: run.id })).ok) throw Error('Could not stop run')
+      if (!(await call('run_stop', { runId: run.id })).ok)
+        throw Error('Couldn’t stop the run. Press Escape twice to try again.')
     } catch (e) {
       fail(e)
     }
@@ -354,6 +372,9 @@ export function useSession() {
   }
   return {
     daemon,
+    connection,
+    checking,
+    reconnecting,
     tab,
     setTab,
     hud,

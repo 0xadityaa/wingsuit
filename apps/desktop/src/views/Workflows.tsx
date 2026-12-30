@@ -12,6 +12,7 @@ import {
   Trash2,
   Workflow,
 } from 'lucide-react'
+import { useInitialLoad } from '../components/LoadState'
 import { Dialog } from '../components/Dialog'
 import { preview, query, download } from '../lib/tauri'
 import type { Session } from '../lib/session'
@@ -54,7 +55,14 @@ let examples: Item[] = [
     count: 3,
     steps: ['click 3', 'key cmd+a', 'click 8'],
   },
-  { name: 'Open inbox', app: 'Mail', recipe: true, vars: [], count: 2, steps: ['click 4', 'click 9'] },
+  {
+    name: 'Open inbox',
+    app: 'Mail',
+    recipe: true,
+    vars: [],
+    count: 2,
+    steps: ['click 4', 'click 9'],
+  },
 ]
 const icons: Record<string, typeof Contact> = {
   Contacts: Contact,
@@ -81,6 +89,13 @@ function parse(list: string, recipe = false): Item[] {
       : []
   })
 }
+const placeholders = new Map([
+  ['name', 'Alex Kim'],
+  ['email', 'alex@example.com'],
+  ['title', 'Design review'],
+  ['recipient', 'Alex'],
+  ['date', 'Friday'],
+])
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 export function Workflows({ s }: { s: Session }) {
   const [items, set] = useState(preview ? examples : [])
@@ -94,27 +109,39 @@ export function Workflows({ s }: { s: Session }) {
     const [a, b] = await Promise.all([query('workflow', 'list'), query('recipes', 'list')])
     set([...parse(a), ...parse(b, true)])
   }
-  useEffect(() => {
-    if (!preview) refresh().catch(s.fail)
-  }, [])
+  const pending = useInitialLoad('workflows and recipes', refresh)
+  const [problem, warn] = useState('')
+  const [saving, busy] = useState(false)
   useEffect(() => {
     setOutput('')
     let current = true
-    if (item && !preview && !item.recipe)
+    if (item && !preview && !item.recipe) {
+      setOutput('Loading steps…')
       query('workflow', 'show', item.name)
         .then((v) => {
           if (current) setOutput(v)
         })
-        .catch(s.fail)
+        .catch(() => {
+          if (current) setOutput('Couldn’t load steps. Select another workflow, then try again.')
+        })
+    }
     return () => {
       current = false
     }
   }, [item])
+  if (pending) return pending
+  function close() {
+    show('')
+    warn('')
+    setPath('')
+  }
   function choose(i: number) {
     select(i)
     edit({})
   }
   async function perform(file?: File) {
+    busy(true)
+    warn('')
     try {
       if (preview) {
         if (modal === 'Import' && file) {
@@ -145,15 +172,20 @@ export function Workflows({ s }: { s: Session }) {
       } else {
         if (modal === 'Import') await query('workflow', 'import', path)
         if (modal === 'Export') await query('workflow', 'export', item.name, path)
-        if (modal === 'Delete') await query(item.recipe ? 'recipes' : 'workflow', 'delete', item.name)
+        if (modal === 'Delete')
+          await query(item.recipe ? 'recipes' : 'workflow', 'delete', item.name)
         await refresh()
       }
       choose(0)
-      show('')
-      setPath('')
+      close()
     } catch (e) {
-      show('')
-      s.fail(e)
+      warn(
+        preview
+          ? 'Choose a JSON file exported from the workflow preview.'
+          : String(e) + ' Check the file and try again.',
+      )
+    } finally {
+      busy(false)
     }
   }
   const missing = item?.vars.some((v) => !Object.hasOwn(values, v) || !values[v].trim())
@@ -180,7 +212,7 @@ export function Workflows({ s }: { s: Session }) {
   return (
     <>
       <div className="row between">
-        <p>Reuse a saved sequence without a model call.</p>
+        <p>Replay saved steps without using a model.</p>
         <button onClick={() => show('Import')}>
           <Import />
           Import
@@ -214,7 +246,7 @@ export function Workflows({ s }: { s: Session }) {
           ))}
         </div>
         {!item ? (
-          <p className="empty">No workflows yet. Import one to get started.</p>
+          <p className="empty">Import a workflow JSON file to see its steps here.</p>
         ) : (
           <article className="editor">
             <div className="row between">
@@ -231,7 +263,7 @@ export function Workflows({ s }: { s: Session }) {
                   <label key={v}>
                     <code>{'{{' + v + '}}'}</code>
                     <input
-                      placeholder={'Enter ' + v}
+                      placeholder={placeholders.get(v) || v}
                       value={Object.hasOwn(values, v) ? values[v] : ''}
                       onChange={(e) => edit({ ...values, [v]: e.target.value })}
                     />
@@ -242,7 +274,7 @@ export function Workflows({ s }: { s: Session }) {
             {!!item.steps.length && (
               <div>
                 <h3>Action preview</h3>
-                <div className="lines">
+                <div className="lines" role="region" aria-label="Action preview" tabIndex={0}>
                   {item.steps.map((step, i) => (
                     <code key={i}>
                       <small>{String(i + 1).padStart(2, '0')}</small>
@@ -252,7 +284,7 @@ export function Workflows({ s }: { s: Session }) {
                 </div>
               </div>
             )}
-            {output && <pre>{output}</pre>}
+            {output && <pre tabIndex={0}>{output}</pre>}
             {!preview && (
               <p>
                 {item.recipe
@@ -260,12 +292,19 @@ export function Workflows({ s }: { s: Session }) {
                   : 'Desktop execution is unavailable. Generate a Terminal command below.'}
               </p>
             )}
+            {missing && <small>Fill in all variables to run these steps.</small>}
             <div className="row wrap">
-              <button className="icon red" title="Delete" onClick={() => show('Delete')}>
+              <button
+                className="icon red"
+                title={item.recipe ? 'Delete recipe' : 'Delete workflow'}
+                onClick={() => show('Delete')}
+              >
                 <Trash2 />
               </button>
               {(!item.recipe || preview) && (
-                <button onClick={() => (preview ? download(item.name + '.json', item) : show('Export'))}>
+                <button
+                  onClick={() => (preview ? download(item.name + '.json', item) : show('Export'))}
+                >
                   <Download />
                   Export
                 </button>
@@ -282,7 +321,7 @@ export function Workflows({ s }: { s: Session }) {
                     onClick={() => start(false)}
                   >
                     {preview ? <Play /> : <ArrowUpRight />}
-                    {preview ? 'Run ($0)' : 'Run command'}
+                    {preview ? 'Run ($0)' : 'Show command'}
                   </button>
                 </>
               )}
@@ -293,7 +332,7 @@ export function Workflows({ s }: { s: Session }) {
       {modal && (
         <Dialog
           title={modal + ' ' + (item?.recipe && modal === 'Delete' ? 'recipe' : 'workflow')}
-          close={() => show('')}
+          close={close}
         >
           {modal === 'Delete' ? (
             <p>Delete “{item.name}”? This cannot be undone.</p>
@@ -305,6 +344,7 @@ export function Workflows({ s }: { s: Session }) {
                 accept=".json"
                 onChange={(e) => {
                   if (e.target.files?.[0]) perform(e.target.files[0])
+                  e.target.value = ''
                 }}
               />
             </label>
@@ -314,15 +354,20 @@ export function Workflows({ s }: { s: Session }) {
               <input value={path} onChange={(e) => setPath(e.target.value)} />
             </label>
           )}
-          <div className="row end">
-            <button onClick={() => show('')}>Cancel</button>
+          {problem && (
+            <p role="alert" className="red">
+              {problem}
+            </p>
+          )}
+          <div className="row end wrap">
+            <button onClick={close}>Cancel</button>
             {(!preview || modal === 'Delete') && (
               <button
                 className={modal === 'Delete' ? 'danger' : 'primary'}
-                disabled={modal !== 'Delete' && !path}
+                disabled={saving || (modal !== 'Delete' && !path.trim())}
                 onClick={() => perform()}
               >
-                {modal}
+                {modal === 'Delete' ? (item.recipe ? 'Delete recipe' : 'Delete workflow') : modal}
               </button>
             )}
           </div>

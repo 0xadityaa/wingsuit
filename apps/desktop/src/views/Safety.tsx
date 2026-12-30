@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import {
   Check,
   Cloud,
@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
+import { useInitialLoad } from '../components/LoadState'
 import { Dialog } from '../components/Dialog'
 import { tone } from '../components/MicroTileGrid'
 import { preview, query } from '../lib/tauri'
@@ -92,9 +93,10 @@ export function Safety({ s }: { s: Session }) {
       }),
     })
   }
-  useEffect(() => {
-    if (!preview) refresh().catch(s.fail)
-  }, [])
+  const appInput = useRef<HTMLInputElement>(null)
+  const noteInput = useRef<HTMLInputElement>(null)
+  const pending = useInitialLoad('safety settings', refresh)
+  if (pending) return pending
   function open(kind: string, i = -1) {
     show(kind)
     select(i)
@@ -106,6 +108,8 @@ export function Safety({ s }: { s: Session }) {
   async function save() {
     busy(true)
     try {
+      if (preview && modal === 'delete rule') change({ rules: rules.filter((_, i) => i !== index) })
+      if (preview && modal === 'delete note') change({ notes: notes.filter((_, i) => i !== index) })
       if (modal === 'Purge') {
         if (!preview || confirm !== 'PURGE') return
         change({ audit: [] })
@@ -113,7 +117,8 @@ export function Safety({ s }: { s: Session }) {
       }
       if (modal === 'rule') {
         const entry = { ...rule, label: rule.label.trim(), app: rule.app.trim() }
-        if (!entry.app && !entry.action && !entry.label) throw Error('Enter an app, action or label.')
+        if (!entry.app && !entry.action && !entry.label)
+          throw Error('Enter an app, action or label.')
         if (!preview)
           await query(
             'config',
@@ -133,19 +138,23 @@ export function Safety({ s }: { s: Session }) {
           new Set([...apps, app.toLowerCase()]).size > 10 ||
           apps.filter((a) => a === app.toLowerCase()).length >= 5
         )
-          throw Error('Limit of 10 apps and 5 notes per app.')
+          throw Error('Remove a note first. You can save up to 5 notes each for 10 apps.')
         if (!preview) await query('config', 'note', app, tip)
         else change({ notes: [...remaining, { app, tip }] })
       }
       if (!preview) await refresh()
       show('')
     } catch (e) {
-      warn(String(e))
+      warn(e instanceof Error ? e.message : String(e))
+      const field = modal === 'note' && note.app.trim() && !note.tip.trim() ? noteInput : appInput
+      field.current?.focus()
     } finally {
       busy(false)
     }
   }
   const isRule = modal === 'rule'
+  const deleting = modal.startsWith('delete')
+  const destructive = deleting || modal === 'Purge'
   const remote = localConfig.base_url
     ? !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(localConfig.base_url)
     : !localConfig.model.startsWith('ollama:')
@@ -155,12 +164,8 @@ export function Safety({ s }: { s: Session }) {
         <div className="row between">
           <h2 className="row">
             <FileLock2 />
-            What stays local?
+            Where your data goes
           </h2>
-          <span className="pill green">
-            <HardDrive />
-            On this Mac
-          </span>
         </div>
         {preview ? (
           <div className="flows">
@@ -168,7 +173,7 @@ export function Safety({ s }: { s: Session }) {
               <HardDrive />
               <div>
                 <strong>Stored locally</strong>
-                <p>Workflows, safety rules, notes and the audit chain.</p>
+                <p>Workflows, safety rules, notes and the audit log.</p>
               </div>
             </div>
             <div className="row">
@@ -182,14 +187,14 @@ export function Safety({ s }: { s: Session }) {
             </div>
           </div>
         ) : (
-          <pre>{data.privacy || 'Reading provider settings…'}</pre>
+          <pre tabIndex={0}>{data.privacy || 'Reading provider settings…'}</pre>
         )}
       </section>
       <section className="panel">
         <div className="item row between">
           <div>
             <strong>Strict safety</strong>
-            <p>Review even low-risk actions. Without a decider, changes require approval.</p>
+            <p>Check low-risk actions too. If no safety model is set, you approve changes.</p>
           </div>
           <button
             role="switch"
@@ -219,7 +224,13 @@ export function Safety({ s }: { s: Session }) {
               Add rule
             </button>
           </div>
-          <p>Allow resolves only Unsure. Risky actions still ask, and blocked actions stay blocked.</p>
+          <p>
+            Allow applies only when Wingsuit is unsure. Risky actions still need approval. Blocked
+            actions stay blocked.
+          </p>
+          {!rules.length && (
+            <p>Add a rule to ask before a specific action, such as sending mail.</p>
+          )}
           {rules.map((r, i) => (
             <div className="entry row" key={i}>
               <span className={'pill ' + tone(r.effect)}>{r.effect}</span>
@@ -227,20 +238,19 @@ export function Safety({ s }: { s: Session }) {
               <code>
                 {r.action} {r.label && '“' + r.label + '”'}
               </code>
-              <div className="grow" />
               {preview && (
-                <>
+                <div className="row actions">
                   <button className="icon" title="Edit rule" onClick={() => open('rule', i)}>
                     <Pencil />
                   </button>
                   <button
-                    className="icon"
+                    className="icon red"
                     title="Delete rule"
-                    onClick={() => change({ rules: rules.filter((_, j) => i !== j) })}
+                    onClick={() => open('delete rule', i)}
                   >
                     <Trash2 />
                   </button>
-                </>
+                </div>
               )}
             </div>
           ))}
@@ -257,31 +267,32 @@ export function Safety({ s }: { s: Session }) {
             Add note
           </button>
         </div>
+        {!notes.length && <p>Add a note to tell Wingsuit how you use an app.</p>}
         {notes.map((n, i) => (
           <div className="entry row" key={i}>
             <strong>{n.app}</strong>
             <p className="grow">{n.tip}</p>
             {preview && (
-              <>
+              <div className="row actions">
                 <button className="icon" title="Edit note" onClick={() => open('note', i)}>
                   <Pencil />
                 </button>
                 <button
                   title="Delete note"
-                  className="icon"
-                  onClick={() => change({ notes: notes.filter((_, j) => i !== j) })}
+                  className="icon red"
+                  onClick={() => open('delete note', i)}
                 >
                   <Trash2 />
                 </button>
-              </>
+              </div>
             )}
           </div>
         ))}
         <small>10 apps · 5 notes per app · 200 characters each</small>
         {!preview && (
           <p>
-            Individual edits and deletions are unavailable in the CLI. Restart the daemon after changing
-            defaults.
+            Individual edits and deletions are unavailable in the CLI. Restart the daemon after
+            changing defaults.
           </p>
         )}
       </section>
@@ -289,14 +300,14 @@ export function Safety({ s }: { s: Session }) {
         <div className="row between wrap">
           <h2 className="row">
             <Link2 />
-            BLAKE3 audit log
+            Audit log
           </h2>
           <div className="row">
             <button
               disabled={!audit.length}
               onClick={async () => {
                 try {
-                  verify(preview ? 'Preview chain verified' : await query('audit', 'verify'))
+                  verify(preview ? 'Preview log verified' : await query('audit', 'verify'))
                 } catch (e) {
                   verify('')
                   s.fail(e)
@@ -304,7 +315,7 @@ export function Safety({ s }: { s: Session }) {
               }}
             >
               <Check />
-              Verify Chain
+              Verify log
             </button>
             <button
               className="red"
@@ -317,14 +328,36 @@ export function Safety({ s }: { s: Session }) {
           </div>
         </div>
         {verified && <strong className="green">{verified}</strong>}
-        <pre>{audit.join('\n') || 'No audit entries'}</pre>
+        <pre tabIndex={0}>{audit.join('\n') || 'Run a task to add entries to the log.'}</pre>
       </section>
       {modal && (
         <Dialog
-          title={modal === 'Purge' ? 'Purge audit log?' : (index === -1 ? 'Add ' : 'Edit ') + modal}
+          title={
+            deleting
+              ? modal === 'delete rule'
+                ? 'Delete rule?'
+                : 'Delete note?'
+              : modal === 'Purge'
+                ? 'Purge audit log?'
+                : (index === -1 ? 'Add ' : 'Edit ') + modal
+          }
           close={() => show('')}
         >
-          {modal === 'Purge' ? (
+          {deleting ? (
+            <p>
+              Remove{' '}
+              {modal === 'delete rule'
+                ? (rule.app || 'Any app') +
+                  ' · ' +
+                  rule.effect +
+                  ' ' +
+                  rule.action +
+                  ' ' +
+                  rule.label
+                : note.app + ' · ' + note.tip}
+              ? This can’t be undone.
+            </p>
+          ) : modal === 'Purge' ? (
             <label>
               Type PURGE to erase all preview entries. This cannot be undone.
               <input value={confirm} onChange={(e) => type(e.target.value)} />
@@ -343,12 +376,17 @@ export function Safety({ s }: { s: Session }) {
                 </select>
               </label>
               {rule.effect === 'allow' && (
-                <p className="amber">Exact labels only. Allow can relax Unsure, never Risky or Deny.</p>
+                <p className="amber">
+                  Use the exact control label. Risky and blocked actions keep their safeguards.
+                </p>
               )}
               <label>
                 App
                 <input
                   maxLength={200}
+                  ref={appInput}
+                  aria-invalid={!!problem}
+                  aria-describedby={problem ? 'form-error' : undefined}
                   value={rule.app}
                   onChange={(e) => editRule({ ...rule, app: e.target.value })}
                 />
@@ -380,6 +418,9 @@ export function Safety({ s }: { s: Session }) {
                 App
                 <input
                   maxLength={200}
+                  ref={appInput}
+                  aria-invalid={!!problem && !note.app.trim()}
+                  aria-describedby={problem ? 'form-error' : undefined}
                   value={note.app}
                   onChange={(e) => editNote({ ...note, app: e.target.value })}
                 />
@@ -388,6 +429,9 @@ export function Safety({ s }: { s: Session }) {
                 Note · {note.tip.length}/200
                 <input
                   maxLength={200}
+                  ref={noteInput}
+                  aria-invalid={!!problem && !note.tip.trim()}
+                  aria-describedby={problem ? 'form-error' : undefined}
                   value={note.tip}
                   onChange={(e) => editNote({ ...note, tip: e.target.value })}
                 />
@@ -395,7 +439,7 @@ export function Safety({ s }: { s: Session }) {
             </>
           )}
           {problem && (
-            <p role="alert" className="red">
+            <p id="form-error" role="alert" className="red">
               {problem}
             </p>
           )}
@@ -403,10 +447,18 @@ export function Safety({ s }: { s: Session }) {
             <button onClick={() => show('')}>Cancel</button>
             <button
               disabled={saving || (modal === 'Purge' && confirm !== 'PURGE')}
-              className={modal === 'Purge' ? 'danger' : 'primary'}
+              className={destructive ? 'danger' : 'primary'}
               onClick={save}
             >
-              {modal === 'Purge' ? 'Purge' : 'Save'}
+              {saving
+                ? 'Saving…'
+                : deleting
+                  ? modal === 'delete rule'
+                    ? 'Delete rule'
+                    : 'Delete note'
+                  : modal === 'Purge'
+                    ? 'Purge log'
+                    : 'Save'}
             </button>
           </div>
         </Dialog>

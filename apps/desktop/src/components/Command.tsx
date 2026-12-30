@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Check,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { call, preview, type LaunchMode } from '../lib/tauri'
 import type { Session } from '../lib/session'
+import { Segments } from './Segments'
 import { BrandMark } from './BrandMark'
 import { MicroTileGrid, tone } from './MicroTileGrid'
 import { VerificationPill } from './VerificationPill'
@@ -25,10 +26,24 @@ export function Command({ s }: { s: Session }) {
     if (s.run && !s.run.external) {
       setMode(s.run.mode)
       setTask(s.run.task)
+      validate(false)
     }
   }, [s.run?.id])
   const { active, daemon, hud, run } = s
-  const submit = () => s.launch({ task: task.trim(), mode })
+  const [invalid, validate] = useState(false)
+  const submit = () => {
+    if (active || s.busy) return
+    if (!task.trim()) {
+      validate(true)
+      document.getElementById('task')?.focus()
+      return
+    }
+    if (!daemon.connected || s.needsRestart) {
+      document.getElementById('power-action')?.focus()
+      return
+    }
+    void s.launch({ task: task.trim(), mode })
+  }
   return (
     <div className={'composer ' + (hud ? '' : 'panel')}>
       <div className="row prompt">
@@ -36,16 +51,23 @@ export function Command({ s }: { s: Session }) {
         <input
           id="task"
           autoFocus={hud}
+          name="task"
           aria-label="Task"
+          aria-keyshortcuts="Meta+Enter Control+Enter"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? 'task-error' : undefined}
           placeholder={
             mode === 'point'
-              ? 'Which control should I find?'
+              ? 'Find the Save button'
               : mode === 'chat'
-                ? 'Ask Wingsuit…'
-                : 'What would you like Wingsuit to do?'
+                ? 'Ask a question…'
+                : 'Describe a task…'
           }
           value={task}
-          onChange={(e) => setTask(e.target.value)}
+          onChange={(e) => {
+            validate(false)
+            setTask(e.target.value)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -59,25 +81,28 @@ export function Command({ s }: { s: Session }) {
           </button>
         )}
       </div>
+      {invalid && (
+        <p className="red" role="alert" id="task-error">
+          Enter a task, such as “Open Calendar”.
+        </p>
+      )}
       <div className="row tools">
-        <div className="segments">
-          {(Object.keys(modes) as LaunchMode[]).map((m) => (
-            <button
-              key={m}
-              aria-pressed={m === mode}
-              disabled={!preview && m === 'chat'}
-              title={!preview && m === 'chat' ? 'Available in the CLI' : modes[m]}
-              onClick={() => setMode(m)}
-            >
-              {modes[m]}
-            </button>
-          ))}
-        </div>
+        <Segments
+          label="Run mode"
+          value={mode}
+          onChange={setMode}
+          options={(Object.keys(modes) as LaunchMode[]).map((value) => ({
+            value,
+            label: modes[value],
+            disabled: !preview && value === 'chat',
+            title: !preview && value === 'chat' ? 'Use wingsuit chat in Terminal' : undefined,
+          }))}
+        />
         <label className="target row">
           <Monitor />
           <select
             aria-label="Target app or window"
-            disabled={active}
+            disabled={active || s.busy}
             value={s.target}
             onChange={(e) => s.setTarget(e.target.value)}
           >
@@ -91,14 +116,24 @@ export function Command({ s }: { s: Session }) {
           <ChevronDown />
         </label>
         <div className="grow" />
-        {!hud && <VerificationPill phase={daemon.connected ? run?.phase : 'Offline'} />}
-        {s.needsRestart && !active ? (
-          <button className="primary" disabled={s.busy} onClick={() => s.power('restart')}>
-            {s.humanStopped ? 'Restart after Esc-Esc' : 'Restart to apply'}
+        {!hud && !run && <VerificationPill phase={s.connection} />}
+        {(s.needsRestart || s.reconnecting) && !active ? (
+          <button
+            id="power-action"
+            className="primary"
+            disabled={s.busy || s.checking}
+            onClick={() => s.power('restart')}
+          >
+            {s.humanStopped ? 'Restart to resume' : s.reconnecting ? 'Restart' : 'Restart to apply'}
           </button>
         ) : !daemon.connected ? (
-          <button className="primary" disabled={s.busy} onClick={() => s.power('start')}>
-            Start daemon
+          <button
+            id="power-action"
+            className="primary"
+            disabled={s.busy || s.checking}
+            onClick={() => s.power('start')}
+          >
+            {s.checking ? 'Checking…' : s.busy ? 'Starting…' : 'Start daemon'}
           </button>
         ) : active ? (
           <button className="danger" title="Stop run" onClick={s.stop}>
@@ -106,17 +141,16 @@ export function Command({ s }: { s: Session }) {
             Stop <kbd>Esc×2</kbd>
           </button>
         ) : (
-          <button
-            className="primary"
-            disabled={s.busy}
-            title="Run"
-            onClick={() => (task.trim() ? submit() : document.getElementById('task')?.focus())}
-          >
+          <button className="primary" disabled={s.busy} id="run-task" title="Run" onClick={submit}>
             <ArrowUp />
-            Run <kbd>⌘↩</kbd>
+            {s.busy ? 'Starting…' : 'Run'} <kbd>⌘↩</kbd>
           </button>
         )}
       </div>
+
+      {s.humanStopped && (
+        <p role="status">You stopped Wingsuit. Restart the daemon to run another task.</p>
+      )}
     </div>
   )
 }
@@ -139,6 +173,10 @@ export function Telemetry({ run: r }: { run: NonNullable<Session['run']> }) {
 }
 function Approval({ s }: { s: Session }) {
   const gate = s.run!.gate!
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    card.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
   const [now, set] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => set(Date.now()), 250)
@@ -146,18 +184,18 @@ function Approval({ s }: { s: Session }) {
   }, [])
   const sec = Math.max(0, Math.ceil((gate.deadline - now) / 1000))
   return (
-    <div className="approval">
+    <div ref={card} className="approval" role="region" aria-label="Approval required">
       <div className="row between">
         <h2 className="row amber">
           <ShieldQuestion />
-          Approval required
+          {sec ? 'Approval required' : 'Approval expired'}
         </h2>
         <code>{sec}s</code>
       </div>
-      <progress value={sec} max={60} />
-      <pre>{gate.line}</pre>
+      <progress aria-label="Seconds left to approve" value={sec} max={60} />
+      <pre tabIndex={0}>{gate.line}</pre>
       <p>{gate.reason}</p>
-      <div className="row end">
+      <div className="row end wrap">
         <button onClick={() => s.reply(false)}>
           Deny <kbd>Esc</kbd>
         </button>
@@ -176,7 +214,7 @@ export function LiveRun({ s }: { s: Session }) {
   const dry = r.mode === 'dry-run'
   return (
     <section className={'live ' + (s.hud ? '' : 'panel')}>
-      <div className="row between">
+      <div className="row between wrap">
         <button className="plain" aria-expanded={expanded} onClick={() => set(!expanded)}>
           {expanded ? <ChevronUp /> : <ChevronDown />}
           {dry ? 'Dry-Run verdicts' : 'Run timeline'}
@@ -195,10 +233,18 @@ export function LiveRun({ s }: { s: Session }) {
         <Approval key={r.gate.id} s={s} />
       ) : dry && r.tiles.length ? (
         <>
-          <div className="verdicts">
+          <div className="verdicts" role="region" aria-label="Dry-run actions" tabIndex={0}>
             {r.tiles.map((step, i) => (
               <div className="row" key={i}>
-                <span className={'pill ' + tone(step.verdict)}>would {step.verdict}</span>
+                <span className={'pill ' + tone(step.verdict)}>
+                  {step.verdict === 'confirm'
+                    ? 'Ask first'
+                    : step.verdict === 'allow'
+                      ? 'Allow'
+                      : step.verdict === 'block'
+                        ? 'Block'
+                        : step.verdict}
+                </span>
                 <div>
                   <code>{step.line}</code>
                   <p>{step.reason || 'Passed the safety gate.'}</p>
@@ -207,7 +253,7 @@ export function LiveRun({ s }: { s: Session }) {
             ))}
           </div>
           {r.phase === 'Dry-Run' && (
-            <div className="row between">
+            <div className="row between wrap">
               <small>No input sent</small>
               {r.external ? (
                 <small>Run from the original window</small>
@@ -225,31 +271,42 @@ export function LiveRun({ s }: { s: Session }) {
           )}
         </>
       ) : (
-        <p>{r.message || r.tiles.at(-1)?.line || r.task}</p>
+        <p tabIndex={0}>
+          {r.message || r.tiles.at(-1)?.line || r.task}
+          {r.phase === 'Failed' && ' Check the target window and try again.'}
+        </p>
       )}
     </section>
   )
 }
 export function useShortcuts(s: Session) {
+  const last = useRef(0)
   useEffect(() => {
-    let last = 0
     function key(e: KeyboardEvent) {
-      if (e.repeat || document.querySelector('dialog[open]')) return
+      // Dismissing a step tooltip must never swallow the stop or deny shortcut.
+      if (e.defaultPrevented && !(s.active && e.key === 'Escape')) return
+      if (e.repeat || e.isComposing || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape') {
         if (s.run?.gate) void s.reply(false)
         else if (s.active) {
-          if (Date.now() - last < 650) void s.stop()
-          last = Date.now()
+          if (Date.now() - last.current < 650) void s.stop()
+          last.current = Date.now()
         } else if (s.hud) {
           if (preview) s.switchView()
           else call('hide_hud').catch(s.fail)
         }
       }
       if (e.altKey && e.code === 'KeyY' && s.run?.gate) void s.reply(true)
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && document.activeElement?.id !== 'task') {
-        document
-          .getElementById('task')
-          ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key === 'Enter' &&
+        document.activeElement?.id !== 'task' &&
+        document.getElementById('task')
+      ) {
+        e.preventDefault()
+        const run = document.getElementById('run-task')
+        if (run) run.click()
+        else document.getElementById('power-action')?.focus()
       }
     }
     window.addEventListener('keydown', key)

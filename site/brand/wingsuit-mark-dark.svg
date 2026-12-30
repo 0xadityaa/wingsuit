@@ -1,0 +1,13 @@
+<svg role="img" aria-label="Wingsuit" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<title>Wingsuit</title>
+<g transform="translate(22 6) scale(5)">
+<defs>
+<linearGradient id="ws-dark-airflow" x1="0%" y1="0%" x2="100%" y2="100%">
+<stop offset="0" stop-color="#38BDF8"/>
+<stop offset="1" stop-color="#6366F1"/>
+</linearGradient>
+</defs>
+<path fill="#FFFFFF" d="M9 43L86 15L59 88L49 55Z"/>
+<path fill="url(#ws-dark-airflow)" d="M25 56L42 61L23 80H1Z"/>
+</g>
+</svg>

@@ -1,10 +1,20 @@
 import { useEffect, useState } from 'react'
 import { FlaskConical, Monitor, Moon, Sun } from 'lucide-react'
 import { preview } from '../lib/tauri'
+import { Segments } from './Segments'
+
 function syncTheme() {
   const pref = localStorage.getItem('wingsuit-theme') || 'system'
-  document.documentElement.dataset.theme =
-    pref === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : pref
+  const root = document.documentElement
+  root.classList.add('switching')
+  root.dataset.theme =
+    pref === 'system'
+      ? matchMedia('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark'
+      : pref
+  void root.offsetWidth
+  requestAnimationFrame(() => root.classList.remove('switching'))
 }
 syncTheme()
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncTheme)
@@ -17,32 +27,28 @@ export function Theme() {
     return () => window.removeEventListener('storage', change)
   }, [])
   return (
-    <div className="segments theme">
-      {[Monitor, Sun, Moon].map((Icon, i) => {
-        const name = ['system', 'light', 'dark'][i]
-        return (
-          <button
-            key={name}
-            title={name[0].toUpperCase() + name.slice(1)}
-            aria-pressed={value === name}
-            onClick={() => {
-              localStorage.setItem('wingsuit-theme', name)
-              set(name)
-              syncTheme()
-            }}
-          >
-            <Icon />
-          </button>
-        )
-      })}
-    </div>
+    <Segments
+      label="Appearance"
+      className="theme"
+      value={value}
+      options={[Monitor, Sun, Moon].map((Icon, i) => ({
+        value: ['system', 'light', 'dark'][i],
+        label: ['System', 'Light', 'Dark'][i],
+        content: <Icon />,
+      }))}
+      onChange={(name) => {
+        localStorage.setItem('wingsuit-theme', name)
+        set(name)
+        syncTheme()
+      }}
+    />
   )
 }
 export function Preview() {
   return preview ? (
     <span className="preview row" title="Simulated data. Nothing runs on your Mac.">
       <FlaskConical />
-      Preview Mode
+      Preview mode
     </span>
   ) : null
 }

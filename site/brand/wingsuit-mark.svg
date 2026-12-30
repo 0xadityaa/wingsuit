@@ -1,0 +1,18 @@
+<svg role="img" aria-label="Wingsuit" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<title>Wingsuit</title>
+<g transform="translate(22 6) scale(5)">
+<defs>
+<linearGradient id="ws-mark-wing" x1="80%" y1="0%" x2="34%" y2="94%">
+<stop offset="0" stop-color="#1995ED"/>
+<stop offset="0.5" stop-color="#3167F6"/>
+<stop offset="1" stop-color="#5853E8"/>
+</linearGradient>
+<linearGradient id="ws-mark-airflow" x1="80%" y1="0%" x2="15%" y2="100%">
+<stop offset="0" stop-color="#089DE0"/>
+<stop offset="1" stop-color="#5655EE"/>
+</linearGradient>
+</defs>
+<path fill="url(#ws-mark-wing)" d="M9 43L86 15L59 88L49 55Z"/>
+<path fill="url(#ws-mark-airflow)" d="M25 56L42 61L23 80H1Z"/>
+</g>
+</svg>

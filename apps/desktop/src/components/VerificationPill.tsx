@@ -4,13 +4,15 @@ export function VerificationPill({ phase = 'Ready' }: { phase?: string }) {
   return (
     <span
       role="status"
-      className={'pill ' + (phase === 'Ready' ? 'green' : phase === 'Acting' ? 'blue' : tone(phase))}
+      className={
+        'pill ' + (phase === 'Ready' ? 'green' : phase === 'Acting' ? 'blue' : tone(phase))
+      }
     >
       {phase === 'Verified' ? (
         <Check />
       ) : phase === 'Awaiting Approval' ? (
         <ShieldQuestion />
-      ) : /Acting|Retrying/.test(phase) ? (
+      ) : /acting|retrying|connecting/i.test(phase) ? (
         <LoaderCircle className="spinner" />
       ) : (
         <i className="dot" />

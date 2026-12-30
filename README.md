@@ -6,7 +6,7 @@
 
 Wingsuit v2 is one native binary, written in [Blood](https://github.com/anomalyco/blood). It drives macOS apps through accessibility, Chrome and Chromium through the DevTools protocol, Linux X11 desktops through screenshots, and remote browsers in a [Daytona](https://www.daytona.io) sandbox.
 
-[Architecture](ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [v1 in Swift](https://github.com/0xadityaa/wingsuit/tree/v1-swift)
+[Website](https://wingsuit-ai.pages.dev) · [Architecture](ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [v1 in Swift](https://github.com/0xadityaa/wingsuit/tree/v1-swift)
 
 > [!WARNING]
 > **This is experimental software on an early toolchain.** Blood v0.0.27 is early pre-alpha, its ownership checker has known gaps, and its cryptography and TLS are unaudited. Wingsuit uses that TLS stack (`tls.Unaudited`) for its HTTPS calls to model, speech and Daytona APIs. Do not use it with production credentials or on sensitive accounts. See [SECURITY.md](SECURITY.md#pre-alpha-tls-and-toolchain).
@@ -154,6 +154,15 @@ You need one of:
 
 - **macOS 15 or later** on Apple Silicon, with the Xcode Command Line Tools
 - **Linux x86-64** with glibc 2.27 or later, Clang 16 or later, and the X11 headers: `sudo apt-get install clang libx11-dev libxtst-dev libxext-dev`
+
+```sh
+curl -fsSL https://wingsuit-ai.pages.dev/install.sh | sh
+wingsuit demo
+```
+
+The same installer is mirrored at `https://raw.githubusercontent.com/0xadityaa/wingsuit/main/install.sh`. It verifies `SHA256SUMS` for prebuilt release tarballs and falls back to installing Blood v0.0.27 (SHA-256 verified) and building from source.
+
+Or build from source:
 
 ```sh
 # 1. Install Blood. The workspace pins v0.0.27.

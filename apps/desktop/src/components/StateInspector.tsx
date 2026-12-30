@@ -1,13 +1,44 @@
-import { useState } from 'react'
-import { ArrowRight, Check, MousePointer2, RotateCcw, ScanLine, UserRound } from 'lucide-react'
+import { Segments } from './Segments'
+import { useEffect, useState } from 'react'
+import {
+  ArrowRight,
+  Pause,
+  Play,
+  Check,
+  MousePointer2,
+  RotateCcw,
+  ScanLine,
+  UserRound,
+} from 'lucide-react'
 
 const states = [
-  ['Ready', 'Act', 'Wingsuit locates the Save button and checks the action before clicking.', 'blue'],
-  ['Failed', 'Retry', 'The click changed nothing. Wingsuit rejects “done” and tries again.', 'amber'],
-  ['Confirmed', 'Finish', 'The contact appeared in the list. Wingsuit can now accept “done”.', 'green'],
+  ['Ready', 'Try it', 'Wingsuit finds Save and checks that it’s safe to click.', 'blue'],
+  ['Failed', 'Retry', 'The contact didn’t appear. Wingsuit tries Save again.', 'amber'],
+  ['Confirmed', 'Reset', 'The contact is in the list. Wingsuit marks the task complete.', 'green'],
 ]
 export function StateInspector() {
   const [index, set] = useState(0)
+  const [playing, play] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  useEffect(() => {
+    const motion = matchMedia('(prefers-reduced-motion: reduce)')
+    const stop = () => {
+      if (motion.matches) play(false)
+    }
+    motion.addEventListener('change', stop)
+    return () => motion.removeEventListener('change', stop)
+  }, [])
+  useEffect(() => {
+    if (!playing) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !document.querySelector('.inspector [role=radiogroup]:focus-within'))
+        set((i) => (i + 1) % states.length)
+    }, 4200)
+    return () => clearInterval(timer)
+  }, [playing])
+  function choose(i: number) {
+    play(false)
+    set(i)
+  }
   const [, action, copy, color] = states[index]
   return (
     <section className="inspector panel">
@@ -27,10 +58,10 @@ export function StateInspector() {
             </div>
             <span className="save">{index === 2 ? <Check /> : 'Save'}</span>
           </div>
-          <div key={index} className="pointer">
+          <div className="pointer">
             <i />
             <MousePointer2 size={32} fill="currentColor" />
-            <code>{['click 8', 'Δ = 0', 'Δ ≠ 0'][index]}</code>
+            <code>{['Click', 'Retry', 'Saved'][index]}</code>
           </div>
         </div>
       </div>
@@ -40,19 +71,33 @@ export function StateInspector() {
             <ScanLine />
             Verification inspector
           </h2>
-          <small className="eyebrow">DEMO</small>
+          <button
+            className="demo"
+            aria-label={playing ? 'Pause demo' : 'Play demo'}
+            onClick={() => play(!playing)}
+          >
+            {playing ? <Pause /> : <Play />} Demo
+          </button>
         </div>
-        <div className="segments">
-          {states.map(([name, , , t], i) => (
-            <button key={name} className={t} aria-pressed={index === i} onClick={() => set(i)}>
-              <i className="dot" />
-              {name}
-            </button>
-          ))}
-        </div>
+        <Segments
+          label="Verification example"
+          value={index}
+          onChange={choose}
+          options={states.map(([label, , , className], value) => ({
+            value,
+            label,
+            className,
+            content: (
+              <>
+                <i className="dot" />
+                {label}
+              </>
+            ),
+          }))}
+        />
         <div className="row">
-          <p aria-live="polite">{copy}</p>
-          <button className="link" onClick={() => set((index + 1) % 3)}>
+          <p aria-live={playing ? 'off' : 'polite'}>{copy}</p>
+          <button className="link" onClick={() => choose((index + 1) % 3)}>
             {action}
             {index === 1 ? <RotateCcw /> : <ArrowRight />}
           </button>

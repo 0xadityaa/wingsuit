@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -14,17 +14,22 @@ import {
   Terminal,
 } from 'lucide-react'
 import { call, exportDoctorReport, preview, query } from '../lib/tauri'
+import { useInitialLoad } from '../components/LoadState'
 import type { Session } from '../lib/session'
 
 type Finding = { name: string; status: string; text: string; fix?: string }
 function useChecks(s: Session) {
   const [data, set] = useState<Finding[]>([])
-  const [loading, busy] = useState(false)
+  const [loading, busy] = useState(true)
+  const [failed, fail] = useState(false)
   async function refresh() {
     busy(true)
+    fail(false)
     try {
       set(JSON.parse(await query('doctor', '--json')).checks)
     } catch (e) {
+      fail(true)
+      set([])
       s.fail(e)
     } finally {
       busy(false)
@@ -33,7 +38,19 @@ function useChecks(s: Session) {
   useEffect(() => {
     refresh()
   }, [])
-  return { data, find: (name: string) => data.find((d) => d.name === name), refresh, loading }
+  const warning = failed && (
+    <p role="alert" className="amber">
+      Checks couldn’t finish. Check the Wingsuit installation and scan again.
+    </p>
+  )
+  return {
+    data,
+    warning,
+    failed,
+    find: (name: string) => data.find((d) => d.name === name),
+    refresh,
+    loading,
+  }
 }
 const permissions = [
   ['accessibility', 'Accessibility', Eye, 'Read controls and perform actions'],
@@ -42,14 +59,14 @@ const permissions = [
   ['microphone', 'Microphone', Mic, 'Optional for voice commands'],
 ] as const
 export function Doctor({ s }: { s: Session }) {
-  const { data, refresh, find, loading } = useChecks(s)
+  const { data, refresh, find, loading, failed, warning } = useChecks(s)
   const [saved, setSaved] = useState('')
   const [saving, setSaving] = useState(false)
   async function exportReport() {
     setSaving(true)
     setSaved('')
     try {
-      setSaved(await exportDoctorReport(data))
+      setSaved((await exportDoctorReport(data)) || 'wingsuit-doctor.json')
     } catch (e) {
       s.fail(e)
     } finally {
@@ -62,10 +79,11 @@ export function Doctor({ s }: { s: Session }) {
         <h2>macOS permissions</h2>
         <button disabled={loading} onClick={refresh}>
           <RotateCcw />
-          Recheck
+          {loading ? 'Checking…' : 'Recheck'}
         </button>
       </div>
-      <section className="panel">
+      {warning}
+      <section className="panel permissions" aria-busy={loading}>
         {permissions.map(([pane, label, Icon, copy]) => {
           const status = find(pane.replaceAll('-', '_'))?.status
           const granted = status === 'ok'
@@ -76,10 +94,22 @@ export function Doctor({ s }: { s: Session }) {
                 <strong>{label}</strong>
                 <p>{copy}</p>
               </div>
-              <span className={'pill ' + (granted ? 'green' : 'amber')}>
-                {granted ? 'Granted' : status || preview ? 'Not granted' : 'Unknown'}
+              <span
+                className={'pill ' + (loading || failed ? 'neutral' : granted ? 'green' : 'amber')}
+              >
+                {granted && !loading && <Check />}
+                {loading
+                  ? 'Checking…'
+                  : failed
+                    ? 'Unknown'
+                    : granted
+                      ? 'Granted'
+                      : status || preview
+                        ? 'Not granted'
+                        : 'Unknown'}
               </span>
               <button
+                aria-label={(preview ? 'Simulate change' : 'System Settings') + ' for ' + label}
                 disabled={loading}
                 onClick={() =>
                   call('open_macos_settings', { pane })
@@ -107,14 +137,18 @@ export function Doctor({ s }: { s: Session }) {
           .filter((d) => d.status === 'fail')
           .map((d) => (
             <p className="amber" key={d.name}>
-              {d.name} · {d.fix}
+              {d.name} · {d.fix || 'Check the settings and try again.'}
             </p>
           ))}
         <button disabled={loading || saving || !data.length} onClick={exportReport}>
           <Download />
-          {saving ? 'Saving…' : 'Export Redacted Report'}
+          {saving ? 'Saving…' : 'Export redacted report'}
         </button>
-        {saved && <p role="status">Saved to {saved}</p>}
+        {saved && (
+          <p role="status">
+            {preview ? 'Downloaded' : 'Saved to'} {saved}
+          </p>
+        )}
       </section>
     </>
   )
@@ -143,39 +177,47 @@ function address(url: string) {
   }
 }
 export function Models({ s }: { s: Session }) {
-  const { find, refresh, loading } = useChecks(s)
-  const [form, set] = useState<Config>(preview ? localConfig : { model: '', decider: '', base_url: '' })
+  const { find, refresh, loading, failed, warning } = useChecks(s)
+  const [form, set] = useState<Config>(
+    preview ? localConfig : { model: '', decider: '', base_url: '' },
+  )
   const [saved, mark] = useState(false)
   const keys = Object.keys(form) as (keyof Config)[]
-  useEffect(() => {
-    if (!preview)
-      Promise.all(keys.map((k) => query('config', 'get', k)))
-        .then(([model, decider, base_url]) => set({ model, decider, base_url }))
-        .catch(s.fail)
-  }, [])
+  const urlInput = useRef<HTMLInputElement>(null)
+  const [saving, setSaving] = useState(false)
+  const pending = useInitialLoad('model settings', async () => {
+    const [model, decider, base_url] = await Promise.all(keys.map((k) => query('config', 'get', k)))
+    set({ model, decider, base_url })
+  })
+  if (pending) return pending
   function edit(patch: Partial<Config>) {
     mark(false)
     set({ ...form, ...patch })
   }
   async function save() {
+    if (!safe) return urlInput.current?.focus()
+    setSaving(true)
     try {
       if (preview) Object.assign(localConfig, form)
       else for (const k of keys) await query('config', 'set', k, form[k])
       mark(true)
     } catch (e) {
       s.fail(e)
+    } finally {
+      setSaving(false)
     }
   }
   const safe = address(form.base_url)
   return (
     <>
       <div className="row between">
-        <h2>Local discovery</h2>
+        <h2>Local model servers</h2>
         <button disabled={loading} onClick={refresh}>
           <RotateCcw />
           {loading ? 'Scanning…' : 'Rescan'}
         </button>
       </div>
+      {warning}
       <div className="servers">
         {servers.map(([id, name, port]) => {
           const check = find('server.' + id),
@@ -184,7 +226,8 @@ export function Models({ s }: { s: Session }) {
           return (
             <button
               className="panel"
-              disabled={!online}
+              disabled={!online || saving || loading}
+              aria-pressed={online && form.base_url === 'http://127.0.0.1:' + port + '/v1'}
               key={id}
               onClick={() =>
                 edit({
@@ -201,7 +244,8 @@ export function Models({ s }: { s: Session }) {
               </span>
               <strong>{name}</strong>
               <code>
-                :{port} · {online ? 'Available' : loading ? 'Scanning' : 'Offline'}
+                :{port} ·{' '}
+                {loading ? 'Scanning…' : failed ? 'Unknown' : online ? 'Available' : 'Offline'}
               </code>
               {online && <small>{check.text}</small>}
             </button>
@@ -219,13 +263,13 @@ export function Models({ s }: { s: Session }) {
             return (
               <button
                 key={cli}
-                disabled={!ok}
+                disabled={!ok || saving || loading}
                 onClick={() =>
                   edit({ model: cli + '-cli:' + ['haiku', 'gpt-6-luna', 'auto'][i], base_url: '' })
                 }
               >
                 <i className={'dot ' + (ok ? 'green' : 'neutral')} />
-                {cli}-cli
+                {cli}-cli{!ok && !loading && (failed ? ' · Unknown' : ' · Unavailable')}
               </button>
             )
           })}
@@ -239,8 +283,13 @@ export function Models({ s }: { s: Session }) {
         <div className="fields">
           {keys.map((key, i) => (
             <label key={key}>
-              {['Active model', 'Decider', 'Base URL · --base-url'][i]}
+              {['Active model', 'Safety decider', 'Base URL'][i]}
               <input
+                ref={key === 'base_url' ? urlInput : undefined}
+                aria-invalid={key === 'base_url' && !safe}
+                aria-describedby={key === 'base_url' && !safe ? 'url-error' : undefined}
+                disabled={saving}
+                spellCheck={false}
                 value={form[key]}
                 placeholder="Default"
                 onChange={(e) => edit({ [key]: e.target.value })}
@@ -249,12 +298,20 @@ export function Models({ s }: { s: Session }) {
           ))}
         </div>
         <div className="row between wrap">
-          <span className={'pill ' + (safe ? 'green' : 'red')}>
-            <Lock />
-            {safe || 'Use loopback or HTTPS without credentials'}
-          </span>
-          <button disabled={!safe} className="primary" onClick={save}>
-            {saved ? (
+          {safe ? (
+            <span className="pill green">
+              <Lock />
+              {safe === 'Loopback' ? 'Local address' : safe}
+            </span>
+          ) : (
+            <p role="alert" id="url-error" className="red">
+              Use localhost or HTTPS. Remove credentials, query strings and fragments.
+            </p>
+          )}
+          <button disabled={saving} className="primary" onClick={save}>
+            {saving ? (
+              'Saving…'
+            ) : saved ? (
               <>
                 <Check />
                 Saved
@@ -265,8 +322,8 @@ export function Models({ s }: { s: Session }) {
           </button>
         </div>
         <p>
-          Keep keys in environment variables. Restart the daemon to apply changes. Environment overrides
-          may take precedence.
+          Restart the daemon to apply changes. Environment variables can override these settings.
+          Keep API keys there.
         </p>
       </section>
     </>

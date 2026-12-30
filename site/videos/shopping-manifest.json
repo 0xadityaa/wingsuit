@@ -1,0 +1,85 @@
+{
+  "generated_by": "headless capture harness",
+  "binary": {
+    "name": "wingsuit",
+    "version": "0.2.0",
+    "sha256_prefix": "cae0049c"
+  },
+  "videos": [
+    {
+      "file": "shopping-apple.mp4",
+      "title": "Apple 15-inch MacBook Air in Midnight: starting price",
+      "route": "bing.com → search → apple.com (new tab) → MacBook Air → Buy → 15-inch → Midnight",
+      "model": "claude-cli:haiku",
+      "task": "Search Bing for the Apple 15-inch MacBook Air in Midnight starting price, open the official Apple result, then verify and report the exact starting price of the 15-inch MacBook Air and the Midnight finish as displayed on that Apple page.",
+      "answer": "On Apple's official MacBook Air page, the 15-inch MacBook Air in Midnight starts at $1,499.00 (Buy from $1499, or $124.91/mo. for 12 months). The Midnight finish is shown as selected on the configurator page.",
+      "elapsed_ms": 51774,
+      "turns": 22,
+      "actions": 19,
+      "input_tokens": 655163,
+      "cached_tokens": 540007,
+      "output_tokens": 3187,
+      "cost_usd": 0.028089520000000007,
+      "width": 1280,
+      "height": 720,
+      "fps": 30.0,
+      "duration_s": 14.0,
+      "bytes": 1042645,
+      "sha256": "e8b6fc19d5dfb4582076eb76c9dcbb4571fd518f2314517d3eceb21c87787012",
+      "codec": "h264",
+      "pix_fmt": "yuv420p",
+      "audio": false,
+      "outcome": "done",
+      "source": "model",
+      "approvals": 2,
+      "approvals_detail": [
+        {
+          "action": "click 581: \"Buy MacBook Air\" (buy)",
+          "approved": true
+        },
+        {
+          "action": "click 828: \"15-inch Footnote 1 Buy from $1499 or $124.91/mo. per month for 12 mo.months Footnote # Lease from From $28.99/mo.per month for 36 mo.months with Apple\" (buy)",
+          "approved": true
+        }
+      ],
+      "final_url": "https://www.apple.com/shop/buy-mac/macbook-air/15-inch-midnight-m5-chip-10-core-cpu-10-core-gpu-16gb-memory-512gb-storage",
+      "final_page_title": "Buy MacBook Air, 15-inch, M5 Chip, 10-core CPU, 10-core GPU, Midnight, 16GB memory, 512GB storage - Apple",
+      "search_url": "https://www.bing.com/search?q=Apple+15-inch+MacBook+Air+Midnight+starting+price",
+      "recorded_at": "2026-12-30T21:55:04+00:00",
+      "note": "Real run of dist/wingsuit 0.2.0 (sha256 cae0049c…) with --cdp, --no-recipe, --events-json and --trace against headless Chrome 159 with a throwaway profile. Frames are the real Page.startScreencast frames of the tab in front (the Bing tab, then the tab the result opened). Each stretch between two agent actions is sped up to 0.35–1.5 s, so the video is shorter than elapsed_ms; the last frame is held 2.6 s with a small badge that restates the agent's answer. Telemetry is copied from the run's own trace summary. No click coordinates were logged (clicks were by element number), so no click ring is drawn. The two approvals were Wingsuit's own confirm prompts for the navigation links 'Buy MacBook Air' and the '15-inch' size option; the harness allowed them. Apple's own 'Choose another country or region' strip shows briefly on the first Apple pages. Prices are apple.com US dollars."
+    },
+    {
+      "file": "shopping-ikea.mp4",
+      "title": "Playdate handheld console: price and dimensions",
+      "route": "bing.com → search → play.date (new tab) → Shop → teenage.engineering/store/playdate",
+      "model": "codex-cli:gpt-6.1-terra",
+      "task": "Search Bing for the Playdate handheld console price, open the official Playdate result, then verify and report the price and the dimensions displayed on that official page.",
+      "answer": "The official Playdate store page lists the price as 199 USD and the dimensions as 76 × 74 × 9 mm.",
+      "elapsed_ms": 58639,
+      "turns": 8,
+      "actions": 9,
+      "input_tokens": 164952,
+      "cached_tokens": 111232,
+      "output_tokens": 111,
+      "cost_usd": 0.0,
+      "width": 1280,
+      "height": 720,
+      "fps": 30.0,
+      "duration_s": 13.0,
+      "bytes": 868108,
+      "sha256": "74bd06e3bc5991fcf3296abc51558507fa452731cf1b74b83d38536daff4c035",
+      "codec": "h264",
+      "pix_fmt": "yuv420p",
+      "audio": false,
+      "outcome": "done",
+      "source": "model",
+      "approvals": 0,
+      "approvals_detail": [],
+      "final_url": "https://teenage.engineering/store/playdate",
+      "final_page_title": "buy playdate - teenage engineering",
+      "search_url": "https://www.bing.com/search?q=Playdate+handheld+console+price",
+      "recorded_at": "2026-12-30T21:59:25+00:00",
+      "note": "Real run of dist/wingsuit 0.2.0 (sha256 cae0049c…) with --cdp, --no-recipe, --events-json and --trace against headless Chrome 159 with a throwaway profile. Frames are the real Page.startScreencast frames of the tab in front (the Bing tab, then the tab the result opened). Each stretch between two agent actions is sped up to 0.35–1.5 s, so the video is shorter than elapsed_ms; the last frame is held 2.6 s with a small badge that restates the agent's answer. Telemetry is copied from the run's own trace summary. SUBSTITUTION: the file name says IKEA, but the page is not IKEA. ikea.com showed a cookie consent dialog over the page in headless Chrome (both /us/en and /ca/en), so the IKEA RELATERA task was not recorded. A first substitute task (teenage engineering OP-1 field) ended without an answer because Bing returned unrelated results, and is not used. This run searches Bing for the Playdate console, opens the official play.date result, follows its Shop link to the official store page and reports the price and dimensions shown there. The click ring at 108,232 is the real logged coordinate of the click on the Bing result. cost_usd is 0.0 exactly as the trace reported it for the Codex CLI run."
+    }
+  ]
+}
