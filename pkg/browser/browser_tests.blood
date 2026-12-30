@@ -46,6 +46,66 @@ test "CDP key normalization" {
     assert (try normalize_key("invalid")) is .Err(_)
 }
 
+priv fn assert_key(name: str, key: str, vk: u64) fails { core.WingsuitError } {
+    let k = normalize_key(name)?
+    assert k.key==key && k.vk==vk
+}
+
+test "CDP punctuation and function keys" {
+    assert_key("period",".",190u64)?
+    assert_key("dot",".",190u64)?
+    assert_key(".",".",190u64)?
+    assert_key("comma",",",188u64)?
+    assert_key(",",",",188u64)?
+    assert_key("slash","/",191u64)?
+    assert_key("/","/",191u64)?
+    assert_key("backslash","\\",220u64)?
+    assert_key("\\","\\",220u64)?
+    assert_key("minus","-",189u64)?
+    assert_key("dash","-",189u64)?
+    assert_key("-","-",189u64)?
+    assert_key("equal","=",187u64)?
+    assert_key("equals","=",187u64)?
+    assert_key("=","=",187u64)?
+    assert_key("plus","+",187u64)?
+    assert_key("+","+",187u64)?
+    assert_key("semicolon",";",186u64)?
+    assert_key(";",";",186u64)?
+    assert_key("colon",":",186u64)?
+    assert_key(":",":",186u64)?
+    assert_key("quote","'",222u64)?
+    assert_key("apostrophe","'",222u64)?
+    assert_key("'","'",222u64)?
+    assert_key("bracketleft","[",219u64)?
+    assert_key("[","[",219u64)?
+    assert_key("bracketright","]",221u64)?
+    assert_key("]","]",221u64)?
+    assert_key("backquote","`",192u64)?
+    assert_key("grave","`",192u64)?
+    assert_key("`","`",192u64)?
+    assert_key("f1","F1",112u64)?
+    assert_key("f2","F2",113u64)?
+    assert_key("f3","F3",114u64)?
+    assert_key("f4","F4",115u64)?
+    assert_key("f5","F5",116u64)?
+    assert_key("f6","F6",117u64)?
+    assert_key("f7","F7",118u64)?
+    assert_key("f8","F8",119u64)?
+    assert_key("f9","F9",120u64)?
+    assert_key("f10","F10",121u64)?
+    assert_key("f11","F11",122u64)?
+    assert_key("f12","F12",123u64)?
+    assert (try normalize_key("f13")) is .Err(_)
+}
+
+test "snapshot infers short labels for unnamed form controls" {
+    let js = snapshot_js()
+    assert js.contains("if(!label&&e.matches('input,textarea,select'))")
+    assert js.contains("e.previousElementSibling?.innerText||e.closest('td,th')?.previousElementSibling?.innerText")
+    assert js.contains("e.parentElement?.childNodes")
+    assert js.contains("if(hint&&hint.length<=80)label=hint")
+}
+
 priv fn post_stub(path: str, body: str) -> http.StubRoute {
     http.StubRoute.text(.Post,.Exact { path:path.clone() },200u16,body)
 }
