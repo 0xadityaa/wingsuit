@@ -172,13 +172,15 @@ priv layer Deadline(end_ms: u64): core.InterruptSvc needs { std.sys.Clock } {
 }
 
 priv fn planned_run(spec: str, prompt: str, cfg: core.PilotConfig, saved: Option<core.Recipe>) -> core.RunResult
-    needs { core.Environment, core.InterruptSvc, std.sys.Clock, std.sys.Env, std.sys.Process, http.Client } fails { core.WingsuitError } {
+    needs { core.Environment, core.InterruptSvc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } fails { core.WingsuitError } {
     let .Some((provider,model)) = models.parse_model_spec(spec) else { fail core.WingsuitError.new("Expected provider:model") }
     provide { core.SysClock, core.NoDecider, core.AutoApproveOverlay, core.NullAudit } {
         if provider == "claude-cli" {
             provide { models.ClaudeCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
         } else if provider == "codex-cli" {
             provide { models.CodexCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+        } else if provider == "opencode-cli" {
+            provide { models.OpenCodeCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
         } else {
             let .Some(p) = models.lookup_provider(provider) else { fail core.WingsuitError.new("Unknown provider $provider") }
             let key = if p.key_env is .Some(name) { env_value(name) } else { "" }

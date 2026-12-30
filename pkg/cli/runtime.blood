@@ -89,21 +89,15 @@ pub fn ready_audit(data: DataDir) needs { std.sys.Fs, std.sys.Stdio } fails { co
 }
 
 /// `background` runs ignore the person's own typing, which is not aimed at the agent's app.
-pub fn pilot_config(planner: PlannerSpec, platform: core.Platform, background: bool) -> core.PilotConfig {
+pub fn pilot_config(_planner: PlannerSpec, platform: core.Platform, background: bool) -> core.PilotConfig {
     let cfg = core.PilotConfig { platform }
-    // The Codex CLI takes text only and fails on a screenshot.
-    if planner is .CodexCli(_) { cfg.image_policy = .Never }
     if background { cfg.human_quiet_ms = 0u64 }
     cfg
 }
 
-pub fn run_config(args: RunArgs, planner: PlannerSpec, platform: core.Platform) -> core.PilotConfig fails { core.WingsuitError } {
+pub fn run_config(args: RunArgs, planner: PlannerSpec, platform: core.Platform) -> core.PilotConfig {
     let cfg = pilot_config(planner, platform, args.body.background)
-    if planner is .CodexCli(_) {
-        if args.image == .Always { fail core.WingsuitError.new("codex-cli takes text only, so it cannot be sent screenshots") }
-    } else {
-        cfg.image_policy = args.image
-    }
+    cfg.image_policy = args.image
     cfg.max_actions_per_turn = args.batch ?? cfg.max_actions_per_turn
     cfg.max_turns = args.max_turns ?? cfg.max_turns
     cfg
@@ -156,7 +150,7 @@ needs {
     core.Environment, core.Planner, core.InterruptSvc, core.OverlaySvc, core.ClockSvc, http.Client,
     std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
-    let cfg = run_config(args, session.planner, platform)?
+    let cfg = run_config(args, session.planner, platform)
     let recipes_path = if args.use_recipe { session.data.recipes_path() } else { "" }
     let run = provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } {
         print_note("planner: ${core.Planner.name()}   safety model: ${core.Decider.name()}")
@@ -477,6 +471,7 @@ needs {
         },
         .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { do_planned(job, platform)? },
         .CodexCli(model) => provide { models.CodexCliPlanner(model) } { do_planned(job, platform)? },
+        .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { do_planned(job, platform)? },
         .Unavailable(reason) => provide { NoPlanner(reason) } { do_planned(job, platform)? },
     }
 }

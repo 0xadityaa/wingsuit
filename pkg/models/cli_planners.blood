@@ -288,19 +288,175 @@ pub fn parse_codex_cli_line(line: str) -> (Option<core.PlanChunk>, bool) fails {
     (.None, false)
 }
 
-/// Text-only transcript on stdin. No prompt data is passed via argv.
-pub layer CodexCliPlanner(model: str): core.Planner needs { std.sys.Process } {
+priv fn write_temp_jpeg(jpeg: [u8]) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    let (pid, seed) = std.sys.Fs.temp_seed("ws-img")
+    let path = "/tmp/ws-img-$pid-$seed.jpg"
+    if (try std.sys.Fs.write(path, jpeg.to_vec())) is .Err(_) {
+        fail core.WingsuitError.new("failed to write temporary screenshot")
+    }
+    path
+}
+
+/// Parse one stdout JSON line from `opencode run -m <model> --format json --archived`.
+pub fn parse_opencode_cli_line(line: str) -> (Option<core.PlanChunk>, bool) fails { core.WingsuitError } {
+    let opt: Option<std.json.Value> = try std.json.Value.parse(line)
+    let .Some(root) = opt else { return (.None, false) }
+    let kind = json_get_str(root, "type") ?? ""
+    if kind == "text" {
+        if json_get_obj(root, "part") is .Some(part) {
+            if json_get_str(part, "text") is .Some(t) {
+                if !t.is_empty() { return (.Some(.Text(t)), false) }
+            }
+        }
+        return (.None, false)
+    }
+    if kind == "step_finish" {
+        if json_get_obj(root, "part") is .Some(part) {
+            let cost = json_get_f64(part, "cost") ?? 0.0
+            let input = 0u64
+            let output = 0u64
+            let cached = 0u64
+            let written = 0u64
+            if json_get_obj(part, "tokens") is .Some(tok) {
+                let raw_in = json_get_u64(tok, "input") ?? 0u64
+                let raw_out = json_get_u64(tok, "output") ?? 0u64
+                let reasoning = json_get_u64(tok, "reasoning") ?? 0u64
+                if json_get_obj(tok, "cache") is .Some(cache) {
+                    cached = json_get_u64(cache, "read") ?? 0u64
+                    written = json_get_u64(cache, "write") ?? 0u64
+                }
+                input = raw_in + cached + written
+                output = raw_out + reasoning
+            }
+            return (.Some(.Usage(core.Usage { input, cached_input: cached, cache_write: written, output, cost_usd: cost })), true)
+        }
+        return (.None, true)
+    }
+    if kind == "error" {
+        let error = json_get_obj(root, "error") ?? root.clone()
+        let detail = json_get_str(error, "message") ?? (json_get_str(root, "message") ?? "turn failed")
+        fail core.WingsuitError.new("opencode-cli: $detail")
+    }
+    (.None, false)
+}
+
+/// OpenCode CLI planner (supports Gemini, Grok, and other configured OpenCode models with images).
+pub layer OpenCodeCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    fn name() -> str { "opencode-cli/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        if messages.is_empty() { return }
+        let prog = "opencode"
+        if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+            let local_bin = "$home/.opencode/bin/opencode"
+            if (try std.sys.Fs.exists(local_bin)) is .Ok(true) { prog = local_bin }
+        }
+        let args: Vec<str> = ["run", "-m", model.clone(), "--format", "json", "--archived"]
+        let prompt = system.clone()
+        let latest_img: Option<Vec<u8>> = .None
+        for m in messages {
+            if m.image_jpeg is .Some(jpeg) { latest_img = .Some(jpeg.clone()) }
+            prompt.push(if m.role == .User { "\nUser: " } else { "\nAssistant: " })
+            prompt.push(m.text)
+        }
+        let temp_img: Option<str> = match latest_img {
+            .Some(jpeg) => {
+                let path = write_temp_jpeg(jpeg.view_of())?
+                args.push("-f")
+                args.push(path.clone())
+                .Some(path)
+            },
+            .None => .None,
+        }
+        defer {
+            if temp_img is .Some(path) {
+                let _ = try std.sys.Fs.remove(path)
+            }
+        }
+        stream_opencode(prog, args, prompt, on_chunk)?
+    }
+}
+
+priv fn stream_opencode(program: str, args: Vec<str>, payload: str, on_chunk: core.PlanChunk -> bool)
+needs { std.sys.Process } fails { core.WingsuitError } {
+    let deadline = std.perf.now_ns() + CLI_TURN_NS
+    let active_deadline = deadline
+    let child = spawn_cli(cli_command(program, args))?
+    defer child.abort()
+    if !send_cli(mut child, "opencode", payload, deadline)? { fail core.WingsuitError.new("failed to write prompt to opencode CLI") }
+    child.close_stdin()
+    let pending = std.bytes.Bytes.new()
+    let saw_text = false
+    let stopped = false
+    loop {
+        let line_opt = if stopped {
+            match try next_cli_line(mut child, mut pending, "opencode", active_deadline) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            next_cli_line(mut child, mut pending, "opencode", active_deadline)?
+        }
+        let .Some(line) = line_opt else { break }
+        let parsed = if stopped {
+            match try parse_opencode_cli_line(line) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            parse_opencode_cli_line(line)?
+        }
+        let (chunk, done) = parsed
+        if chunk is .Some(ch) {
+            match ch {
+                .Text(_) => {
+                    if !stopped {
+                        saw_text = true
+                        if !on_chunk(ch) {
+                            stopped = true
+                            active_deadline = std.num.min(deadline, std.perf.now_ns() + 3_000_000_000u64)
+                        }
+                    }
+                },
+                .Usage(_) => {
+                    let _ = on_chunk(ch)
+                },
+            }
+        }
+        if done { return }
+    }
+    if !stopped && !saw_text { fail core.WingsuitError.new("opencode CLI ended before turn completion") }
+}
+
+/// Codex CLI planner with stdin transcript and optional latest screenshot via `-i`.
+pub layer CodexCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Fs } {
     fn name() -> str { "codex-cli/$model" }
     fn warm(_system: str) {}
     fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
         if messages.is_empty() { return }
-        let args: Vec<str> = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", model.clone(), "-"]
+        let args: Vec<str> = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", model.clone()]
         let prompt = system.clone()
+        let latest_img: Option<Vec<u8>> = .None
         for m in messages {
-            if m.image_jpeg is .Some(_) { fail core.WingsuitError.new("codex-cli stdin requires text-only messages") }
+            if m.image_jpeg is .Some(jpeg) { latest_img = .Some(jpeg.clone()) }
             prompt.push(if m.role == .User { "\nUser: " } else { "\nAssistant: " })
             prompt.push(m.text)
         }
+        let temp_img: Option<str> = match latest_img {
+            .Some(jpeg) => {
+                let path = write_temp_jpeg(jpeg.view_of())?
+                args.push("-i")
+                args.push(path.clone())
+                .Some(path)
+            },
+            .None => .None,
+        }
+        defer {
+            if temp_img is .Some(path) {
+                let _ = try std.sys.Fs.remove(path)
+            }
+        }
+        args.push("-")
         stream_codex(args, prompt, on_chunk)?
     }
 }
@@ -308,17 +464,48 @@ pub layer CodexCliPlanner(model: str): core.Planner needs { std.sys.Process } {
 priv fn stream_codex(args: Vec<str>, payload: str, on_chunk: core.PlanChunk -> bool)
 needs { std.sys.Process } fails { core.WingsuitError } {
     let deadline = std.perf.now_ns() + CLI_TURN_NS
+    let active_deadline = deadline
     let child = spawn_cli(cli_command("codex", args))?
     defer child.abort()
     if !send_cli(mut child, "codex", payload, deadline)? { fail core.WingsuitError.new("failed to write prompt to codex CLI") }
     child.close_stdin()
     let pending = std.bytes.Bytes.new()
-    while next_cli_line(mut child, mut pending, "codex", deadline)? is .Some(line) {
-        let (chunk, done) = parse_codex_cli_line(line)?
-        if chunk is .Some(ch) { if !on_chunk(ch) { return } }
+    let stopped = false
+    loop {
+        let line_opt = if stopped {
+            match try next_cli_line(mut child, mut pending, "codex", active_deadline) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            next_cli_line(mut child, mut pending, "codex", active_deadline)?
+        }
+        let .Some(line) = line_opt else { break }
+        let parsed = if stopped {
+            match try parse_codex_cli_line(line) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            parse_codex_cli_line(line)?
+        }
+        let (chunk, done) = parsed
+        if chunk is .Some(ch) {
+            match ch {
+                .Text(_) => {
+                    if !stopped && !on_chunk(ch) {
+                        stopped = true
+                        active_deadline = std.num.min(deadline, std.perf.now_ns() + 3_000_000_000u64)
+                    }
+                },
+                .Usage(_) => {
+                    let _ = on_chunk(ch)
+                },
+            }
+        }
         if done { return }
     }
-    fail core.WingsuitError.new("codex CLI ended before turn completion")
+    if !stopped { fail core.WingsuitError.new("codex CLI ended before turn completion") }
 }
 
 priv fn spawn_cli(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { core.WingsuitError } {

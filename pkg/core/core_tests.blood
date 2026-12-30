@@ -496,3 +496,26 @@ test "the planner is warmed before the first screen read" {
     assert rig.calls[0] == "warm"
     assert rig.calls.len() >= 3u64 && rig.calls[1] == "observe"
 }
+
+priv layer TrailingUsagePlanner: Planner {
+    fn name() -> str { "trailing-usage" }
+    fn warm(_system: str) {}
+    fn stream(_system: str, _messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
+        let _ = on_chunk(.Text("done \"ok\"\n"))
+        let _ = on_chunk(.Usage(Usage { input: 1400u64, cached_input: 1000u64, output: 12u64, cost_usd: 0.002 }))
+    }
+}
+
+test "run_pilot records usage emitted after done stops the turn" {
+    let run = provide {
+        RigMem(RigState { screen: screen_of("App", []), replies: [] }),
+        RigEnv, TrailingUsagePlanner, RigInterrupt, RigOverlay, RigClock, RigAudit, NoDecider,
+    } {
+        run_pilot("finish", PilotConfig { use_instant: false }, .None, mut RepeatState.new())
+    }
+    assert run.outcome == .Done("ok")
+    assert run.trace.usage.input == 1400u64
+    assert run.trace.usage.cached_input == 1000u64
+    assert run.trace.usage.output == 12u64
+    assert run.trace.usage.cost_usd > 0.0019 && run.trace.usage.cost_usd < 0.0021
+}

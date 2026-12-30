@@ -105,11 +105,11 @@ test "the body and its supervisor follow the options and the computer" {
     assert plan_refusal(web, .Linux, true).contains("macOS")
 }
 
-test "a planner that takes only text is never sent a screenshot" {
+test "run config preserves image policy and batch settings across CLI planners" {
     let codex = PlannerSpec.CodexCli("m")
-    assert run_config(RunArgs { task: "t" }, codex, .Mac)?.image_policy == .Never
-    assert (try run_config(RunArgs { task: "t", image: .Always }, codex, .Mac)) is .Err(_)
-    let cfg = run_config(RunArgs { task: "t", image: .Always, batch: .Some(2u64) }, .ClaudeCli("haiku"), .Mac)?
+    assert run_config(RunArgs { task: "t" }, codex, .Mac).image_policy == .Auto
+    assert run_config(RunArgs { task: "t", image: .Always }, codex, .Mac).image_policy == .Always
+    let cfg = run_config(RunArgs { task: "t", image: .Always, batch: .Some(2u64) }, .ClaudeCli("haiku"), .Mac)
     assert cfg.image_policy == .Always && cfg.max_actions_per_turn == 2u64
     assert pilot_config(codex, .Mac, true).human_quiet_ms == 0u64
 }
@@ -120,6 +120,7 @@ test "planner specs resolve from names and keys" {
     provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "sk-a"), ("GROQ_API_KEY", "gk")])?), std.sys.SystemFs } {
         assert resolve_planner("claude-cli:haiku")?.name() == "claude-cli/haiku"
         assert resolve_planner("codex-cli:m")?.name() == "codex-cli/m"
+        assert resolve_planner("opencode-cli:opencode-go/grok-4.7")?.name() == "opencode-cli/opencode-go/grok-4.7"
         assert resolve_planner("groq:llama")?.name() == "groq/llama"
         // No CLI on PATH, so the key decides.
         let .Anthropic { api_key, .. } = resolve_planner("")? else { assert false; return }

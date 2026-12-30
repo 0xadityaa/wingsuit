@@ -27,6 +27,7 @@ test "provider spec parsing and cost math" {
     assert prov == "anthropic"
     assert model == "claude-haiku-5-5"
     assert lookup_provider("groq") is .Some(_)
+    assert lookup_provider("xai") is .Some(_)
     assert lookup_provider("ollama") is .Some(_)
 
     let price = ModelPrice { input: 1.0, cached_input: 0.1, cache_write: .Some(1.25), output: 5.0 }
@@ -70,6 +71,19 @@ test "codex JSON lines emit only agent messages and final usage" {
     assert usage is .Some(.Usage(core.Usage { input: 99u64, cached_input: 30u64, output: 8u64, .. }))
     assert (try parse_codex_cli_line("{\"type\":\"turn.failed\",\"error\":{\"message\":\"denied\"}}")) is .Err(_)
     assert (try parse_codex_cli_line("broken")) is .Err(_)
+}
+
+test "opencode JSON lines emit text, usage with cache/cost, and ignore non-JSON" {
+    let (ignored, done0) = parse_opencode_cli_line("starting session...")?
+    assert ignored is .None && !done0
+    let (txt, done1) = parse_opencode_cli_line("{\"type\":\"text\",\"part\":{\"text\":\"click 2\\n\"}}")?
+    assert txt is .Some(.Text("click 2\n")) && !done1
+    let (usage, done2) = parse_opencode_cli_line("{\"type\":\"step_finish\",\"part\":{\"cost\":0.012,\"tokens\":{\"input\":500,\"output\":9,\"reasoning\":4,\"cache\":{\"read\":100,\"write\":20}}}}")?
+    assert done2
+    let .Some(.Usage(u)) = usage else { assert false; return }
+    assert u.input == 620u64 && u.cached_input == 100u64 && u.cache_write == 20u64 && u.output == 13u64
+    assert u.cost_usd > 0.011 && u.cost_usd < 0.013
+    assert (try parse_opencode_cli_line("{\"type\":\"error\",\"error\":{\"message\":\"bad model\"}}")) is .Err(_)
 }
 
 test "realtime setup and media serialize for both providers" {

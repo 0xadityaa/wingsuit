@@ -758,13 +758,13 @@ pub fn run_pilot(
         let stop_turn = false
         let model_start = ClockSvc.now_ms()
         let stream_res = try Planner.stream(sys_prompt, messages.view_of()) { chunk =>
-            if stop_turn { return false }
             match chunk {
                 .Usage(u) => {
                     trace.add_usage(u)
-                    true
+                    !stop_turn
                 },
                 .Text(piece) => {
+                    if stop_turn { return false }
                     let lines = splitter.feed(piece)
                     for ln in lines {
                         if !cfg.stream_execution {
