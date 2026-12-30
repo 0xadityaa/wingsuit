@@ -92,3 +92,26 @@ test "Chromium snapshot with integer CSS coordinates and null properties" {
     assert o.has_canvas && o.elements[0].secure
     assert o.elements[0].frame.w==100.0
 }
+
+test "CDP rejects non-loopback websocket URLs and guards canvas and secrets before aria-hidden" {
+    assert is_loopback_ws_url("ws://127.0.0.1:9222/devtools/page/1")
+    assert is_loopback_ws_url("ws://localhost:9222/devtools/page/1")
+    assert is_loopback_ws_url("ws://[::1]:9222/devtools/page/1")
+    assert !is_loopback_ws_url("ws://evil.example:9222/page")
+    assert !is_loopback_ws_url("wss://127.0.0.1:9222/page")
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup } {
+        match try cdp_connect("ws://evil.example:9222/page") {
+            .Ok(conn) => { conn.abort(); assert false },
+            .Err(e) => assert e.message.contains("loopback"),
+        }
+    }
+    assert is_loopback_host("127.0.0.1:7820")
+    assert is_loopback_host("localhost:7820")
+    assert is_loopback_host("[::1]:7820")
+    assert !is_loopback_host("127.0.0.1.evil.example")
+    let js = snapshot_js()
+    let .Ok(canvas_pos) = try js.find("has_canvas=true") else { assert false; return }
+    let .Ok(secret_pos) = try js.find("autocomplete") else { assert false; return }
+    let .Ok(hidden_pos) = try js.find("aria-hidden=true") else { assert false; return }
+    assert canvas_pos < hidden_pos && secret_pos < hidden_pos
+}
