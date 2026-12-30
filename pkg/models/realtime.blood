@@ -22,6 +22,27 @@ pub enum RealtimeEvent {
     Interrupted,
     TurnComplete,
     Closed,
+    /// The model called a function. `args_json` is the argument object as JSON text; parse it before
+    /// use. OpenAI can report one call twice, so run it only when `RealtimeCallIds.accept` is true.
+    ToolCall { id: str, name: str, args_json: str },
+    /// What the person said. Gemini sends pieces to join; OpenAI sends the whole utterance.
+    InputTranscript(str),
+}
+
+/// Function calls already accepted in one session, so that none runs twice.
+pub struct RealtimeCallIds {
+    priv seen: Vec<str> = [],
+}
+
+pub fn RealtimeCallIds.new() -> RealtimeCallIds { RealtimeCallIds {} }
+
+/// Whether this is the first time `id` is seen. A call without an ID cannot be told apart, so it is
+/// always accepted.
+pub fn RealtimeCallIds.accept(mut ids: RealtimeCallIds, id: str) -> bool {
+    if id.is_empty() { return true }
+    if ids.seen.contains(id) { return false }
+    ids.seen.push(id.clone())
+    true
 }
 
 /// Gemini model names may include the models/ prefix. OpenAI selects the model in the dial URL.
@@ -32,6 +53,68 @@ pub fn realtime_setup(provider: RealtimeProvider, model: str, instructions: str)
     }
     let name = if model.starts_with("models/") { std.json.encode(model) } else { std.json.encode("models/$model") }
     "{\"setup\":{\"model\":$name,\"generationConfig\":{\"responseModalities\":[\"AUDIO\"]},\"systemInstruction\":{\"parts\":[{\"text\":$prompt}]}}}"
+}
+
+priv const ACT_DESCRIPTION: str = "Carry out one or more actions on the screen."
+priv const ACT_LINES: str = "Action lines, one per line, in the format given in the instructions."
+/// Transcribes the person's audio beside the voice model.
+priv const OPENAI_TRANSCRIBE_MODEL: str = "gpt-transcribe"
+
+/// Like `realtime_setup`, with an `act(lines: string)` function and input transcription. With
+/// `text_only` the model answers in text and never speaks. Gemini's native-audio models refuse
+/// text-only sessions, so give those a model that supports the TEXT modality.
+pub fn realtime_setup_with_tools(provider: RealtimeProvider, model: str, instructions: str, text_only: bool) -> str {
+    let prompt = std.json.encode(instructions)
+    let about = std.json.encode(ACT_DESCRIPTION)
+    let lines = std.json.encode(ACT_LINES)
+    if provider is .OpenAI {
+        let modality = if text_only { "text" } else { "audio" }
+        let tool = "{\"type\":\"function\",\"name\":\"act\",\"description\":$about,\"parameters\":{\"type\":\"object\",\"properties\":{\"lines\":{\"type\":\"string\",\"description\":$lines}},\"required\":[\"lines\"]}}"
+        let input = "{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000},\"transcription\":{\"model\":\"$OPENAI_TRANSCRIBE_MODEL\"}}"
+        return "{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"instructions\":$prompt,\"output_modalities\":[\"$modality\"],\"audio\":{\"input\":$input},\"tools\":[$tool],\"tool_choice\":\"auto\"}}"
+    }
+    let modality = if text_only { "TEXT" } else { "AUDIO" }
+    let name = if model.starts_with("models/") { std.json.encode(model) } else { std.json.encode("models/$model") }
+    let tool = "{\"name\":\"act\",\"description\":$about,\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"lines\":{\"type\":\"STRING\",\"description\":$lines}},\"required\":[\"lines\"]}}"
+    "{\"setup\":{\"model\":$name,\"generationConfig\":{\"responseModalities\":[\"$modality\"]},\"systemInstruction\":{\"parts\":[{\"text\":$prompt}]},\"tools\":[{\"functionDeclarations\":[$tool]}],\"inputAudioTranscription\":{}}}"
+}
+
+/// Answer one `.ToolCall`. Gemini then carries on by itself; OpenAI waits for `realtime_response_create`.
+pub fn realtime_tool_result(provider: RealtimeProvider, call_id: str, name: str, result_text: str) -> str {
+    let id = std.json.encode(call_id)
+    let result = std.json.encode(result_text)
+    if provider is .OpenAI {
+        return "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"function_call_output\",\"call_id\":$id,\"output\":$result}}"
+    }
+    let called = std.json.encode(name)
+    "{\"toolResponse\":{\"functionResponses\":[{\"id\":$id,\"name\":$called,\"response\":{\"result\":$result}}]}}"
+}
+
+/// OpenAI only: ask for the next response, once every tool result has been sent.
+pub fn realtime_response_create() -> str { "{\"type\":\"response.create\"}" }
+
+priv fn push_sample_i16(mut out: Vec<u8>, sample: f32) {
+    // A NaN sample becomes silence.
+    let safe = if sample == sample { std.f32.clamp(sample, -1.0, 1.0) } else { 0.0f32 }
+    let scaled = std.f32.round(safe * 32767.0).to_i32()
+    let bits = if scaled < 0i32 { scaled + 65536i32 } else { scaled }
+    out.push_u16_le(bits.to_u16())
+}
+
+/// Turn 16 kHz microphone samples into the 24 kHz PCM16 little-endian mono that OpenAI expects.
+/// Every two samples become three by linear interpolation. The last one is held, so send chunks
+/// with an even number of samples to keep the length exact.
+pub fn resample_16k_to_24k_pcm16(pcm16k: [f32]) -> Vec<u8> {
+    let count = pcm16k.len() * 3u64 / 2u64
+    let out: Vec<u8> = Vec.with_capacity(count * 2u64)
+    for i in 0..count {
+        let at = i * 2u64 / 3u64
+        let part = (i * 2u64 % 3u64).to_f32() / 3.0
+        let a = pcm16k[at]
+        let b = if at + 1u64 < pcm16k.len() { pcm16k[at + 1u64] } else { a }
+        push_sample_i16(mut out, a + (b - a) * part)
+    }
+    out
 }
 
 /// PCM16 little-endian mono, 16 kHz Gemini or 24 kHz OpenAI.
@@ -55,6 +138,18 @@ priv fn decode_audio(data: str) -> RealtimeEvent fails { core.WingsuitError } {
     .Audio(move pcm)
 }
 
+/// A call in the shape OpenAI uses for both of its events. `.None` without a name.
+priv fn openai_tool_call(v: std.json.Value) -> Option<RealtimeEvent> {
+    let .Some(name) = json_get_str(v, "name") else { return .None }
+    let args = json_get_str(v, "arguments") ?? "{}"
+    .Some(.ToolCall { id: json_get_str(v, "call_id") ?? "", name, args_json: args })
+}
+
+priv fn is_json_object(text: str) -> bool {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    match parsed { .Some(v) => v.is_object(), .None => false }
+}
+
 /// Preserve every Gemini part and the turn boundary in wire order.
 pub fn parse_realtime_message(payload: str) -> Vec<RealtimeEvent> fails { core.WingsuitError } {
     let opt: Option<std.json.Value> = try std.json.Value.parse(payload)
@@ -71,6 +166,21 @@ pub fn parse_realtime_message(payload: str) -> Vec<RealtimeEvent> fails { core.W
     if kind == "response.output_text.delta" || kind == "response.output_audio_transcript.delta" || kind == "response.text.delta" {
         if json_get_str(root, "delta") is .Some(t) { out.push(.Text(t)) }
     }
+    // Also sent for a cancelled response, where the arguments may be cut short; those are dropped.
+    if kind == "response.function_call_arguments.done" && is_json_object(json_get_str(root, "arguments") ?? "") {
+        if openai_tool_call(root) is .Some(call) { out.push(call) }
+    }
+    if kind == "response.output_item.done" {
+        if json_get_obj(root, "item") is .Some(item) {
+            let whole = (json_get_str(item, "status") ?? "completed") == "completed"
+            if json_get_str(item, "type") == .Some("function_call") && whole {
+                if openai_tool_call(item) is .Some(call) { out.push(call) }
+            }
+        }
+    }
+    if kind == "conversation.item.input_audio_transcription.completed" {
+        if json_get_str(root, "transcript") is .Some(t) { if !t.is_empty() { out.push(.InputTranscript(t)) } }
+    }
     if kind == "response.done" {
         if json_get_obj(root, "response") is .Some(response) {
             let status = json_get_str(response, "status") ?? ""
@@ -81,6 +191,9 @@ pub fn parse_realtime_message(payload: str) -> Vec<RealtimeEvent> fails { core.W
     }
     if json_get_obj(root, "serverContent") is .Some(content) {
         if json_get_bool(content, "interrupted") == .Some(true) { out.push(.Interrupted) }
+        if json_get_obj(content, "inputTranscription") is .Some(said) {
+            if json_get_str(said, "text") is .Some(t) { if !t.is_empty() { out.push(.InputTranscript(t)) } }
+        }
         if json_get_obj(content, "modelTurn") is .Some(turn) {
             if json_get_arr(turn, "parts") is .Some(parts) {
                 for part in parts {
@@ -93,12 +206,27 @@ pub fn parse_realtime_message(payload: str) -> Vec<RealtimeEvent> fails { core.W
         }
         if json_get_bool(content, "turnComplete") == .Some(true) { out.push(.TurnComplete) }
     }
+    if json_get_obj(root, "toolCall") is .Some(call) {
+        for f in json_get_arr(call, "functionCalls") ?? [] {
+            let .Some(name) = json_get_str(f, "name") else { continue }
+            let args_json = match json_get_obj(f, "args") { .Some(args) => args.encode(), .None => "{}" }
+            out.push(.ToolCall { id: json_get_str(f, "id") ?? "", name, args_json })
+        }
+    }
     out
 }
 
 /// Connect and send setup. Wait for Ready before sending media via conn.send_text.
 /// Use an absolute Clock deadline for reads/writes and consume the connection with close or abort.
 pub fn realtime_connect(provider: RealtimeProvider, model: str, api_key: str, instructions: str) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { http.WsConnError } {
+    realtime_connect_with_setup(provider, model, api_key, realtime_setup(provider, model, instructions))?
+}
+
+/// `realtime_connect` with your own first message, such as one from `realtime_setup_with_tools`.
+/// `model` must match it: OpenAI takes the model from the URL and Gemini takes it from `setup_json`.
+pub fn realtime_connect_with_setup(provider: RealtimeProvider, model: str, api_key: str, setup_json: str) -> http.WsConn
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { http.WsConnError } {
     let headers: Vec<(str, str)> = []
@@ -110,8 +238,7 @@ pub fn realtime_connect(provider: RealtimeProvider, model: str, api_key: str, in
         "wss://api.openai.com/v1/realtime?model=$model"
     }
     let conn = http.WsConn.connect(url, headers.view_of(), .None, http.WsDialConfig {})?
-    let setup = realtime_setup(provider, model, instructions)
-    if (try conn.send_text(setup, http.read_deadline(std.sys.Clock.now(), 10_000u64))) is .Err(e) {
+    if (try conn.send_text(setup_json, http.read_deadline(std.sys.Clock.now(), 10_000u64))) is .Err(e) {
         conn.abort()
         fail e
     }

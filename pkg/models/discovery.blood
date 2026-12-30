@@ -1,0 +1,94 @@
+/// Finds model servers on this machine, and compares addresses before an API key is sent to one.
+namespace models
+
+/// One local server that was looked for.
+@derive(std.Eq, std.Show, std.Json)
+pub struct LocalServerInfo {
+    /// Provider ID, as in `known_providers`.
+    pub id: str,
+    /// OpenAI-compatible base URL, ready to use as `--base-url`.
+    pub url: str,
+    /// It answered with a model list. Another program on the same port does not count.
+    pub reachable: bool,
+    pub models: Vec<str> = [],
+}
+
+/// Long enough for a server on this machine, short enough to try all three.
+priv const PROBE_TIMEOUT_MS: u64 = 300u64
+
+/// `key` of every object in the array `list`; `.None` when the text has no such array.
+priv fn names_in(json: str, list: str, key: str) -> Option<Vec<str>> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(json)
+    let .Some(root) = parsed else { return .None }
+    let .Some(items) = json_get_arr(root, list) else { return .None }
+    let out: Vec<str> = []
+    for item in items {
+        if json_get_str(item, key) is .Some(name) { if !name.is_empty() { out.push(name) } }
+    }
+    .Some(out)
+}
+
+/// Model names in an Ollama `/api/tags` reply. Empty when it is not one.
+pub fn parse_ollama_tags(json: str) -> Vec<str> { names_in(json, "models", "name") ?? [] }
+
+/// Model IDs in an OpenAI-style `/v1/models` reply. Empty when it is not one.
+pub fn parse_openai_models(json: str) -> Vec<str> { names_in(json, "data", "id") ?? [] }
+
+/// The reply body, or `.None` for any failure at all.
+priv fn probe(url: str) -> Option<str> needs { http.Client } {
+    let req = http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: PROBE_TIMEOUT_MS, headers_ms: PROBE_TIMEOUT_MS,
+            idle_ms: PROBE_TIMEOUT_MS, total_ms: PROBE_TIMEOUT_MS,
+        })
+        .with_max_response_bytes(4u64 * 1024u64 * 1024u64)
+    let .Ok(resp) = try http.Client.execute(req) else { return .None }
+    if resp.status < 200u16 || resp.status >= 300u16 { return .None }
+    .Some(std.text.from_utf8_lossy(resp.body.view_of()))
+}
+
+/// Look for Ollama, LM Studio and llama.cpp on their usual ports, one after another. Always returns
+/// all three, and one that is not running is simply not `reachable`.
+///
+/// IMPORTANT: provide an `http.Client` that may reach this machine. `http.Client.Host` refuses plain
+/// HTTP and private addresses, so with it every server looks unreachable. Use
+/// `http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })`, around
+/// this call only.
+pub fn probe_local_servers() -> Vec<LocalServerInfo> needs { http.Client } {
+    let out: Vec<LocalServerInfo> = []
+    for (id, origin, path, list, key) in [
+        ("ollama", "http://127.0.0.1:11434", "/api/tags", "models", "name"),
+        ("lmstudio", "http://127.0.0.1:1234", "/v1/models", "data", "id"),
+        ("llamacpp", "http://127.0.0.1:8080", "/v1/models", "data", "id"),
+    ] {
+        let found: Option<Vec<str>> = match probe("$origin$path") {
+            .Some(body) => names_in(body, list, key),
+            .None => .None,
+        }
+        let reachable = found is .Some(_)
+        out.push(LocalServerInfo { id: id.clone(), url: "$origin/v1", reachable, models: found ?? [] })
+    }
+    out
+}
+
+/// Lower-case host of an `http` or `https` URL, without the port. Empty when the URL is not valid,
+/// including one that carries a user name: `https://api.openai.com@evil.example` is not OpenAI.
+pub fn url_host(url: str) -> str {
+    let .Ok(u) = try http.parse_url(url.trim()) else { return "" }
+    std.text.ascii_lower_str(u.host)
+}
+
+/// Whether both URLs name the same host. The port and scheme are not compared, so check for `https`
+/// too before sending a key. Never true for a URL that is not valid.
+pub fn is_same_host(url_a: str, url_b: str) -> bool {
+    let host = url_host(url_a)
+    !host.is_empty() && host == url_host(url_b)
+}
+
+/// Whether the URL can only mean this machine: `localhost`, `127.0.0.0/8`, or `::1`.
+pub fn is_loopback_url(url: str) -> bool {
+    let host = url_host(url)
+    if host == "localhost" || host == "::1" || host == "[::1]" { return true }
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(host) else { return false }
+    ip.octets()[0] == 127u8
+}

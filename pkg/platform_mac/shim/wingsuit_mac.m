@@ -476,7 +476,7 @@ static CGRect ws_ax_frame(AXUIElementRef element) {
     return frame;
 }
 
-static WSSnapshot *ws_read_app(pid_t pid) {
+static WSSnapshot *ws_read_app(pid_t pid, NSDictionary *target) {
     NSRunningApplication *running = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     WSSnapshot *snap = [WSSnapshot new];
     snap.pid = pid;
@@ -488,6 +488,21 @@ static WSSnapshot *ws_read_app(pid_t pid) {
     if (!window) {
         id windows = ws_ax_copy(appRef, kAXWindowsAttribute);
         if ([windows isKindOfClass:NSArray.class]) window = [windows firstObject];
+    }
+    if (target) {
+        CGRect bounds;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)target[(id)kCGWindowBounds], &bounds)) return nil;
+        window = nil;
+        id windows = ws_ax_copy(appRef, kAXWindowsAttribute);
+        if (![windows isKindOfClass:NSArray.class]) return nil;
+        for (id item in windows) {
+            if (!ws_is_element(item)) continue;
+            CGRect f = ws_ax_frame((__bridge AXUIElementRef)item);
+            if (!CGRectEqualToRect(CGRectIntegral(f), CGRectIntegral(bounds))) continue;
+            if (window) return nil; // ambiguous AX match
+            window = item;
+        }
+        if (!window) return nil;
     }
     if (ws_is_element(window)) {
         AXUIElementRef ref = (__bridge AXUIElementRef)window;
@@ -591,10 +606,22 @@ static id ws_slot(int32_t slot, WSRecord **record, pid_t *pid) {
 }
 
 int32_t ws_mac_ax_snapshot(int32_t target_pid, char *out_json, int32_t cap) {
+    return ws_mac_ax_snapshot_window(target_pid, 0, out_json, cap);
+}
+
+int32_t ws_mac_ax_snapshot_window(int32_t target_pid, int32_t window_id, char *out_json, int32_t cap) {
     @autoreleasepool {
         if (!out_json || cap <= 0) return WS_ERR_ARG;
         if (!AXIsProcessTrusted()) return WS_ERR_PERMISSION;
         if (ws_mac_screen_locked()) return WS_ERR_LOCKED;
+        NSDictionary *target = nil;
+        if (window_id) {
+            NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)window_id));
+            target = rows.firstObject;
+            pid_t owner = [target[(id)kCGWindowOwnerPID] intValue];
+            if (!owner || (target_pid && owner != target_pid)) return WS_ERR_NOT_FOUND;
+            target_pid = owner;
+        }
         pid_t pid = target_pid > 0 ? target_pid : ws_mac_frontmost_pid();
         if (pid <= 0 || kill(pid, 0) != 0) return WS_ERR_NOT_FOUND;
         static NSMutableSet *prepared;
@@ -610,11 +637,12 @@ int32_t ws_mac_ax_snapshot(int32_t target_pid, char *out_json, int32_t cap) {
             AXUIElementSetAttributeValue((__bridge AXUIElementRef)app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
             AXUIElementSetAttributeValue((__bridge AXUIElementRef)app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
         }
-        WSSnapshot *snap = ws_read_app(pid);
+        WSSnapshot *snap = ws_read_app(pid, target);
         for (int tries = 0; first && !snap.records.count && tries < 6; tries++) {
             ws_pause(150);
-            snap = ws_read_app(pid);
+            snap = ws_read_app(pid, target);
         }
+        if (!snap) return WS_ERR_NOT_FOUND;
         int32_t written = ws_snapshot_write(snap, out_json, cap);
         if (written > 0) @synchronized(ws_slots_lock()) { g_snapshot = snap; }
         return written;
@@ -1487,9 +1515,9 @@ static SCContentFilter *ws_display_filter(SCShareableContent *content, SCDisplay
     return [[SCContentFilter alloc] initWithDisplay:display excludingApplications:own exceptingWindows:@[]];
 }
 
-static SCDisplay *ws_pick_display(SCShareableContent *content) {
-    for (SCDisplay *display in content.displays) if (display.displayID == CGMainDisplayID()) return display;
-    return nil; // points are relative to the main display, so another one would mislead
+static SCDisplay *ws_pick_display(SCShareableContent *content, CGDirectDisplayID selected) {
+    for (SCDisplay *display in content.displays) if (display.displayID == selected) return display;
+    return nil;
 }
 
 static void ws_stop_stream(SCStream *stream, double seconds) {
@@ -1498,12 +1526,27 @@ static void ws_stop_stream(SCStream *stream, double seconds) {
 }
 
 int32_t ws_mac_screen_start(int32_t max_long_edge) {
+    return ws_mac_screen_start_display(max_long_edge, 0);
+}
+
+void ws_mac_screen_origin(double *x, double *y) {
+    WSScreen *screen = ws_screen();
+    CGPoint p = screen ? CGDisplayBounds(screen.display).origin : CGPointZero;
+    if (x) *x = p.x;
+    if (y) *y = p.y;
+}
+
+int32_t ws_mac_screen_start_display(int32_t max_long_edge, int32_t display_index) {
     @autoreleasepool {
-        if (ws_screen()) return WS_OK;
+        CGDirectDisplayID ids[64];
+        uint32_t count = 0;
+        if (CGGetActiveDisplayList(64, ids, &count) != kCGErrorSuccess || (uint32_t)display_index >= count) return WS_ERR_NOT_FOUND;
+        if (ws_screen().display == ids[display_index]) return WS_OK;
+        if (ws_screen()) ws_mac_screen_stop();
         if (!CGPreflightScreenCaptureAccess()) return WS_ERR_PERMISSION;
         SCShareableContent *content = ws_shareable(5);
         if (!content) return WS_ERR_TIMEOUT;
-        SCDisplay *display = ws_pick_display(content);
+        SCDisplay *display = ws_pick_display(content, ids[display_index]);
         if (!display) return WS_ERR_NOT_FOUND;
         double edge = max_long_edge > 0 ? MIN(MAX(max_long_edge, 320), 4096) : 1280;
         double factor = MIN(1.0, edge / MAX(display.width, display.height));
@@ -1554,6 +1597,10 @@ int32_t ws_mac_screen_change_count(void) { @autoreleasepool { return ws_screen()
 void ws_mac_screen_focus(double x, double y, double w, double h) {
     @autoreleasepool {
         BOOL valid = ws_point_ok(x, y) && ws_point_ok(w, h) && w > 0 && h > 0;
+        double ox, oy;
+        ws_mac_screen_origin(&ox, &oy);
+        x -= ox;
+        y -= oy;
         @synchronized(WSScreen.class) { g_focus = valid ? CGRectMake(x, y, w, h) : CGRectZero; }
     }
 }
@@ -1593,10 +1640,10 @@ int32_t ws_mac_screen_capture_rgba(uint8_t *out, int32_t cap, int32_t *out_w, in
     }
 }
 
-int32_t ws_mac_window_capture_rgba(int32_t pid, double *x, double *y, double *w, double *h, int32_t max_long_edge,
+static int32_t ws_capture_window(int32_t pid, int32_t window_id, double *x, double *y, double *w, double *h, int32_t max_long_edge,
                                    uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h) {
     @autoreleasepool {
-        if (!x || !y || !w || !h || !out_w || !out_h || pid <= 0) return WS_ERR_ARG;
+        if (!x || !y || !w || !h || !out_w || !out_h || (pid <= 0 && window_id <= 0)) return WS_ERR_ARG;
         *out_w = *out_h = 0;
         if (!CGPreflightScreenCaptureAccess()) return WS_ERR_PERMISSION;
         SCShareableContent *content = ws_shareable(3);
@@ -1606,7 +1653,8 @@ int32_t ws_mac_window_capture_rgba(int32_t pid, double *x, double *y, double *w,
         double bestDistance = INFINITY;
         for (SCWindow *window in content.windows) {
             CGRect f = window.frame;
-            if (window.owningApplication.processID != pid || f.size.width < 2 || f.size.height < 2) continue;
+            if (window_id && window.windowID == (CGWindowID)window_id) { best = window; break; }
+            if (window_id || window.owningApplication.processID != pid || f.size.width < 2 || f.size.height < 2) continue;
             double distance = fabs(f.origin.x - *x) + fabs(f.origin.y - *y) + fabs(f.size.width - *w) + fabs(f.size.height - *h);
             if (distance < bestDistance) { best = window; bestDistance = distance; }
         }
@@ -1799,6 +1847,7 @@ static NSAttributedString *ws_caption_layout(NSString *caption, NSSize screen, N
 
 @interface WSCanvas : NSView
 @property NSPoint ring;
+@property NSRect spotlight;
 @property BOOL hasRing;
 @property int64_t ringId;
 @property NSString *ringLabel, *caption;
@@ -1808,7 +1857,7 @@ static NSAttributedString *ws_caption_layout(NSString *caption, NSSize screen, N
 - (void)drawRect:(NSRect)dirty {
     NSColor *accent = [NSColor colorWithCalibratedRed:0.13 green:0.72 blue:0.86 alpha:1];
     if (self.hasRing) {
-        NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(self.ring.x - 18, self.ring.y - 18, 36, 36)];
+        NSBezierPath *path = !NSIsEmptyRect(self.spotlight) ? [NSBezierPath bezierPathWithRect:self.spotlight] : [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(self.ring.x - 18, self.ring.y - 18, 36, 36)];
         path.lineWidth = 3;
         [accent setStroke];
         [path stroke];
@@ -1831,6 +1880,8 @@ static NSAttributedString *ws_caption_layout(NSString *caption, NSSize screen, N
     NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName : [NSFont systemFontOfSize:size weight:NSFontWeightMedium], NSForegroundColorAttributeName : NSColor.whiteColor }];
     NSSize measured = string.size;
+    left = MAX(0, MIN(left, self.bounds.size.width - measured.width - 20));
+    y = MAX(0, MIN(y, self.bounds.size.height - measured.height - 10));
     NSRect rect = NSMakeRect(left, y, measured.width + 20, measured.height + 10);
     [[NSColor colorWithCalibratedWhite:0.08 alpha:0.88] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:rect.size.height / 2 yRadius:rect.size.height / 2] fill];
@@ -1844,7 +1895,7 @@ static void ws_screen_refresh_filter(void) {
     if (!screen) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         SCShareableContent *content = ws_shareable(3);
-        SCDisplay *display = ws_pick_display(content);
+        SCDisplay *display = ws_pick_display(content, screen.display);
         if (display) [screen.stream updateContentFilter:ws_display_filter(content, display) completionHandler:^(__unused NSError *error) {}];
     });
 }
@@ -1885,17 +1936,29 @@ void ws_mac_overlay_show(void) {
 }
 
 void ws_mac_overlay_ping(double x, double y, const char *label) {
+    ws_mac_overlay_spotlight(x, y, 0, 0, label, 700);
+}
+
+void ws_mac_overlay_spotlight(double x, double y, double w, double h, const char *label, int32_t duration_ms) {
     if (!ws_point_ok(x, y)) return;
     NSString *text = ws_string(label) ?: @"";
     ws_on_main(^{
         if (!g_panel) return;
         WSCanvas *canvas = (WSCanvas *)g_panel.contentView;
-        canvas.ring = NSMakePoint(x, canvas.bounds.size.height - y);
+        NSPoint global = NSMakePoint(x, NSMaxY(NSScreen.screens.firstObject.frame) - y);
+        for (NSScreen *screen in NSScreen.screens) {
+            if (NSPointInRect(global, screen.frame)) {
+                if (!NSEqualRects(g_panel.frame, screen.frame)) [g_panel setFrame:screen.frame display:NO];
+                break;
+            }
+        }
+        canvas.ring = [g_panel convertPointFromScreen:global];
+        canvas.spotlight = w > 0 && h > 0 ? NSMakeRect(canvas.ring.x, canvas.ring.y - h, w, h) : NSZeroRect;
         canvas.ringLabel = text;
         canvas.hasRing = YES;
         int64_t mine = ++canvas.ringId;
         ws_redraw();
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)MAX(duration_ms, 0) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             if (canvas.ringId != mine) return;
             canvas.hasRing = NO;
             ws_redraw();
@@ -2235,4 +2298,77 @@ int32_t ws_mac_selftest(void) {
         if (!failed) failed = ws_selftest_busy_screen();
         return failed;
     }
+}
+
+int32_t ws_mac_window_capture_rgba(int32_t pid, double *x, double *y, double *w, double *h, int32_t max_long_edge,
+                                   uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h) {
+    return ws_capture_window(pid, 0, x, y, w, h, max_long_edge, out, cap, out_w, out_h);
+}
+
+int32_t ws_mac_window_capture_id_rgba(int32_t window_id, double *x, double *y, double *w, double *h, int32_t max_long_edge,
+                                   uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h) {
+    return ws_capture_window(0, window_id, x, y, w, h, max_long_edge, out, cap, out_w, out_h);
+}
+
+int32_t ws_mac_list_windows(char *out_json, int32_t cap) {
+    @autoreleasepool {
+        if (!out_json || cap <= 0) return WS_ERR_ARG;
+        NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+            kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        CGDirectDisplayID ids[64];
+        uint32_t count = 0;
+        CGGetActiveDisplayList(64, ids, &count);
+        pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+        NSMutableArray *windows = [NSMutableArray array];
+        for (NSDictionary *row in rows) {
+            if ([row[(id)kCGWindowLayer] intValue] != 0) continue;
+            CGRect frame;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(id)kCGWindowBounds], &frame) ||
+                CGRectIsEmpty(frame)) continue;
+            pid_t pid = [row[(id)kCGWindowOwnerPID] intValue];
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            uint32_t display = 0;
+            double area = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                CGRect part = CGRectIntersection(frame, CGDisplayBounds(ids[i]));
+                double overlap = part.size.width * part.size.height;
+                if (overlap > area) { area = overlap; display = i; }
+            }
+            [windows addObject:@{@"app":app.localizedName ?: row[(id)kCGWindowOwnerName] ?: @"",
+                @"bundle_id":app.bundleIdentifier ?: @"", @"pid":@(pid), @"window_id":row[(id)kCGWindowNumber],
+                @"title":row[(id)kCGWindowName] ?: @"", @"display":@(display),
+                @"x":@(frame.origin.x), @"y":@(frame.origin.y), @"w":@(frame.size.width), @"h":@(frame.size.height),
+                @"frontmost":@(pid == front)}];
+            if (pid == front) front = -1;
+        }
+        NSData *data = [NSJSONSerialization dataWithJSONObject:windows options:0 error:nil];
+        if (!data || data.length >= (NSUInteger)cap) return WS_ERR_BUFFER;
+        memcpy(out_json, data.bytes, data.length);
+        out_json[data.length] = 0;
+        return (int32_t)data.length;
+    }
+}
+
+int32_t ws_mac_clipboard_read(char *out, int32_t cap) {
+    @autoreleasepool {
+        return ws_write([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @"", out, cap);
+    }
+}
+
+static AVSpeechSynthesizer *g_speech;
+void ws_mac_tts_speak(const char *utf8) {
+    @autoreleasepool {
+        NSString *text = ws_string(utf8);
+        if (!text.length) return;
+        @synchronized(AVSpeechSynthesizer.class) {
+            if (!g_speech) g_speech = [AVSpeechSynthesizer new];
+            [g_speech speakUtterance:[AVSpeechUtterance speechUtteranceWithString:text]];
+        }
+    }
+}
+int32_t ws_mac_tts_is_speaking(void) {
+    @synchronized(AVSpeechSynthesizer.class) { return g_speech.isSpeaking; }
+}
+void ws_mac_tts_stop(void) {
+    @synchronized(AVSpeechSynthesizer.class) { [g_speech stopSpeakingAtBoundary:AVSpeechBoundaryImmediate]; }
 }

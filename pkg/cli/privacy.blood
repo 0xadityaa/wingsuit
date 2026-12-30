@@ -1,0 +1,166 @@
+/// `wingsuit privacy`: where text, pictures and sound go under the current settings, and what is kept
+/// on this computer.
+namespace cli
+
+/// Who gets what a planner is sent, or `.None` when there is no planner.
+priv fn planner_destination(spec: PlannerSpec) -> Option<str> {
+    match spec {
+        .Anthropic { base_url, .. } | .OpenAICompat { base_url, .. } => .Some(web_destination(base_url)),
+        .ClaudeCli(_) => .Some("the `claude` program, which sends it to Anthropic"),
+        .CodexCli(_) => .Some("the `codex` program, which sends it to OpenAI"),
+        .OpenCodeCli(_) => .Some("the `opencode` program, which sends it to the provider set up there"),
+        .AgyCli(_) => .Some("the `agy` program, which sends it to Google"),
+        .Unavailable(_) => .None,
+    }
+}
+
+priv fn web_destination(url: str) -> str {
+    if models.is_loopback_url(url) { "${models.url_host(url)}, a server on this computer" } else { models.url_host(url) }
+}
+
+/// What may leave this computer. Every setting is resolved the way a run would resolve it.
+pub fn describe_destinations(
+    planner: Result<PlannerSpec, core.WingsuitError>,
+    decider: Result<DeciderSpec, core.WingsuitError>,
+    asr: Result<AsrSpec, core.WingsuitError>,
+) -> str {
+    let out: Vec<str> = ["Sent while a task runs"]
+    let to: Option<str> = match planner { .Ok(spec) => planner_destination(spec), .Err(_) => .None }
+    match to {
+        .Some(who) => {
+            out.push("  Text: your task, the names and values of what is on screen, your tips for the app and attached text go to $who")
+            let blind = match planner { .Ok(.AgyCli(_)) => true, _ => false }
+            out.push(if blind { "  Screenshots: this model takes none" } else { "  Screenshots: go to the same place when text alone does not describe the screen; --image never stops them" })
+        },
+        .None => {
+            out.push("  Text: nowhere, because no model is set up")
+            out.push("  Screenshots: nowhere, because no model is set up")
+        },
+    }
+    out.push("  Password fields are blacked out and their values are never sent")
+    out.push(match decider {
+        .Ok(.RulesOnly) => "  Safety checks: made on this computer; there is no safety model",
+        .Ok(.Heuristic) => "  Safety checks: made on this computer",
+        .Ok(.Gemini { .. }) => "  Safety checks: an unclear step, your task and the screen around it go to generativelanguage.googleapis.com",
+        .Ok(.Jev { .. }) => "  Safety checks: an unclear step, your task and the screen around it go to api.typesafe.ai",
+        .Ok(.Classifier { base_url, .. }) => "  Safety checks: an unclear step, your task and the screen around it go to ${web_destination(base_url)}",
+        .Err(e) => "  Safety checks: not usable: ${e.message}",
+    })
+    out.push("  Saved recipes, workflows and commands wingsuit knows by itself need no planner")
+    out.push("")
+    out.push("Sent by `wingsuit listen` and `wingsuit transcribe`")
+    let names = "; `listen` adds names from the screen, so that they are spelled right"
+    out.push(match asr {
+        .Ok(.Whisper(cfg)) => "  Audio: what you say goes to ${web_destination(cfg.url)}$names",
+        .Ok(.Deepgram(cfg)) => "  Audio: what you say goes to ${web_destination(cfg.base_url)}",
+        .Ok(.Cli(_)) => "  Audio: stays on this computer",
+        .Err(_) => "  Audio: nowhere, because no speech engine is set up; --asr whisper-cli keeps it on this computer",
+    })
+    out.push("  Spoken replies are made by macOS on this computer")
+    std.text.join(out, "\n")
+}
+
+priv fn describe_size(bytes: u64) -> str { if bytes < 1024u64 { "$bytes bytes" } else { "$bytes bytes (${bytes / 1024u64} KB)" } }
+
+/// What wingsuit keeps, with sizes.
+pub fn describe_files(data: DataDir) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    let out: Vec<str> = ["Kept on this computer, in ${data.root}"]
+    for (path, what) in [
+        (data.audit_path(), "every action, in a chain that shows edits"), (data.recipes_path(), "tasks that replay without a model"),
+        (data.workflows_path(), "your workflows"), (data.config_path(), "your settings, tips and safety rules; never a key"),
+        (data.prices_path(), "your token prices"),
+    ] {
+        let size: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+        out.push("  $path: ${match size { .Some(s) => describe_size(s.len), .None => "none" }}  - $what")
+    }
+    for path in old_audit_logs(data)? {
+        let size: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+        if size is .Some(s) { out.push("  $path: ${describe_size(s.len)}  - audit log from wingsuit 0.1") }
+    }
+    out.push("  Delete with: wingsuit privacy purge --recipes | --audit | --workflows | --all")
+    std.text.join(out, "\n")
+}
+
+pub fn privacy_report(data: DataDir) -> str needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
+    let config = load_config(data.config_path())?
+    let planner = try resolve_planner("", saved_route(config))
+    let decider = try resolve_decider("", config.decider)
+    let asr = try resolve_asr(AsrArgs {}, config.lang)
+    "${hide_keys(describe_destinations(planner, decider, asr))}\n\n${describe_files(data)?}"
+}
+
+/// Logs that `prepare_audit` moved aside.
+priv fn old_audit_logs(data: DataDir) -> Vec<str> needs { std.sys.Fs } fails { core.WingsuitError } {
+    let out: Vec<str> = []
+    let listed = try std.sys.Fs.list(data.root)
+    match listed {
+        .Ok(entries) => for e in entries { if e.name.starts_with("audit.jsonl.v1-") { out.push(std.path.join(data.root, e.name)) } },
+        .Err(e) => if e.kind != .NotFound { fail io_failure("read", e) },
+    }
+    out
+}
+
+/// Replace the log with one that says it was emptied, so that an empty log never looks untouched and
+/// the chain still verifies. Returns whether there was anything to delete.
+pub fn purge_audit(data: DataDir, now_ms: u64) -> bool needs { std.sys.Fs } fails { core.WingsuitError } {
+    let path = data.audit_path()
+    let old = old_audit_logs(data)?
+    if old.is_empty() && read_size(path)? is .None { return false }
+    make_private_parent(path)?
+    let note = core.JournalEntry {
+        turn: 0u64, line: "audit_purged", app: "wingsuit", verdict: "allow", approved: .Some(true), result: "audit_purged", ok: true,
+        at_ms: now_ms, ms: 0u64, source: "privacy",
+    }
+    try {
+        // The lock every writer takes, so no action is added to a log that is being replaced.
+        std.sys.Fs.with_lock("$path.lock", .Exclusive) {
+            write_private_file(path, "${std.json.encode(core.make_audit_record(core.audit_genesis(), "wingsuit privacy purge", note))}\n")?
+        }?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail io_failure("lock", std.sys.IoError { kind, path: at }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
+    }
+    for aside in old { let _ = remove_file(aside)? }
+    true
+}
+
+priv fn read_size(path: str) -> Option<u64> needs { std.sys.Fs } fails { core.WingsuitError } {
+    match try std.sys.Fs.stat(path) {
+        .Ok(s) => .Some(s.len),
+        .Err(e) => if e.kind == .NotFound { .None } else { fail io_failure("read", e) },
+    }
+}
+
+/// Delete a file that is only changed under the lock at `lock`.
+priv fn purge_file(path: str, lock: str) -> bool needs { std.sys.Fs } fails { core.WingsuitError } {
+    if read_size(path)? is .None { return false }
+    try { std.sys.Fs.with_lock(lock, .Exclusive) { remove_file(path)? }? } catch {
+        std.sys.IoError { kind, path: at } => fail io_failure("lock", std.sys.IoError { kind, path: at }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
+    }
+}
+
+/// Carry out `wingsuit privacy purge`.
+pub fn run_purge(args: PrivacyArgs, data: DataDir) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { core.WingsuitError } {
+    let what: Vec<str> = []
+    if args.recipes { what.push("saved recipes") }
+    if args.workflows { what.push("workflows") }
+    if args.audit { what.push("the audit log") }
+    let named = std.text.join(what, ", ")
+    if !args.yes {
+        if !std.sys.Stdio.is_tty(0i32) { fail core.WingsuitError.new("this deletes $named for good; add --yes to go ahead") }
+        print_note("This deletes $named for good. Type y and Return to go ahead:")
+        if !read_yes() {
+            print_line("nothing was deleted")?
+            return 1u8
+        }
+    }
+    let lock = "${data.recipes_path()}.lock"
+    if args.recipes { print_line(if purge_file(data.recipes_path(), lock)? { "saved recipes deleted" } else { "there were no saved recipes" })? }
+    if args.workflows { print_line(if purge_file(data.workflows_path(), lock)? { "workflows deleted" } else { "there were no workflows" })? }
+    if args.audit {
+        let had = purge_audit(data, (std.time.wall_ns() / 1_000_000).to_u64())?
+        print_line(if had { "audit log deleted; a new one starts with a record of that" } else { "there was no audit log" })?
+    }
+    0u8
+}

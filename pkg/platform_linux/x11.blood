@@ -6,6 +6,7 @@ pub extern service LinuxShim {
     fn display_open(@ptr name: [u8]) -> i32 = "ws_linux_display_open"
     fn display_close() = "ws_linux_display_close"
     fn screen_size(mut w: i32, mut h: i32) -> i32 = "ws_linux_screen_size"
+    fn list_windows(@ptr mut buf: [u8], cap: i32) -> i32 = "ws_linux_list_windows"
     fn active_window(@ptr mut buf: [u8], cap: i32) -> i32 = "ws_linux_active_window"
     fn list_vault_rects(@ptr mut buf: [u8], cap: i32) -> i32 = "ws_linux_list_vault_rects"
     fn capture_rgba(@ptr mut buf: [u8], cap: i32, mut w: i32, mut h: i32) -> i32 = "ws_linux_capture_rgba"
@@ -82,4 +83,26 @@ pub service X11Backend {
     fn interrupted() -> bool
     fn input_changed() -> bool
     fn clear_interrupt()
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct LinuxWindowInfo {
+    pub window_id: u64,
+    pub wm_class: str = "",
+    pub title: str = "",
+    pub proc_name: str = "",
+    pub pid: u64 = 0u64,
+    pub frame: core.Rect = core.Rect.zero(),
+}
+
+pub fn parse_linux_windows_json(raw: str) -> Vec<LinuxWindowInfo> {
+    let parsed: Option<Vec<LinuxWindowInfo>> = try std.json.decode<Vec<LinuxWindowInfo>>(raw)
+    parsed ?? []
+}
+
+pub fn list_windows() -> Vec<LinuxWindowInfo> needs { LinuxShim } {
+    let buf = Vec.filled(1048576u64, 0u8)
+    let n = LinuxShim.list_windows(mut buf, 1048576i32)
+    if n <= 0i32 || n.to_u64() > buf.len() { return [] }
+    parse_linux_windows_json(std.text.from_utf8_lossy(buf[0..n.to_u64()]))
 }

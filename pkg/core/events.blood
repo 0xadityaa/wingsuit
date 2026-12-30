@@ -1,0 +1,40 @@
+/// `PilotEvent` as NDJSON, for programs that follow a run.
+namespace core
+
+/// A string as JSON that stays on one line whichever characters the reader breaks lines at.
+priv fn json_text(s: str) -> str {
+    std.json.encode(s).replace("\u{7f}", "\\u007f").replace("\u{85}", "\\u0085").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+/// JSON has no NaN or infinity.
+priv fn json_number(v: f64) -> str { if v - v == 0.0 { std.json.encode(v) } else { "0" } }
+
+/// One compact line: `{"v":1,"seq":4,"run":"r1","t_ms":120,"type":"result","text":"ok"}`, with no line
+/// break at the end. `v` changes only when a field changes its meaning or goes away.
+pub fn PilotEvent.to_json(ev: PilotEvent, seq: u64, run_id: str, t_ms: u64) -> str {
+    let body: str = match ev {
+        .Turn(n) => "\"turn\",\"turn\":$n",
+        .Observed { elements, image, ms } => "\"observed\",\"elements\":$elements,\"image\":$image,\"ms\":$ms",
+        .Note(text) => "\"note\",\"text\":${json_text(text)}",
+        .ActionLine(line) => "\"action_line\",\"line\":${json_text(line)}",
+        .Result(text) => "\"result\",\"text\":${json_text(text)}",
+        .Confirm { line, reason } => "\"confirm\",\"line\":${json_text(line)},\"reason\":${json_text(reason)}",
+        .Blocked { line, reason } => "\"blocked\",\"line\":${json_text(line)},\"reason\":${json_text(reason)}",
+        .Paused => "\"paused\"",
+        .Resumed => "\"resumed\"",
+        .Said(text) => "\"said\",\"text\":${json_text(text)}",
+        .InstantMatched(task) => "\"instant_matched\",\"task\":${json_text(task)}",
+        .RecipeMatched(steps) => "\"recipe_matched\",\"steps\":$steps",
+        .StallDetected(turns) => "\"stall_detected\",\"turns\":$turns",
+        .Pointed { x, y, w, h, label } => {
+            "\"pointed\",\"x\":${json_number(x)},\"y\":${json_number(y)},\"w\":${json_number(w)},\"h\":${json_number(h)},\"label\":${json_text(label)}"
+        },
+        .DryRun { line, verdict, reason } => {
+            "\"dry_run\",\"line\":${json_text(line)},\"verdict\":${json_text(verdict)},\"reason\":${json_text(reason)}"
+        },
+        .Usage(u) => {
+            "\"usage\",\"input\":${u.input},\"cached_input\":${u.cached_input},\"cache_write\":${u.cache_write},\"output\":${u.output},\"cost_usd\":${json_number(u.cost_usd)}"
+        },
+    }
+    "{\"v\":1,\"seq\":$seq,\"run\":${json_text(run_id)},\"t_ms\":$t_ms,\"type\":$body}"
+}

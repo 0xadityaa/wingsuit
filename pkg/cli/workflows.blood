@@ -1,0 +1,161 @@
+/// Named workflows in `workflows.json`: saved recipes whose values can be filled in for each run.
+namespace cli
+
+/// A workflow file from somewhere else larger than this is refused.
+priv const MAX_WORKFLOW_FILE: u64 = 1_048_576u64
+
+/// Every saved workflow. A file that cannot be understood is an error, so it is never overwritten.
+pub fn load_workflows(path: str) -> Vec<core.Workflow> needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(content) = read_optional(path)? else { return [] }
+    let parsed: Option<Vec<core.Workflow>> = try std.json.decode<Vec<core.Workflow>>(content)
+    let .Some(all) = parsed else { fail core.WingsuitError.new("$path is damaged; `wingsuit privacy purge --workflows` starts over") }
+    all
+}
+
+/// Names are typed on the command line and in a chat, so they are plain words.
+priv fn check_workflow_name(name: str) fails { core.WingsuitError } {
+    let fits = !name.is_empty() && name.len() <= 64u64 && !name.starts_with("-")
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.') { fits = false }
+    }
+    if !fits { fail core.WingsuitError.new("a workflow name has up to 64 letters, digits, dots, - and _, with no spaces") }
+}
+
+priv fn workflow_named(all: [core.Workflow], name: str) -> Option<core.Workflow> {
+    for wf in all { if std.text.eq_ignore_ascii_case(wf.name, name) { return .Some(wf.clone()) } }
+    .None
+}
+
+pub fn find_workflow(path: str, name: str) -> core.Workflow needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(wf) = workflow_named(load_workflows(path)?, name) else {
+        fail core.WingsuitError.new("there is no workflow called \"$name\"; see `wingsuit workflow list`")
+    }
+    wf
+}
+
+/// Add `wf`, or with `.None` delete the one called `name`. Recipes and workflows share one lock.
+priv fn update_workflows(data: DataDir, name: str, wf: Option<core.Workflow>) needs { std.sys.Fs } fails { core.WingsuitError } {
+    let path = data.workflows_path()
+    make_private_parent(path)?
+    try {
+        std.sys.Fs.with_lock("${data.recipes_path()}.lock", .Exclusive) {
+            let kept: Vec<core.Workflow> = []
+            let had = false
+            for other in load_workflows(path)? {
+                if std.text.eq_ignore_ascii_case(other.name, name) { had = true } else { kept.push(other.clone()) }
+            }
+            match wf {
+                .Some(added) => {
+                    if had { fail core.WingsuitError.new("there already is a workflow called \"$name\"; delete it first") }
+                    kept.push(added.clone())
+                },
+                .None => if !had { fail core.WingsuitError.new("there is no workflow called \"$name\"") },
+            }
+            write_private(path, std.json.encode(kept))?
+        }?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail io_failure("lock", std.sys.IoError { kind, path: at }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
+    }
+}
+
+/// Check a workflow whoever wrote it, then save it under its own name.
+pub fn save_workflow(data: DataDir, wf: core.Workflow) -> core.Workflow needs { std.sys.Fs } fails { core.WingsuitError } {
+    check_workflow_name(wf.name)?
+    let checked = core.validate_workflow_import(wf)?
+    update_workflows(data, checked.name, .Some(checked.clone()))?
+    checked
+}
+
+pub fn delete_workflow(data: DataDir, name: str) needs { std.sys.Fs } fails { core.WingsuitError } {
+    update_workflows(data, name, .None)?
+}
+
+/// The recipe saved last, or with a `task` the one for it.
+priv fn recipe_to_save(recipes: [core.Recipe], task: str) -> core.Recipe fails { core.WingsuitError } {
+    if !task.is_empty() { return recipes[pick_recipe(recipes, task)?].clone() }
+    if recipes.is_empty() { fail core.WingsuitError.new("there is no saved recipe yet; run a task first") }
+    let last = 0u64
+    for i in 1u64..recipes.len() { if recipes[i].recorded_at_ms > recipes[last].recorded_at_ms { last = i } }
+    recipes[last].clone()
+}
+
+/// `recipe` as a workflow. Every variable must stand for something in it: one that matched nothing
+/// would leave the old value in place without a word.
+pub fn workflow_from(name: str, recipe: core.Recipe, vars: [(str, str)], now_ms: u64) -> core.Workflow fails { core.WingsuitError } {
+    let wf = core.workflow_from_recipe(name, recipe, vars, now_ms)
+    for (var, value) in vars {
+        if value.is_empty() { fail core.WingsuitError.new("say which value $var stands for, as --var $var=value") }
+        if !is_one_of(var, wf.vars) { fail core.WingsuitError.new("no step has exactly the value given for $var, so it cannot become a variable") }
+    }
+    wf
+}
+
+/// Read a shared workflow file. Nothing is saved.
+pub fn read_workflow(path: str) -> core.Workflow needs { std.sys.Fs } fails { core.WingsuitError } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { e => fail io_failure("read", e) }
+    if size > MAX_WORKFLOW_FILE { fail core.WingsuitError.new("$path is too large to be a workflow") }
+    let .Some(text) = read_optional(path)? else { fail core.WingsuitError.new("$path does not exist") }
+    let parsed: Option<core.Workflow> = try std.json.decode<core.Workflow>(text)
+    let .Some(wf) = parsed else { fail core.WingsuitError.new("$path is not a workflow file") }
+    wf
+}
+
+/// The workflow with its values filled in, ready for `carry_out`. It is checked again because the
+/// file may have been edited since it was saved.
+pub fn fill_workflow(wf: core.Workflow, vars: [(str, str)]) -> core.Recipe fails { core.WingsuitError } {
+    let checked = core.validate_workflow_import(wf)?
+    let values: Map<str, str> = Map.new()
+    for (name, value) in vars { values.insert(name.clone(), value.clone()) }
+    core.Recipe {
+        task: "workflow ${checked.name}", app: checked.app.clone(), steps: core.instantiate_workflow(checked, values)?,
+        recorded_with: "workflow", recorded_at_ms: checked.created_ms,
+    }
+}
+
+priv fn describe_vars(vars: [str]) -> str {
+    let shown: Vec<str> = []
+    for name in vars { shown.push("--var $name=…") }
+    std.text.join(shown, " ")
+}
+
+pub fn describe_workflows(all: [core.Workflow]) -> str {
+    if all.is_empty() { return "no workflows yet; `wingsuit workflow save NAME --from-last` makes one from the last recipe" }
+    let out: Vec<str> = []
+    for wf in all { out.push(printable("${wf.name}  (${wf.app}, ${wf.steps.len()} steps) ${describe_vars(wf.vars)}").trim()) }
+    std.text.join(out, "\n")
+}
+
+pub fn describe_workflow(wf: core.Workflow) -> str {
+    let out: Vec<str> = [printable("${wf.name}  for ${wf.app}")]
+    for i in 0u64..wf.steps.len() { out.push(printable("  ${i + 1u64}. ${wf.steps[i].line}")) }
+    out.push(printable("run it: wingsuit workflow run ${wf.name} ${describe_vars(wf.vars)}").trim())
+    std.text.join(out, "\n")
+}
+
+/// Carry out a `wingsuit workflow` command that needs no screen.
+pub fn run_workflow_command(command: WorkflowCommand, data: DataDir, now_ms: u64) -> str
+needs { std.sys.Fs } fails { core.WingsuitError } {
+    let path = data.workflows_path()
+    match command {
+        .Save { name, recipe, vars } => {
+            check_workflow_name(name)?
+            let source = recipe_to_save(load_recipes(data.recipes_path())?, recipe)?
+            describe_workflow(save_workflow(data, workflow_from(name, source, vars, now_ms)?)?)
+        },
+        .List => describe_workflows(load_workflows(path)?),
+        .Show(name) => describe_workflow(find_workflow(path, name)?),
+        .Export { name, path: to } => {
+            let wf = find_workflow(path, name)?
+            write_private_file(to, std.json.encode(wf))?
+            "written to $to. It holds the steps as they are, so look at the values before you share it"
+        },
+        .Import(from) => describe_workflow(save_workflow(data, read_workflow(from)?)?),
+        .Delete(name) => {
+            delete_workflow(data, name)?
+            "workflow $name deleted"
+        },
+        .Run { .. } => fail core.WingsuitError.new("a workflow runs on a screen"),
+    }
+}

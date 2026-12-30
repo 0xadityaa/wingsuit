@@ -35,6 +35,8 @@ priv struct TurnState {
     /// The person said no, or the gate refused: this command is over.
     declined: bool = false,
     blocked: bool = false,
+    /// Steps a dry run judged instead of performing.
+    previews: Vec<str> = [],
 }
 
 /// What a run remembers between turns to tell whether `done` is true.
@@ -288,6 +290,104 @@ needs { Environment, InterruptSvc, ClockSvc } {
     .None
 }
 
+/// A box to show the person, in screen points: an element's frame, or a bare point.
+priv fn target_box(target: Target, obs: Observation) -> Option<Rect> {
+    match target {
+        .Element(id) => match obs.find_element(id) { .Some(e) => .Some(e.frame), .None => .None },
+        .Point { x, y } => .Some(Rect.new(obs.image_origin_x + x * obs.image_scale, obs.image_origin_y + y * obs.image_scale, 0.0, 0.0)),
+    }
+}
+
+/// Report what a step would come to. Nothing is asked and nothing runs.
+priv fn preview_step(mut s: TurnState, turn: u64, action: Action, verdict: Verdict, note: str = "") needs { OverlaySvc, ClockSvc, AuditSink } {
+    let (word, reason): (str, str) = match verdict {
+        .Allow => ("allow", ""),
+        .Confirm(why) => ("confirm", why.clone()),
+        .Block(why) => ("block", why.clone()),
+    }
+    let said = if reason.is_empty() { word.clone() } else { "$word: $reason" }
+    let (shown, _) = redact_action(action, s.current)
+    OverlaySvc.emit(.DryRun { line: shown.line(), verdict: word.clone(), reason })
+    OverlaySvc.emit(.Result("would $said$note"))
+    s.previews.push("${shown.line()} -> would $said$note")
+    let now = ClockSvc.now_ms()
+    record_journal(mut s, turn, action, "dry-run: $said", .None, "dry-run", word != "block", now, now)
+}
+
+/// A saved step as it would meet its element. One that is not on this screen yet is judged by what
+/// was recorded about it, never by whatever has its old ID now. The last value says whether it is here.
+priv fn preview_target(step: RecipeStep, action: Action, obs: Observation) -> (Action, Observation, bool) {
+    let blind = action.is_blind() && step.key is .Some(_)
+    if action.element_id() is .None && !blind { return (action.clone(), obs.clone(), true) }
+    let seen = obs.clone()
+    if step.resolve(obs) is .Some(found) {
+        if !blind { return (action.retargeted(found.id), seen, true) }
+        for e in mut seen.elements { e.focused = e.id == found.id }
+        return (action.clone(), seen, true)
+    }
+    // Password fields stay, so that text repeating one is still recognised.
+    let id = action.element_id() ?? 0u64
+    let kept: Vec<UIElement> = []
+    for e in obs.elements { if e.secure && e.id != id { kept.push(UIElement { focused: false, ..e.clone() }) } }
+    let role = step.role.clone() ?? ""
+    kept.push(UIElement {
+        id, key: step.key.clone() ?? "", role: role.clone(), label: step.label.clone() ?? "", focused: blind, pressable: role == "button",
+    })
+    seen.elements = kept
+    seen.window = ""
+    seen.has_modal = false
+    (action.clone(), seen, false)
+}
+
+/// Judge every step of a recipe against the screen as it is. Returns early only for the kill switch.
+priv fn preview_recipe(gate_cfg: GateConfig, rec: Recipe, mut s: TurnState) -> RunOutcome
+needs { Environment, Decider, InterruptSvc, OverlaySvc, ClockSvc, AuditSink } {
+    let screen = s.current.clone()
+    for step in rec.steps {
+        if InterruptSvc.is_stopped() { return .Stopped }
+        let .Some(parsed) = parse_action(step.line) else {
+            OverlaySvc.emit(.DryRun { line: step.line.clone(), verdict: "block", reason: "not an action" })
+            s.previews.push("${step.line} -> would block: not an action")
+            OverlaySvc.emit(.Result("would block: not an action"))
+            continue
+        }
+        let (action, seen, here) = preview_target(step, normalize_action(parsed), screen)
+        let verdict = review_action(gate_cfg, action, seen, s.task, Environment.meaning(action))
+        s.current = seen
+        preview_step(mut s, 0u64, action, verdict, if here { "" } else { " (not on this screen; judged by its saved label)" })
+    }
+    .Done("dry-run preview of ${rec.steps.len()} saved steps; nothing was performed\n${std.text.join(s.previews, "\n")}")
+}
+
+/// How a dry run ends: a summary written as if the steps had run would be false.
+priv fn dry_outcome(out: RunOutcome, previews: Vec<str>) -> RunOutcome {
+    if previews.is_empty() { return out.clone() }
+    let count = previews.len()
+    let details = std.text.join(previews, "\n")
+    match out {
+        .Done(_) => .Done("dry-run preview of $count ${if count == 1u64 { "step" } else { "steps" }}; nothing was performed\n$details"),
+        .Asked(q) => .Asked("$q\n$details"),
+        .Failed(reason) => .Failed("$reason\n$details"),
+        .Stopped => .Stopped,
+    }
+}
+
+/// Whether a text that must be gone is gone. An empty tree where nothing was ever read proves nothing.
+priv fn all_gone(options: [str], s: TurnState) -> bool {
+    let obs = s.current
+    if options.is_empty() || (obs.elements.is_empty() && obs.raw is .None && s.baseline.len() == 0u64) { return false }
+    let shown: Vec<str> = []
+    if obs.raw is .Some(raw) { shown.push(std.text.ascii_lower_str(raw)) }
+    for e in obs.elements {
+        shown.push(std.text.ascii_lower_str(e.label))
+        if e.value is .Some(v) { if !is_editable_role(e.role) { shown.push(std.text.ascii_lower_str(v)) } }
+    }
+    for text in shown {
+        for opt in options { if text.contains(opt) { return false } }
+    }
+    true
+}
+
 /// Process one DSL line. Returns `true` when the current turn should stop immediately.
 priv fn step_line(
     cfg: PilotConfig,
@@ -319,7 +419,9 @@ priv fn step_line(
         s.outcome = .Some(.Stopped)
         return true
     }
-    if InterruptSvc.human_active(cfg.human_quiet_ms) {
+    // A dry run and a guide send no input, and in guide mode the person is meant to be at the mouse.
+    let hands_off = cfg.dry_run || cfg.guide
+    if !hands_off && InterruptSvc.human_active(cfg.human_quiet_ms) {
         s.results.push("${action.line()} -> not run: the person took control")
         s.failed = true
         return true
@@ -345,6 +447,8 @@ priv fn step_line(
         .Say(msg) => {
             OverlaySvc.emit(.Said(msg.clone()))
             memory.acted_since = true
+            // In guide mode talking is the work, so a turn of it is not an empty one.
+            if cfg.guide { s.results.push("${action.line()} -> said") }
             return false
         },
         .Note(memo) => {
@@ -374,18 +478,36 @@ priv fn step_line(
             trace.record("zoom", z_start, ClockSvc.now_ms())
             return true
         },
+        .Wait(secs) if hands_off => {
+            // `perform` is out of bounds here, even for a pause.
+            if cfg.guide && !cfg.dry_run { ClockSvc.sleep_ms((secs * 1000.0).to_u64()) }
+            s.results.push("${action.line()} -> ${if cfg.dry_run { "skipped: dry run" } else { "waited" }}")
+            return false
+        },
+        .Expect(_) if cfg.dry_run => {
+            s.results.push("${action.line()} -> skipped: dry run")
+            return false
+        },
         .Expect(wanted) => {
+            // `expect "!Loading"` waits until the text is gone.
+            let gone = wanted.trim().starts_with("!")
             let options: Vec<str> = []
             for part in std.text.ascii_lower_str(wanted).split("|") {
                 let p = part.trim()
+                if gone && p.starts_with("!") { p = p[1..p.len()].trim() }
                 if !p.is_empty() { options.push(p) }
             }
             let start = ClockSvc.now_ms()
             let seen = false
             for attempt in 0..10u64 {
                 if attempt > 0u64 { ClockSvc.sleep_ms(100u64) }
-                if attempt > 0u64 || s.dirty {
-                    let _ = reread(mut s)
+                let fresh = true
+                if attempt > 0u64 || s.dirty { fresh = reread(mut s) }
+                if gone {
+                    // An old reading cannot show that something has left.
+                    seen = fresh && all_gone(options, s)
+                    if seen { break }
+                    continue
                 }
                 for elem in s.current.elements {
                     let check_label = std.text.ascii_lower_str(elem.label)
@@ -410,12 +532,14 @@ priv fn step_line(
             }
             let end = ClockSvc.now_ms()
             trace.record("expect", start, end)
-            record_journal(mut s, trace.turn, action.clone(), "allow", .None, if seen { "seen" } else { "not seen" }, seen, start, end)
+            let found = if gone { if seen { "gone" } else { "not gone" } } else { if seen { "seen" } else { "not seen" } }
+            record_journal(mut s, trace.turn, action.clone(), "allow", .None, found, seen, start, end)
             if seen {
-                s.results.push("${action.line()} -> seen")
+                let partly = if gone && s.current.truncated { " from the part of the screen that was read" } else { "" }
+                s.results.push("${action.line()} -> $found$partly")
                 return false
             }
-            s.results.push("${action.line()} -> not on screen after 1 s; inspect updated screen before continuing")
+            s.results.push("${action.line()} -> ${if gone { "still" } else { "not" }} on screen after 1 s; inspect updated screen before continuing")
             s.failed = true
             return true
         },
@@ -424,10 +548,18 @@ priv fn step_line(
 
     // Re-read tree locally if an earlier action in this batch mutated the screen.
     // Do the same for an element last read a while ago: a page can change while a model thinks.
-    let stale = action.is_mutating() && action.element_id() is .Some(_) && now >= s.read_at_ms + cfg.stale_read_ms
-    if stale || (s.dirty && (action.element_id() is .Some(_) || action.is_blind())) {
+    let pointing = action is .Point { .. }
+    let stale = (action.is_mutating() || pointing) && action.element_id() is .Some(_) && now >= s.read_at_ms + cfg.stale_read_ms
+    // Rules about apps need to know which app is in front by now, also for coordinates.
+    let by_app = !cfg.allowed_apps.is_empty() || !cfg.custom_rules.is_empty()
+    if stale || (s.dirty && (action.element_id() is .Some(_) || action.is_blind() || by_app)) {
         let rc_start = ClockSvc.now_ms()
-        let _ = reread(mut s)
+        if !reread(mut s) && by_app && !hands_off && action.sends_input() {
+            s.results.push("${redact_action(action, s.current).0.line()} -> not run: could not read the screen to check your app rules")
+            memory.trouble = .Some("`${redact_action(action, s.current).0.line()}` did not run")
+            s.failed = true
+            return true
+        }
         trace.record("recheck", rc_start, ClockSvc.now_ms())
         s.dirty = false
     }
@@ -461,7 +593,7 @@ priv fn step_line(
             if action.is_mutating() { memory.trouble = .Some("`${redact_action(action, s.current).0.line()}` did not run") }
             return true
         }
-        if action.is_mutating() {
+        if action.is_mutating() || pointing {
             if relabelled(id, s) is .Some(why) {
                 let (safe, _) = redact_action(action, s.current)
                 s.results.push("${safe.line()} -> not run: $why")
@@ -479,12 +611,46 @@ priv fn step_line(
         return true
     }
 
+    if action is .Point { target, label } {
+        let .Some(at) = target_box(target, s.current) else { return true }
+        let (shown, _) = redact_action(action, s.current)
+        OverlaySvc.emit(.Pointed { x: at.x, y: at.y, w: at.w, h: at.h, label: label.clone() })
+        s.results.push("${shown.line()} -> pointed")
+        record_journal(mut s, trace.turn, action, "point", .None, "pointed", true, now, ClockSvc.now_ms())
+        memory.acted_since = true
+        return false
+    }
+
+    // Guide mode never sends input. Where the refused step names a place, show the person that place.
+    if cfg.guide && action.sends_input() {
+        let (shown, _) = redact_action(action, s.current)
+        if action_target(action) is .Some(target) {
+            if target_box(target, s.current) is .Some(at) {
+                let label: str = match target {
+                    .Element(id) => match s.current.find_element(id) { .Some(e) => e.label.clone(), .None => "" },
+                    .Point { .. } => "",
+                }
+                OverlaySvc.emit(.Pointed { x: at.x, y: at.y, w: at.w, h: at.h, label })
+            }
+        }
+        let refusal = "not run: guide mode refuses input; use point, say, or done"
+        s.results.push("${shown.line()} -> $refusal")
+        record_journal(mut s, trace.turn, action, "guide", .None, refusal, false, now, ClockSvc.now_ms())
+        s.failed = true
+        return true
+    }
+
     // Two-tier safety gate check.
     let gate_start = ClockSvc.now_ms()
     let meaning = Environment.meaning(action)
     let verdict = review_action(gate_cfg, action, s.current, s.task, meaning)
     let gate_end = ClockSvc.now_ms()
     trace.record("gate", gate_start, gate_end)
+
+    if cfg.dry_run && action.sends_input() {
+        preview_step(mut s, trace.turn, action, verdict)
+        return s.previews.len() >= s.cap
+    }
 
     let (shown_action, _) = redact_action(action, s.current)
     let verdict_text = "allow"
@@ -577,6 +743,9 @@ priv fn step_line(
         s.dirty = true
     }
 
+    // These bring another app to the front, whether or not anything was seen to change.
+    if by_app && action is .Open(_) | .Url(_) { s.dirty = true }
+
     let settle_start = ClockSvc.now_ms()
     match cfg.fixed_sleep_ms {
         .Some(ms) => {
@@ -618,6 +787,9 @@ pub fn run_pilot(
         confirmations: cfg.confirmations,
         platform: cfg.platform,
         escalate_safe_to_decider: cfg.escalate_safe_to_decider,
+        ask_when_no_decider: cfg.ask_when_no_decider,
+        custom_rules: cfg.custom_rules.clone(),
+        allowed_apps: cfg.allowed_apps.clone(),
     }
     let actions_total = 0u64
     let approvals_total = 0u64
@@ -628,9 +800,10 @@ pub fn run_pilot(
     let preface = ""
 
     // Phase 0: Recipe replay (0 model calls, fallback to model if screen diverged)
+    // A guide shows the person the way, so neither a replay nor an instant command has a part in it.
     if recipe is .Some(rec) {
-        if !rec.steps.is_empty() {
-            source = "recipe"
+        if !rec.steps.is_empty() && !cfg.guide {
+            source = if cfg.dry_run { "dry-run-recipe" } else { "recipe" }
             trace.turn = 0u64
             OverlaySvc.emit(.RecipeMatched(rec.steps.len()))
             let .Ok(obs0) = try Environment.observe(.Never, false) else {
@@ -650,6 +823,14 @@ pub fn run_pilot(
                 source: "recipe",
                 cap: rec.steps.len() + 2u64,
                 read_at_ms: ClockSvc.now_ms(),
+            }
+            if cfg.dry_run {
+                let previewed = preview_recipe(gate_cfg, rec, mut rstate)
+                return RunResult {
+                    outcome: previewed, turns: 0u64, actions: 0u64, approvals: 0u64,
+                    wall_ms: ClockSvc.now_ms() - origin,
+                    source, trace, journal: rstate.journal,
+                }
             }
             let completed: Vec<str> = []
             let broke: Option<str> = .None
@@ -767,11 +948,15 @@ pub fn run_pilot(
     }
 
     // Phase 1: Instant command grammar (0 model calls, <5ms, gated identically)
-    if cfg.use_instant {
+    if cfg.use_instant && !cfg.guide {
         let obs_probe_opt: Option<Observation> = try Environment.observe(.Never, false)
         let obs_probe = obs_probe_opt ?? Observation {}
+        let repeat_before = repeat
         if match_instant(task, obs_probe, cfg.platform, mut repeat, ClockSvc.now_ms()) is .Some(instant_acts) {
             OverlaySvc.emit(.InstantMatched(task.clone()))
+            // A scroll that never happened is nothing for "again" to repeat.
+            if cfg.dry_run { repeat = repeat_before }
+            let instant_source = if cfg.dry_run { "dry-run-instant" } else { "instant" }
             let istate = TurnState {
                 task: task.clone(),
                 current: obs_probe.clone(),
@@ -785,7 +970,7 @@ pub fn run_pilot(
             }
             for act in instant_acts {
                 let _ = step_line(cfg, gate_cfg, act.line(), mut istate, mut trace, mut memory)
-                if act is .Scroll { .. } && !istate.failed && istate.outcome is .None {
+                if act is .Scroll { .. } && !cfg.dry_run && !istate.failed && istate.outcome is .None {
                     match ScrollOutcome.parse(istate.last_note) {
                         .Moved => (),
                         .Still => istate.outcome = .Some(.Done("Nothing moved")),
@@ -795,10 +980,11 @@ pub fn run_pilot(
                 if istate.outcome is .Some(out) {
                     for je in istate.journal { all_journal.push(je.clone()) }
                     return RunResult {
-                        outcome: out.clone(), turns: 0u64, actions: actions_total + istate.ran,
+                        outcome: if cfg.dry_run { dry_outcome(out, istate.previews) } else { out.clone() },
+                        turns: 0u64, actions: actions_total + istate.ran,
                         approvals: approvals_total + istate.approvals,
                         wall_ms: ClockSvc.now_ms() - origin,
-                        source: "instant", trace, journal: all_journal,
+                        source: instant_source, trace, journal: all_journal,
                     }
                 }
                 if istate.failed { break }
@@ -813,9 +999,10 @@ pub fn run_pilot(
                 else { .None }
             if ended is .Some(out) {
                 return RunResult {
-                    outcome: out.clone(), turns: 0u64, actions: actions_total, approvals: approvals_total,
+                    outcome: if cfg.dry_run { dry_outcome(out, istate.previews) } else { out.clone() },
+                    turns: 0u64, actions: actions_total, approvals: approvals_total,
                     wall_ms: ClockSvc.now_ms() - origin,
-                    source: "instant", trace, journal: all_journal,
+                    source: instant_source, trace, journal: all_journal,
                 }
             }
             // The guess did not apply here. The model takes over and hears what happened.
@@ -825,6 +1012,7 @@ pub fn run_pilot(
     }
 
     // Phase 2: Streaming interleaved model loop
+    if cfg.dry_run { source = "dry-run" }
     let sys_prompt = cfg.system_prompt_override ?? system_prompt()
     Planner.warm(sys_prompt)
     let messages: Vec<ChatMessage> = []
@@ -840,7 +1028,14 @@ pub fn run_pilot(
     // Text that was there before the model did anything. Kept for the whole run: a result that
     // appears between turns is still news to `expect`.
     let initial_baseline: Option<Map<str, bool>> = .None
-    let max_turns = if cfg.max_turns < 1u64 { 1u64 } else { cfg.max_turns }
+    // The screen never changes in a dry run, so a second turn would only plan the same steps again.
+    let max_turns = if cfg.dry_run || cfg.max_turns < 1u64 { 1u64 } else { cfg.max_turns }
+    let block = if cfg.compact_block_turns < 1u64 { 1u64 } else { cfg.compact_block_turns }
+    // Notes the planner has already been told.
+    let notes_sent_count = 0u64
+    // The newest screenshot it was sent, while that is still in `messages`.
+    let sent_image: Option<u64> = .None
+    let previews: Vec<str> = []
 
     for turn in 1..=max_turns {
         turns_total = turn
@@ -853,7 +1048,7 @@ pub fn run_pilot(
                 source, trace, journal: all_journal,
             }
         }
-        wait_for_human(cfg)
+        if !cfg.dry_run && !cfg.guide { wait_for_human(cfg) }
         if InterruptSvc.is_stopped() {
             return RunResult {
                 outcome: .Stopped, turns: turns_total, actions: actions_total,
@@ -886,6 +1081,7 @@ pub fn run_pilot(
             .None => obs.image_jpeg.clone(),
         }
         pending_zoom = .None
+        let asked_for_image = want_image
         want_image = false
         let has_img = attached_img is .Some(_)
         trace.record("observe", obs_start, obs_end, if has_img { "tree+image" } else { "tree" })
@@ -911,20 +1107,36 @@ pub fn run_pilot(
         }
         last_fp = fp
 
+        // Keep the initial cache breakpoint intact until text compaction.
+        let at_boundary = turn > 1u64 && turn % block == cfg.compact_after_turn % block
+        let compacting = at_boundary && turn > cfg.compact_after_turn
+        // What is about to be cut away must be said again in this turn: every note, the whole screen
+        // that later diffs build on, and the picture an "unchanged" would refer to.
+        if compacting {
+            sent_image = .None
+            notes_sent_count = 0u64
+        }
+
+        let unchanged_image = false
+        if attached_img is .Some(jpeg) {
+            let picture = fnv_bytes(jpeg)
+            unchanged_image = !asked_for_image && sent_image == .Some(picture)
+            sent_image = .Some(picture)
+        }
+        if unchanged_image { attached_img = .None }
+
         let user_text = match previous {
             .Some(prev) => next_turn_prompt(
-                results.view_of(), prev, obs, cfg.use_diffs, cfg.show_tree, notes.view_of(), extra_hint,
+                results.view_of(), prev, obs, cfg.use_diffs && !compacting, cfg.show_tree,
+                notes.view_of()[notes_sent_count..notes.len()], extra_hint,
             ),
-            .None => first_turn_prompt(
-                task, obs, cfg.show_tree, cfg.use_expect, cfg.unattended, preface,
-            ),
+            .None => first_turn_prompt(task, obs, cfg, preface),
         }
-        // Only the newest screenshot stays in context to slash token cost.
-        if attached_img is .Some(_) {
-            for m in mut messages { m.image_jpeg = .None }
-        }
+        notes_sent_count = notes.len()
+        if unchanged_image { user_text.push("\n\n(screenshot unchanged)") }
         messages.push(ChatMessage { role: .User, text: user_text, image_jpeg: attached_img })
-        if turn > cfg.compact_after_turn {
+        if messages[messages.len() - 1u64].image_jpeg is .Some(_) { drop_old_images(mut messages) }
+        if compacting {
             compact_messages(mut messages, cfg.keep_recent_turns * 2u64)
         }
         previous = .Some(obs.clone())
@@ -954,6 +1166,7 @@ pub fn run_pilot(
             match chunk {
                 .Usage(u) => {
                     trace.add_usage(u)
+                    OverlaySvc.emit(.Usage(u))
                     !stop_turn
                 },
                 .Text(piece) => {
@@ -997,6 +1210,7 @@ pub fn run_pilot(
 
         actions_total += state.ran
         approvals_total += state.approvals
+        if cfg.dry_run { previews = state.previews.clone() }
         notes = state.notes.clone()
         for je in state.journal { all_journal.push(je.clone()) }
         messages.push(ChatMessage {
@@ -1006,7 +1220,8 @@ pub fn run_pilot(
 
         if state.outcome is .Some(out) {
             return RunResult {
-                outcome: out.clone(), turns: turns_total, actions: actions_total,
+                outcome: if cfg.dry_run { dry_outcome(out, previews) } else { out.clone() },
+                turns: turns_total, actions: actions_total,
                 approvals: approvals_total, wall_ms: ClockSvc.now_ms() - origin,
                 source, trace, journal: all_journal,
             }
@@ -1037,8 +1252,11 @@ pub fn run_pilot(
         }
     }
 
+    let ended: RunOutcome = if !cfg.dry_run { .Failed("ran out of turns ($max_turns)") }
+        else if !previews.is_empty() { dry_outcome(.Done(""), previews) }
+        else { .Failed("the dry run ended with no step to preview") }
     RunResult {
-        outcome: .Failed("ran out of turns ($max_turns)"),
+        outcome: ended,
         turns: turns_total, actions: actions_total, approvals: approvals_total,
         wall_ms: ClockSvc.now_ms() - origin,
         source, trace, journal: all_journal,

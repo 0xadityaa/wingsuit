@@ -207,3 +207,36 @@ int32_t ws_mac_ax_fixture(char *out_json, int32_t cap) {
     (void)cap;
     return WS_ERR_FAILED;
 }
+
+int32_t ws_mac_list_windows(char *out, int32_t cap) {
+    if (!out || cap < 3) return 0;
+    out[0] = '['; out[1] = ']'; out[2] = 0;
+    return 2;
+}
+int32_t ws_mac_clipboard_read(char *out, int32_t cap) {
+    if (out && cap > 0) *out = 0;
+    return 0;
+}
+void ws_mac_tts_speak(const char *text) { (void)text; }
+int32_t ws_mac_tts_is_speaking(void) { return 0; }
+void ws_mac_tts_stop(void) {}
+void ws_mac_overlay_spotlight(double x, double y, double w, double h, const char *label, int32_t ms) {
+    (void)w; (void)h; (void)ms;
+    ws_mac_overlay_ping(x, y, label);
+}
+void ws_mac_screen_origin(double *x, double *y) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+}
+int32_t ws_mac_screen_start_display(int32_t edge, int32_t index) {
+    (void)index;
+    return ws_mac_screen_start(edge);
+}
+int32_t ws_mac_ax_snapshot_window(int32_t pid, int32_t window_id, char *out, int32_t cap) {
+    (void)window_id;
+    return ws_mac_ax_snapshot(pid, out, cap);
+}
+int32_t ws_mac_window_capture_id_rgba(int32_t id, double *x, double *y, double *w, double *h, int32_t edge,
+                                      uint8_t *out, int32_t cap, int32_t *pw, int32_t *ph) {
+    return ws_mac_window_capture_rgba(id, x, y, w, h, edge, out, cap, pw, ph);
+}

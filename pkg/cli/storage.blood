@@ -17,6 +17,12 @@ pub fn DataDir.audit_path(d: DataDir) -> str { std.path.join(d.root, "audit.json
 
 pub fn DataDir.recipes_path(d: DataDir) -> str { std.path.join(d.root, "recipes.json") }
 
+pub fn DataDir.workflows_path(d: DataDir) -> str { std.path.join(d.root, "workflows.json") }
+
+pub fn DataDir.prices_path(d: DataDir) -> str { std.path.join(d.root, "prices.json") }
+
+pub fn DataDir.config_path(d: DataDir) -> str { std.path.join(d.root, "config.json") }
+
 /// 0600. Only the owner may read a file: the log and recipes quote tasks and typed text.
 priv const OWNER_ONLY: u32 = 384u32
 /// 0700, for the directory.
@@ -58,6 +64,38 @@ priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { cor
         std.sys.IoError { kind: .NotFound, .. } => .None,
         std.sys.IoError { kind, path: at } => fail io_failure("read", std.sys.IoError { kind, path: at }),
         std.Malformed { .. } => fail core.WingsuitError.new("$path is not UTF-8 text"),
+    }
+}
+
+/// Replace the file at `path` at once, so a crash cannot leave half of it. The new file is always
+/// 0600; `Fs.write` would keep the wider permissions of an older one.
+priv fn write_private_file(path: str, text: str) needs { std.sys.Fs } fails { core.WingsuitError } {
+    try {
+        let file = std.sys.AtomicFile.create(path, OWNER_ONLY)?
+        match try file.write_all(std.bytes.of_str(text)) {
+            .Ok(_) => file.commit()?,
+            .Err(e) => {
+                file.abort()
+                fail e
+            },
+        }
+    } catch { e => fail io_failure("write", e) }
+}
+
+/// The same for a file in the data directory, which is closed to others too.
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { core.WingsuitError } {
+    make_private_parent(path)?
+    write_private_file(path, text)?
+}
+
+/// Delete `path`. Returns whether there was a file.
+priv fn remove_file(path: str) -> bool needs { std.sys.Fs } fails { core.WingsuitError } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => false,
+        e => fail io_failure("delete", e),
     }
 }
 
@@ -249,38 +287,57 @@ pub fn save_recipe(path: str, recipe: core.Recipe) needs { std.sys.Fs } fails { 
     }
 }
 
-/// Replace the whole file at once, so a crash cannot leave half of it. The new file is always 0600;
-/// `Fs.write` would keep the wider permissions of an older one.
 pub fn save_recipes(path: str, recipes: [core.Recipe]) needs { std.sys.Fs } fails { core.WingsuitError } {
-    make_private_parent(path)?
-    let text = std.json.encode(recipes.to_vec())
-    try {
-        let file = std.sys.AtomicFile.create(path, OWNER_ONLY)?
-        match try file.write_all(std.bytes.of_str(text)) {
-            .Ok(_) => file.commit()?,
-            .Err(e) => {
-                file.abort()
-                fail e
-            },
-        }
-    } catch { e => fail io_failure("write", e) }
+    write_private(path, std.json.encode(recipes.to_vec()))?
 }
 
 /// Delete every saved recipe, readable or not. Returns whether there was a file.
-pub fn clear_recipes(path: str) -> bool needs { std.sys.Fs } fails { core.WingsuitError } {
+pub fn clear_recipes(path: str) -> bool needs { std.sys.Fs } fails { core.WingsuitError } { remove_file(path)? }
+
+/// Where in the list the recipe called `which` is: its number as `describe_recipes` shows it, or its
+/// task.
+priv fn pick_recipe(recipes: [core.Recipe], which: str) -> u64 fails { core.WingsuitError } {
+    let number: Option<u64> = try std.num.parse_u64(which)
+    if number is .Some(n) {
+        if n == 0u64 || n > recipes.len() { fail core.WingsuitError.new("there is no recipe number $n; see `wingsuit recipes`") }
+        return n - 1u64
+    }
+    let wanted = core.normalize_task_key(which)
+    let found: Option<u64> = .None
+    for i in 0u64..recipes.len() {
+        if core.normalize_task_key(recipes[i].task) != wanted { continue }
+        if found is .Some(_) { fail core.WingsuitError.new("more than one app has a recipe for \"$which\"; use its number from `wingsuit recipes`") }
+        found = .Some(i)
+    }
+    let .Some(at) = found else { fail core.WingsuitError.new("there is no recipe for \"$which\"; see `wingsuit recipes`") }
+    at
+}
+
+/// Delete one recipe, by its number or its task, and return it.
+pub fn delete_recipe(path: str, which: str) -> core.Recipe needs { std.sys.Fs } fails { core.WingsuitError } {
+    make_private_parent(path)?
     try {
-        std.sys.Fs.remove(path)?
-        true
+        std.sys.Fs.with_lock("$path.lock", .Exclusive) {
+            let all = load_recipes(path)?
+            let at = pick_recipe(all, which)?
+            let kept: Vec<core.Recipe> = []
+            for i in 0u64..all.len() { if i != at { kept.push(all[i].clone()) } }
+            save_recipes(path, kept)?
+            all[at].clone()
+        }?
     } catch {
-        std.sys.IoError { kind: .NotFound, .. } => false,
-        e => fail io_failure("delete", e),
+        std.sys.IoError { kind, path: from } => fail io_failure("lock", std.sys.IoError { kind, path: from }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
     }
 }
 
 pub fn describe_recipes(recipes: [core.Recipe]) -> str {
     if recipes.is_empty() { return "no saved recipes yet; one is saved after a task succeeds" }
     let out: Vec<str> = []
-    for r in recipes { out.push(printable("${r.app}: ${r.task}  (${r.steps.len()} steps, from ${r.recorded_with})")) }
+    for i in 0u64..recipes.len() {
+        let r = recipes[i]
+        out.push(printable("${i + 1u64}. ${r.app}: ${r.task}  (${r.steps.len()} steps, from ${r.recorded_with})"))
+    }
     std.text.join(out, "\n")
 }
 

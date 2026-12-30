@@ -258,7 +258,7 @@ fails { core.WingsuitError } {
         }
         if core.InterruptSvc.is_stopped() { return .Stopped }
         if interrupt_spoken_stop(transcript) { return .Stopped }
-        if transcript.is_empty() || reply_echo(cfg, transcript, l.timing.last_voiced_ms) {
+        if transcript.is_empty() || heard_own_reply(cfg, transcript, l.timing.last_voiced_ms) {
             if l.exhausted() { return .NoSpeech }
             l.pipe.reset_utterance()
             continue

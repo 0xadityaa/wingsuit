@@ -1,0 +1,223 @@
+/// Offline tests for prompt caching, realtime tools and transcription, and local server discovery.
+namespace models
+
+priv fn parsed(text: str) -> std.json.Value fails { core.WingsuitError } {
+    let v: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(root) = v else { fail core.WingsuitError.new("not JSON: $text") }
+    root
+}
+
+/// The value at `path`, whose steps are object keys or array positions.
+priv fn dig(text: str, path: [str]) -> std.json.Value fails { core.WingsuitError } {
+    let at = parsed(text)?
+    for step in path {
+        let index: Option<u64> = try std.num.parse_u64(step)
+        let next = match index { .Some(i) => try at.at(i), .None => try at.get(step) }
+        let .Ok(v) = next else { fail core.WingsuitError.new("no $step in $text") }
+        at = v
+    }
+    at
+}
+
+priv fn dig_str(text: str, path: [str]) -> str fails { core.WingsuitError } { dig(text, path)?.as_str() ?? "" }
+
+const CACHED: str = "\"cache_control\":{\"type\":\"ephemeral\"}"
+
+/// Whether each message in an Anthropic body has a cache breakpoint on its text block.
+priv fn cached_messages(body: str) -> Vec<bool> fails { core.WingsuitError } {
+    let out: Vec<bool> = []
+    for m in json_get_arr(parsed(body)?, "messages") ?? [] {
+        let marked = false
+        for block in json_get_arr(m, "content") ?? [] {
+            if json_get_obj(block, "cache_control") is .Some(c) {
+                assert json_get_str(block, "type") == .Some("text") && json_get_str(c, "type") == .Some("ephemeral")
+                marked = true
+            }
+        }
+        out.push(marked)
+    }
+    out
+}
+
+test "anthropic caches the system prompt, the first message and the newest one" {
+    let talk: Vec<core.ChatMessage> = [core.ChatMessage { role: .User, text: "full tree", image_jpeg: .Some([1u8]) }]
+    let alone = build_anthropic_body("m", "sys", talk, 100u64)
+    assert alone.split(CACHED).len() == 3u64
+    assert cached_messages(alone)? == [true]
+
+    talk.push(say(.Assistant, "click 1"))
+    assert cached_messages(build_anthropic_body("m", "sys", talk, 100u64))? == [true, true]
+    talk.push(say(.User, "clicked"))
+    talk.push(say(.Assistant, "click 2"))
+    talk.push(say(.User, "clicked again"))
+    let long = build_anthropic_body("m", "sys", talk, 100u64)
+    assert cached_messages(long)? == [true, false, false, false, true]
+    // Anthropic allows four.
+    assert long.split(CACHED).len() == 4u64
+    assert dig_str(long, ["system", "0", "cache_control", "type"])? == "ephemeral"
+}
+
+test "realtime setup with tools declares act, transcription and the reply modality" {
+    for text_only in [true, false] {
+        let g = realtime_setup_with_tools(.Gemini, "live", "say \"hi\"", text_only)
+        assert dig_str(g, ["setup", "model"])? == "models/live"
+        assert dig(g, ["setup", "generationConfig", "responseModalities"])?.len() == 1u64
+        assert dig_str(g, ["setup", "generationConfig", "responseModalities", "0"])? == (if text_only { "TEXT" } else { "AUDIO" })
+        assert dig_str(g, ["setup", "systemInstruction", "parts", "0", "text"])? == "say \"hi\""
+        assert dig(g, ["setup", "inputAudioTranscription"])?.is_object()
+        let act: Vec<str> = ["setup", "tools", "0", "functionDeclarations", "0"]
+        assert dig(g, act)?.is_object() && dig(g, ["setup", "tools", "0", "functionDeclarations"])?.len() == 1u64
+        assert dig_str(g, ["setup", "tools", "0", "functionDeclarations", "0", "name"])? == "act"
+        assert dig_str(g, ["setup", "tools", "0", "functionDeclarations", "0", "parameters", "properties", "lines", "type"])? == "STRING"
+
+        let o = realtime_setup_with_tools(.OpenAI, "live", "say \"hi\"", text_only)
+        assert dig_str(o, ["type"])? == "session.update" && dig_str(o, ["session", "type"])? == "realtime"
+        assert dig(o, ["session", "output_modalities"])?.len() == 1u64
+        assert dig_str(o, ["session", "output_modalities", "0"])? == (if text_only { "text" } else { "audio" })
+        assert dig_str(o, ["session", "instructions"])? == "say \"hi\""
+        assert !dig_str(o, ["session", "audio", "input", "transcription", "model"])?.is_empty()
+        assert dig(o, ["session", "tools"])?.len() == 1u64
+        assert dig_str(o, ["session", "tools", "0", "type"])? == "function" && dig_str(o, ["session", "tools", "0", "name"])? == "act"
+        assert dig_str(o, ["session", "tools", "0", "parameters", "properties", "lines", "type"])? == "string"
+        assert dig_str(o, ["session", "tools", "0", "parameters", "required", "0"])? == "lines"
+    }
+    // The plain setup is unchanged.
+    for provider in [RealtimeProvider.Gemini, RealtimeProvider.OpenAI] {
+        let plain = realtime_setup(provider, "live", "x")
+        assert !plain.contains("tools") && !plain.contains("ranscription")
+    }
+}
+
+test "realtime tool results escape their text and OpenAI is asked to go on" {
+    let text = "clicked \"Send\"\nnext"
+    let g = realtime_tool_result(.Gemini, "c1", "act", text)
+    let one: Vec<str> = ["toolResponse", "functionResponses", "0"]
+    assert dig(g, one)?.is_object()
+    assert dig_str(g, ["toolResponse", "functionResponses", "0", "id"])? == "c1"
+    assert dig_str(g, ["toolResponse", "functionResponses", "0", "name"])? == "act"
+    assert dig_str(g, ["toolResponse", "functionResponses", "0", "response", "result"])? == text
+    let o = realtime_tool_result(.OpenAI, "c1", "act", text)
+    assert dig_str(o, ["type"])? == "conversation.item.create"
+    assert dig_str(o, ["item", "type"])? == "function_call_output"
+    assert dig_str(o, ["item", "call_id"])? == "c1" && dig_str(o, ["item", "output"])? == text
+    assert dig_str(realtime_response_create(), ["type"])? == "response.create"
+}
+
+test "Gemini tool calls and input transcripts parse in order" {
+    let calls = parse_realtime_message("{\"toolCall\":{\"functionCalls\":[{\"id\":\"a\",\"name\":\"act\",\"args\":{\"lines\":\"click 1\\ntype \\\"x\\\"\"}},{\"id\":\"b\",\"name\":\"act\"},{\"id\":\"c\"}]}}")?
+    assert calls.len() == 2u64
+    let .ToolCall { id, name, args_json } = calls[0] else { assert false; return }
+    assert id == "a" && name == "act"
+    assert dig_str(args_json, ["lines"])? == "click 1\ntype \"x\""
+    assert calls[1] == .ToolCall { id: "b", name: "act", args_json: "{}" }
+
+    let said = parse_realtime_message("{\"serverContent\":{\"inputTranscription\":{\"text\":\"open mail\"},\"modelTurn\":{\"parts\":[{\"text\":\"ok\"}]},\"turnComplete\":true}}")?
+    assert said == [RealtimeEvent.InputTranscript("open mail"), .Text("ok"), .TurnComplete]
+    assert parse_realtime_message("{\"serverContent\":{\"inputTranscription\":{}}}")?.is_empty()
+}
+
+test "OpenAI tool calls and input transcripts parse, and one call runs once" {
+    let args = "\"{\\\"lines\\\":\\\"click 1\\\"}\""
+    let first = parse_realtime_message("{\"type\":\"response.function_call_arguments.done\",\"call_id\":\"c1\",\"name\":\"act\",\"arguments\":$args}")?
+    let again = parse_realtime_message("{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"c1\",\"name\":\"act\",\"arguments\":$args}}")?
+    assert first == [RealtimeEvent.ToolCall { id: "c1", name: "act", args_json: "{\"lines\":\"click 1\"}" }]
+    assert first == again
+    let ids = RealtimeCallIds {}
+    assert ids.accept("c1") && !ids.accept("c1") && ids.accept("c2")
+    assert ids.accept("") && ids.accept("")
+
+    // Neither a cancelled call nor an ordinary message is a call to run.
+    for payload in [
+        "{\"type\":\"response.function_call_arguments.done\",\"call_id\":\"c2\",\"name\":\"act\",\"arguments\":\"{\\\"lines\\\":\\\"cli\"}",
+        "{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"status\":\"incomplete\",\"call_id\":\"c2\",\"name\":\"act\",\"arguments\":\"{}\"}}",
+        "{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"status\":\"completed\",\"content\":[]}}",
+        "{\"type\":\"conversation.item.input_audio_transcription.completed\",\"transcript\":\"\"}",
+    ] { assert parse_realtime_message(payload)?.is_empty() }
+
+    let said = parse_realtime_message("{\"type\":\"conversation.item.input_audio_transcription.completed\",\"item_id\":\"i\",\"transcript\":\"open mail\"}")?
+    assert said == [RealtimeEvent.InputTranscript("open mail")]
+}
+
+priv fn sample_at(pcm: [u8], i: u64) -> i32 {
+    let raw = pcm[i * 2u64].to_i32() + pcm[i * 2u64 + 1u64].to_i32() * 256i32
+    if raw >= 32768i32 { raw - 65536i32 } else { raw }
+}
+
+test "16 kHz becomes 24 kHz PCM16 by interpolation, clamped and little-endian" {
+    for (n, samples) in [(0u64, 0u64), (1u64, 1u64), (2u64, 3u64), (3u64, 4u64), (320u64, 480u64), (16_000u64, 24_000u64)] {
+        let quiet: Vec<f32> = Vec.filled(n, 0.0f32)
+        assert resample_16k_to_24k_pcm16(quiet).len() == samples * 2u64
+    }
+    // Outputs fall at input positions 0, 2/3, 4/3, 2, 8/3 and 10/3 (held at the last sample).
+    let ramp = resample_16k_to_24k_pcm16([0.0f32, 0.3, 0.6, 0.9])
+    let want: Vec<i32> = [0i32, 6553i32, 13107i32, 19660i32, 26214i32, 29490i32]
+    assert ramp.len() == 12u64
+    for i in 0..6u64 { assert (sample_at(ramp, i) - want[i]).abs() <= 1i32 }
+
+    let loud = resample_16k_to_24k_pcm16([2.0f32, 2.0, -2.0, -2.0])
+    assert sample_at(loud, 0u64) == 32767i32 && sample_at(loud, 5u64) == -32767i32
+    assert loud[0] == 0xffu8 && loud[1] == 0x7fu8
+    assert loud[10] == 0x01u8 && loud[11] == 0x80u8
+    let zero = 0.0f32
+    assert resample_16k_to_24k_pcm16([zero / zero]) == [0u8, 0u8]
+}
+
+test "model lists parse, and anything else is empty" {
+    assert parse_ollama_tags("{\"models\":[{\"name\":\"qwen3:8b\",\"size\":1},{\"name\":\"llava:7b\"},{\"size\":2},7]}") == ["qwen3:8b", "llava:7b"]
+    assert parse_openai_models("{\"object\":\"list\",\"data\":[{\"id\":\"a/b\",\"object\":\"model\"},{\"id\":\"\"},{\"id\":\"c\"}]}") == ["a/b", "c"]
+    for bad in ["", "<html>", "[]", "{}", "null", "{\"models\":{},\"data\":\"x\"}"] {
+        assert parse_ollama_tags(bad).is_empty() && parse_openai_models(bad).is_empty()
+    }
+}
+
+test "probing reports every local server and survives the ones that fail" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Url { url: "http://127.0.0.1:11434/api/tags" }, 200u16, "{\"models\":[{\"name\":\"qwen3:8b\"}]}")
+        http.ClientStubCtrl.on_error(.Get, .Url { url: "http://127.0.0.1:1234/v1/models" }, .Connect { detail: "refused" })
+        // Some other program's web page.
+        http.ClientStubCtrl.on(.Get, .Url { url: "http://127.0.0.1:8080/v1/models" }, 200u16, "<html>")
+        assert probe_local_servers() == [
+            LocalServerInfo { id: "ollama", url: "http://127.0.0.1:11434/v1", reachable: true, models: ["qwen3:8b"] },
+            LocalServerInfo { id: "lmstudio", url: "http://127.0.0.1:1234/v1", reachable: false },
+            LocalServerInfo { id: "llamacpp", url: "http://127.0.0.1:8080/v1", reachable: false },
+        ]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3u64
+        for r in sent { assert r.timeout.total_ms == 300u64 && r.timeout.connect_ms == 300u64 && r.headers.is_empty() }
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Url { url: "http://127.0.0.1:11434/api/tags" }, 500u16, "{\"models\":[]}")
+        http.ClientStubCtrl.on(.Get, .Url { url: "http://127.0.0.1:1234/v1/models" }, 200u16, "{\"data\":[]}")
+        http.ClientStubCtrl.on(.Get, .Url { url: "http://127.0.0.1:8080/v1/models" }, 200u16, "{\"data\":[{\"id\":\"m\"}]}")
+        let found = probe_local_servers()
+        // Running with nothing loaded is still running.
+        assert !found[0].reachable && found[1].reachable && found[1].models.is_empty()
+        assert found[2].models == ["m"]
+        let back: Option<LocalServerInfo> = try std.json.decode<LocalServerInfo>(std.json.encode(found[2]))
+        assert back == .Some(found[2].clone())
+    }
+}
+
+test "URL hosts are compared exactly, and tricks are not hosts" {
+    assert url_host("https://API.OpenAI.com/v1") == "api.openai.com"
+    assert url_host("http://127.0.0.1:8080/v1?x=1") == "127.0.0.1"
+    for bad in [
+        "", "api.openai.com", "file:///etc/hosts", "https://", "https://api.openai.com@evil.example/v1",
+        "https://user:pw@api.openai.com/", "https://evil.example\\@api.openai.com/", "https://a b/",
+    ] {
+        assert url_host(bad) == ""
+        assert !is_same_host(bad, bad) && !is_loopback_url(bad)
+    }
+    assert is_same_host("https://api.openai.com/v1", "https://API.openai.com:443/v2")
+    assert !is_same_host("https://api.openai.com/v1", "https://api.openai.com.evil.example/v1")
+    assert !is_same_host("https://api.openai.com/v1", "https://openai.com/v1")
+
+    for here in ["http://localhost:11434/v1", "http://LOCALHOST", "http://127.0.0.1:1234", "https://127.8.9.10/", "http://[::1]:8080/v1"] {
+        assert is_loopback_url(here)
+    }
+    for away in [
+        "http://127.0.0.1.evil.example/", "http://localhost.evil.example/", "http://localhost@evil.example/",
+        "http://128.0.0.1/", "http://192.168.1.4/", "http://0.0.0.0/", "http://127.evil.example/", "http://[::2]/",
+        "http://evil.example/?u=http://127.0.0.1", "http://evil.example#@127.0.0.1",
+    ] { assert !is_loopback_url(away) }
+}

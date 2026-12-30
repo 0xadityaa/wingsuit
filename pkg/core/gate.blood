@@ -2,7 +2,7 @@
 /// multilingual risky-verb detection, Tier-2 decider escalation, and secret redaction.
 namespace core
 
-@derive(std.Copy, std.Eq, std.Show)
+@derive(std.Eq, std.Show)
 pub struct GateConfig {
     pub confirmations: bool = true,
     pub irreversible_threshold: f64 = 0.5,
@@ -11,6 +11,12 @@ pub struct GateConfig {
     /// Ask the decider about steps the rules call safe too. It can turn a safe step into a question;
     /// it can never turn a question or a refusal into a yes.
     pub escalate_safe_to_decider: bool = false,
+    /// With `escalate_safe_to_decider` and no decider to ask, ask the person instead of allowing.
+    pub ask_when_no_decider: bool = false,
+    /// The person's own rules. See `rule_verdict`.
+    pub custom_rules: Vec<SafetyRule> = [],
+    /// When not empty, input goes only to these apps. Names match whole, ignoring case.
+    pub allowed_apps: Vec<str> = [],
 }
 
 pub fn GateConfig.default() -> GateConfig { GateConfig {} }
@@ -696,7 +702,7 @@ priv fn classify_url(u: str, obs: Observation, task: str) -> Tier1 {
 /// Pure, microsecond Tier-1 safety classification.
 pub fn tier1(raw_action: Action, obs: Observation, task: str) -> Tier1 {
     match normalize_action(raw_action) {
-        .Wait(_) | .Look | .Zoom(_) | .Hover(_) | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Scroll { .. } | .Expect(_) => .Safe,
+        .Wait(_) | .Look | .Zoom(_) | .Point { .. } | .Hover(_) | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Scroll { .. } | .Expect(_) => .Safe,
         .Open(app) => {
             // A path could launch anything, such as an app on a disk image a page downloaded.
             if app.contains("/") || app.contains("..") {
@@ -776,6 +782,119 @@ priv fn decider_context(action: Action, obs: Observation, task: str) -> str {
     out
 }
 
+// ---- The person's own rules ----
+
+/// An app's name as people write it: "Notes", "notes", and "Notes.app" are one app.
+priv fn app_name(name: str) -> str {
+    let app = std.text.ascii_lower_str(name.trim())
+    for ext in [".app", ".exe"] {
+        if app.ends_with(ext) { return app[0..app.len() - ext.len()].trim() }
+    }
+    app
+}
+
+/// Why this step would reach outside the allowed apps, if it would.
+priv fn outside_allowed_apps(cfg: GateConfig, action: Action, obs: Observation) -> Option<str> {
+    if cfg.allowed_apps.is_empty() || !action.sends_input() { return .None }
+    let names: Vec<str> = []
+    let browser = cfg.platform == .Browser
+    for a in cfg.allowed_apps {
+        names.push(app_name(a))
+        if is_known_browser(a) { browser = true }
+    }
+    // Opening an allowed app is how a run gets back into one, so where it starts does not matter.
+    if action is .Open(target) {
+        if names.contains(app_name(target)) { return .None }
+        return .Some("\"$target\" is not one of the allowed apps")
+    }
+    if !names.contains(app_name(obs.app)) {
+        return .Some(if obs.app.is_empty() { "cannot tell which app is in front, and only some are allowed" } else { "\"${obs.app}\" is not one of the allowed apps" })
+    }
+    // An address opens in the browser, whichever app is in front.
+    if action is .Url(_) && !browser { return .Some("no browser is one of the allowed apps") }
+    .None
+}
+
+/// What an action touches, for the labels in rules: the labels of the elements it lands on, and the
+/// command, shortcut, app, or address it names. Typed text is not among them.
+priv fn rule_subjects(action: Action, obs: Observation, meaning: Option<str>) -> (Vec<str>, Vec<str>) {
+    let hits: Vec<str> = []
+    if action_target(action) is .Some(t) { for e in elements_for(t, obs) { hits.push(e.label.clone()) } }
+    if action is .Drag { to, .. } { for e in elements_for(to, obs) { hits.push(e.label.clone()) } }
+    if action.is_blind() { if obs.focused() is .Some(e) { hits.push(e.label.clone()) } }
+    let named: Vec<str> = match action {
+        .Key(combo) => [normalize_combo(combo)],
+        .Menu(text) | .Open(text) | .Url(text) => [text.clone()],
+        .Select { option, .. } => [option.clone()],
+        _ => [],
+    }
+    if meaning is .Some(m) { named.push(m.clone()) }
+    (hits, named)
+}
+
+/// Whether `text` has the words a rule names. Names made only of symbols are compared as written.
+priv fn has_rule_words(text: str, wanted: str) -> bool {
+    let words = fold_text(wanted)
+    if words.is_empty() { return std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(wanted.trim())) }
+    contains_word(text, [words]) is .Some(_)
+}
+
+/// Whether `text` says what a rule names and nothing more.
+priv fn is_rule_label(text: str, wanted: str) -> bool {
+    let words = fold_text(wanted)
+    if words.is_empty() { return std.text.eq_ignore_ascii_case(text.trim(), wanted.trim()) }
+    fold_text(text) == words
+}
+
+/// A rule that asks or refuses matches as widely as its words allow. One that allows matches only
+/// the exact label, on everything the step lands on: allowing "Delete" must not allow "Delete all".
+priv fn rule_matches(rule: SafetyRule, allows: bool, action: Action, obs: Observation, meaning: Option<str>) -> bool {
+    let (app, verb, label) = (rule.app.trim(), std.text.ascii_lower_str(rule.action.trim()), rule.label.trim())
+    if allows && app.is_empty() && verb.is_empty() && label.is_empty() { return false }
+    if !verb.is_empty() && verb != verb_of(action) { return false }
+    if !app.is_empty() {
+        let opens = match action { .Open(target) => !allows && has_rule_words(target, app), _ => false }
+        if !opens && !has_rule_words(obs.app, app) { return false }
+    }
+    if label.is_empty() { return true }
+    let (hits, named) = rule_subjects(action, obs, meaning)
+    if action is .Key(combo) { if normalize_combo(label) == normalize_combo(combo) { return true } }
+    if !allows {
+        for text in hits { if has_rule_words(text, label) { return true } }
+        for text in named { if has_rule_words(text, label) { return true } }
+        return false
+    }
+    for text in named { if is_rule_label(text, label) { return true } }
+    for text in hits { if !is_rule_label(text, label) { return false } }
+    !hits.is_empty()
+}
+
+/// The person's rules applied to what the gate found, or `.None` when they do not change it. "block"
+/// beats "confirm", which beats "allow". The first two make any step stricter; "allow" only settles
+/// a step the gate was unsure about, so it can never wave through a payment or a refusal.
+priv fn rule_verdict(rules: [SafetyRule], first: Tier1, action: Action, obs: Observation, meaning: Option<str>) -> Option<Verdict> {
+    if first is .Deny(_) || !action.sends_input() { return .None }
+    let asks: Option<str> = .None
+    let allowed = false
+    for rule in rules {
+        let effect = std.text.ascii_lower_str(rule.effect.trim())
+        if !rule_matches(rule, effect == "allow", action, obs, meaning) { continue }
+        if effect == "allow" { allowed = true; continue }
+        let parts: Vec<str> = []
+        for part in [rule.action.clone(), rule.label.clone(), rule.app.clone()] { if !part.trim().is_empty() { parts.push(part.trim()) } }
+        let named = if parts.is_empty() { "every step" } else { std.text.join(parts, ", ") }
+        if effect == "block" { return .Some(.Block("your safety rule blocks this ($named)")) }
+        if asks is .None { asks = .Some("your safety rule asks about this ($named)") }
+    }
+    if asks is .Some(why) {
+        return .Some(.Confirm(match first {
+            .Risky(reason) | .Unsure { reason, .. } => "$reason; $why",
+            _ => why,
+        }))
+    }
+    if allowed && first is .Unsure { .. } { .Some(.Allow) } else { .None }
+}
+
 /// Full two-tier safety review: hard deny -> always-ask -> Tier-2 decider escalation (fail closed).
 pub fn review_action(
     cfg: GateConfig,
@@ -785,6 +904,7 @@ pub fn review_action(
     meaning: Option<str>,
 ) -> Verdict needs { Decider } {
     let action = normalize_action(raw_action)
+    if outside_allowed_apps(cfg, action, obs) is .Some(why) { return .Block(why) }
     let first = tier1(action, obs, task)
     if meaning is .Some(m) {
         let runs: Tier1 = if word_in(hear(m), LOCKOUT) is .Some(_) {
@@ -797,10 +917,15 @@ pub fn review_action(
         }
         first = stricter(first, runs)
     }
+    if rule_verdict(cfg.custom_rules, first, action, obs, meaning) is .Some(ruled) { return ruled }
+    let strict = cfg.escalate_safe_to_decider && cfg.ask_when_no_decider
     match first {
         .Deny(reason) => .Block(reason),
         .Safe => {
-            if !cfg.escalate_safe_to_decider || !cfg.confirmations || !action.is_mutating() || Decider.name() == "none" { return .Allow }
+            if !cfg.escalate_safe_to_decider || !cfg.confirmations || !action.is_mutating() { return .Allow }
+            if Decider.name() == "none" {
+                return if strict { .Confirm("strict safety: no safety decider configured") } else { .Allow }
+            }
             ask_decider(cfg, action, obs, task, "second opinion on ${verb_of(action)}")
         },
         .Risky(reason) => {
@@ -812,7 +937,7 @@ pub fn review_action(
                 return .Allow
             }
             if Decider.name() == "none" {
-                return if ask_if_no_decider { .Confirm(reason) } else { .Allow }
+                return if ask_if_no_decider || strict { .Confirm(reason) } else { .Allow }
             }
             ask_decider(cfg, action, obs, task, reason)
         },

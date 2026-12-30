@@ -49,7 +49,89 @@ pub fn narrate(event: core.PilotEvent) -> Option<str> {
         .InstantMatched(_) => .Some("instant command, no model needed"),
         .RecipeMatched(steps) => .Some("replaying a saved recipe ($steps steps, no model); --no-recipe skips it"),
         .StallDetected(turns) => .Some("  the screen has not changed for $turns turns"),
+        .Pointed { x, y, w, h, label } => .Some("  pointing at ${describe_place(x, y, w, h)}${if label.is_empty() { "" } else { ": $label" }}"),
+        // What it would come to follows as the result.
+        .DryRun { line, .. } => .Some("  DRY RUN  $line"),
+        .Usage(_) => .None,
     }
+}
+
+/// The middle of a box in screen points, and its size when it has one.
+priv fn describe_place(x: f64, y: f64, w: f64, h: f64) -> str {
+    let (cx, cy) = ((x + w / 2.0).to_i64(), (y + h / 2.0).to_i64())
+    if w <= 0.0 && h <= 0.0 { return "$cx,$cy" }
+    "$cx,$cy (${w.to_i64()} x ${h.to_i64()})"
+}
+
+/// `--events-json`: a run as NDJSON on standard output. `off` writes nothing, so the overlays always
+/// have one and a run is compiled once.
+pub struct EventLog {
+    priv on: bool,
+    priv run_id: str,
+    priv start_ns: u64,
+    priv seq: std.sync.Shared<std.sync.Mutex<u64>>,
+}
+
+pub fn EventLog.new(on: bool, run_id: str) -> EventLog {
+    EventLog { on, run_id: run_id.clone(), start_ns: std.perf.now_ns(), seq: std.sync.Shared.new_mutex(0u64) }
+}
+
+pub fn EventLog.close(move log: EventLog) {
+    let EventLog { seq, .. } = move log
+    std.sync.Shared.release_mutex(move seq)
+}
+
+pub fn EventLog.is_on(log: EventLog) -> bool { log.on }
+
+priv fn EventLog.next(log: EventLog) -> u64 { std.sync.Shared.with_mutex(log.seq) { n => n += 1u64; n - 1u64 } }
+
+/// Write one line. A reader that went away must not stop a run halfway, so a failed write is only noted.
+priv fn EventLog.put(log: EventLog, line: str) needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out("$line\n")) is .Err(_) { print_note("warning: an event could not be written to standard output") }
+}
+
+priv fn EventLog.elapsed_ms(log: EventLog) -> u64 { (std.perf.now_ns() - log.start_ns) / 1_000_000u64 }
+
+priv fn EventLog.record(log: EventLog, event: core.PilotEvent) needs { std.sys.Stdio } {
+    if log.on { log.put(event.to_json(log.next(), log.run_id, log.elapsed_ms())) }
+}
+
+/// JSON text that stays on one line whichever characters the reader breaks lines at.
+priv fn json_line_text(s: str) -> str {
+    std.json.encode(s).replace("\u{7f}", "\\u007f").replace("\u{85}", "\\u0085").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+/// A line around the run's own events. `fields` is JSON members, starting with a comma.
+priv fn EventLog.wrap(log: EventLog, kind: str, fields: str) needs { std.sys.Stdio } {
+    if !log.on { return }
+    let seq = log.next()
+    log.put("{\"v\":1,\"seq\":$seq,\"run\":${json_line_text(log.run_id)},\"t_ms\":${log.elapsed_ms()},\"type\":\"$kind\"$fields}")
+}
+
+/// `mode` is "act", "guide", "dry-run" or "point".
+pub fn EventLog.started(log: EventLog, task: str, mode: str) needs { std.sys.Stdio } {
+    log.wrap("run.started", ",\"task\":${json_line_text(task)},\"mode\":\"$mode\"")
+}
+
+pub fn EventLog.finished(log: EventLog, run: core.RunResult, code: u8) needs { std.sys.Stdio } {
+    let (outcome, text): (str, str) = match run.outcome {
+        .Done(summary) => ("done", summary.clone()),
+        .Asked(question) => ("asked", question.clone()),
+        .Stopped => ("stopped", ""),
+        .Failed(reason) => ("failed", reason.clone()),
+    }
+    log.wrap("run.finished", ",\"outcome\":\"$outcome\",\"text\":${json_line_text(text)},\"exit_code\":$code,\"source\":\"${run.source}\",\"turns\":${run.turns},\"actions\":${run.actions},\"approvals\":${run.approvals},\"wall_ms\":${run.wall_ms}")
+}
+
+/// The end of something that never became a run: a point that needed no model, or an error.
+pub fn EventLog.closed(log: EventLog, outcome: str, text: str, code: u8) needs { std.sys.Stdio } {
+    log.wrap("run.finished", ",\"outcome\":\"$outcome\",\"text\":${json_line_text(text)},\"exit_code\":$code")
+}
+
+/// Print a result for a person: on standard output, or on standard error when that holds events.
+pub fn print_result(log: EventLog, text: str) needs { std.sys.Stdio } fails { core.WingsuitError } {
+    if !log.on { return print_line(text)? }
+    for line in text.lines() { print_note(line) }
 }
 
 /// Read one line and say whether it is a yes. End of input is a no.
@@ -66,8 +148,9 @@ priv fn read_yes() -> bool needs { std.sys.Stdio } {
 
 /// Progress on stderr and approvals from the keyboard. With `can_ask` false, or with nobody at a
 /// terminal, every approval is declined.
-pub layer TerminalOverlay(can_ask: bool): core.OverlaySvc needs { std.sys.Stdio } {
+pub layer TerminalOverlay(can_ask: bool, log: EventLog): core.OverlaySvc needs { std.sys.Stdio } {
     fn emit(event: core.PilotEvent) {
+        log.record(event)
         if narrate(event) is .Some(line) { print_note(line) }
     }
     fn confirm(_action: core.Action, _reason: str) -> bool {
@@ -81,8 +164,9 @@ pub layer TerminalOverlay(can_ask: bool): core.OverlaySvc needs { std.sys.Stdio 
 }
 
 /// Adds progress on stderr to an overlay that already asks for approvals by itself.
-pub layer NarratedOverlay: core.OverlaySvc needs { core.OverlaySvc, std.sys.Stdio } {
+pub layer NarratedOverlay(log: EventLog): core.OverlaySvc needs { core.OverlaySvc, std.sys.Stdio } {
     fn emit(event: core.PilotEvent) {
+        log.record(event)
         if narrate(event) is .Some(line) { print_note(line) }
         core.OverlaySvc.emit(event)
     }

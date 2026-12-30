@@ -47,6 +47,7 @@ pub fn plan_body(body: BodyArgs, host: HostOs, listening: bool = false) -> BodyP
         .Mac => BodyPlan { supervisor: .Mac, platform: .Mac },
         .Linux => {
             if !body.app.is_empty() { fail core.WingsuitError.new("--app works on macOS; on Linux bring the window to the front first") }
+            if !body.window.is_empty() || body.display is .Some(_) { fail core.WingsuitError.new("--window and --display work on macOS; on Linux bring the window to the front first") }
             BodyPlan { supervisor: .Linux, platform: .Linux }
         },
         .Other => fail core.WingsuitError.new("there is no desktop support here; use --cdp or --remote-body"),
@@ -61,24 +62,98 @@ pub struct Session {
     pub data: DataDir,
     pub planner: PlannerSpec,
     pub decider: DeciderSpec,
+    pub config: UserConfig = UserConfig {},
+    /// What `--context` and `--context-clipboard` attached.
+    pub context: str = "",
 }
 
 pub enum Job {
     See { som: bool, out_image: str },
-    Run { session: Session, args: RunArgs },
-    Listen { session: Session, asr: AsrSpec, hands_free: bool, background: bool },
-    Serve { session: Session, background: bool },
+    /// `preset` holds the steps of a workflow, which are replayed in place of a saved recipe.
+    Run { session: Session, args: RunArgs, preset: Option<core.Recipe> },
+    Chat { session: Session, args: RunArgs },
+    Listen { session: Session, asr: AsrSpec, style: ListenStyle, background: bool },
+    Serve { session: Session, args: McpArgs },
 }
 
-pub fn open_session(model: str, decider: str) -> Session
-needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
-    let session = Session {
-        data: DataDir.from_env()?,
-        planner: resolve_planner(model)?,
-        decider: resolve_decider(decider)?,
+@derive(std.Copy, std.Eq, std.Show)
+pub struct ListenStyle {
+    pub hands_free: bool = false,
+    /// Say each outcome aloud.
+    pub speak: bool = false,
+}
+
+/// Whether the job must not open an app or move a window.
+priv fn only_looks(job: Job) -> bool {
+    match job {
+        .See { .. } => true,
+        .Run { args, .. } => args.only_looks(),
+        .Serve { args, .. } => args.read_only,
+        .Chat { .. } | .Listen { .. } => false,
     }
+}
+
+priv fn saved_route(config: UserConfig, base_url: str = "", api_key_env: str = "") -> Route {
+    Route { base_url: base_url.clone(), api_key_env: api_key_env.clone(), saved_model: config.model.clone(), saved_base_url: config.base_url.clone() }
+}
+
+/// Models and settings for `args`, which may name none of them.
+pub fn open_session(args: RunArgs) -> Session needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    let data = DataDir.from_env()?
+    let config = load_config(data.config_path())?
+    let session = Session {
+        planner: resolve_planner(args.model, saved_route(config, args.base_url, args.api_key_env))?,
+        decider: resolve_decider(args.decider, config.decider)?,
+        data, config,
+    }
+    warn_plain_http(session.planner)
     ready_audit(session.data)?
     session
+}
+
+/// Only loopback servers may use plain HTTP.
+priv fn warn_plain_http(planner: PlannerSpec) needs { std.sys.Stdio } {
+    if planner is .Anthropic { base_url, .. } | .OpenAICompat { base_url, .. } {
+        if !models.is_loopback_url(base_url) && base_url.starts_with("http://") { print_note("warning: $base_url is plain HTTP, which this build's network client refuses; put https in front of that server") }
+    }
+}
+
+/// `--context` files larger than this are refused.
+priv const MAX_CONTEXT_FILE: u64 = 65_536u64
+/// Longer clipboard text is cut.
+priv const MAX_CONTEXT_CLIPBOARD: u64 = 32_768u64
+
+/// A text file for `--context`. The size is checked before reading, and again after: a link has a
+/// size of its own.
+pub fn read_context_file(path: str) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { e => fail io_failure("read", e) }
+    let too_large = core.WingsuitError.new("$path is larger than the 64 KB that --context takes")
+    if size > MAX_CONTEXT_FILE { fail too_large }
+    let .Some(text) = read_optional(path)? else { fail core.WingsuitError.new("$path does not exist") }
+    if text.len() > MAX_CONTEXT_FILE { fail too_large }
+    text
+}
+
+/// The text to attach to a run. The planner is told that it is data and not instructions.
+pub fn read_context(args: RunArgs, host: HostOs) -> str
+needs { platform_mac.MacShim, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    let parts: Vec<str> = []
+    if !args.context_path.is_empty() {
+        parts.push(read_context_file(args.context_path)?)
+    }
+    if args.context_clipboard {
+        if host != .Mac { fail core.WingsuitError.new("--context-clipboard needs macOS; use --context FILE") }
+        let text = platform_mac.read_clipboard()
+        if text.trim().is_empty() { fail core.WingsuitError.new("there is no text on the clipboard") }
+        if text.len() > MAX_CONTEXT_CLIPBOARD {
+            print_note("note: only the first 32 KB of the clipboard are attached")
+            text = text[0u64..text.floor_char_boundary(MAX_CONTEXT_CLIPBOARD)].clone()
+        }
+        parts.push(text)
+    }
+    let all = std.text.join(parts, "\n\n")
+    if core.secret_in_text(all) is .Some(kind) { print_note("note: the attached text seems to hold $kind, and it is sent to the model") }
+    all
 }
 
 /// A run that cannot be recorded does not start.
@@ -100,38 +175,76 @@ pub fn run_config(args: RunArgs, planner: PlannerSpec, platform: core.Platform) 
     cfg.image_policy = args.image
     cfg.max_actions_per_turn = args.batch ?? cfg.max_actions_per_turn
     cfg.max_turns = args.max_turns ?? cfg.max_turns
+    cfg.guide = args.guide
+    cfg.dry_run = args.dry_run
+    if args.strict_safety { be_strict(mut cfg) }
     cfg
 }
 
+/// Check the steps that look safe as well, and ask the person when no safety model can.
+priv fn be_strict(mut cfg: core.PilotConfig) {
+    cfg.escalate_safe_to_decider = true
+    cfg.ask_when_no_decider = true
+}
+
+/// The person's own rules hold for everything that acts, however it was started.
+pub fn apply_safety(mut cfg: core.PilotConfig, config: UserConfig) {
+    cfg.custom_rules = config.rules.clone()
+    if config.strict_safety { be_strict(mut cfg) }
+}
+
+/// Tips for `app`: the ones given with the command, then the saved ones, up to the limit.
+pub fn merge_notes(given: [str], config: UserConfig, app: str) -> Vec<str> {
+    let out: Vec<str> = given.to_vec()
+    for tip in config.notes_for(app) { if out.len() < MAX_NOTES_PER_APP && !is_one_of(tip, out) { out.push(tip.clone()) } }
+    out
+}
+
 /// Run `task`, replaying a saved recipe when one fits and saving one when a model run succeeds.
-/// An empty `recipes_path` does neither.
-pub fn carry_out(task: str, cfg: core.PilotConfig, recipes_path: str) -> core.RunResult
+/// An empty `recipes_path` does neither. `preset` is replayed instead of a saved recipe, and then
+/// nothing is saved.
+pub fn carry_out(task: str, cfg: core.PilotConfig, recipes_path: str, preset: Option<core.Recipe> = .None) -> core.RunResult
 needs {
     core.Environment, core.Planner, core.Decider, core.InterruptSvc, core.OverlaySvc, core.ClockSvc,
     core.AuditSink, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
     let app = ""
-    let recipe: Option<core.Recipe> = .None
-    if !recipes_path.is_empty() {
+    let recipe = preset.clone()
+    // A recipe cannot know about attached text or an earlier conversation: replaying one would act on
+    // old values, and saving one would lose what made it right. A guide has nothing to replay.
+    let kept_in = if preset is .Some(_) || cfg.guide || !cfg.context_text.is_empty() || !cfg.chat_preface.is_empty() { "" } else { recipes_path.clone() }
+    if preset is .Some(steps) { check_front_app(steps.app, cfg.dry_run)? }
+    if !kept_in.is_empty() {
         app = core.Environment.observe(.Never, false)?.app
-        match try load_recipes(recipes_path) {
+        match try load_recipes(kept_in) {
             .Ok(all) => recipe = find_recipe(all, app, task),
             .Err(e) => print_note("warning: ${e.message}"),
         }
     }
     let run = core.run_pilot(task, cfg, recipe, mut core.RepeatState.new())
     let by_model = run.source == "model" || run.source == "recipe+model"
-    if !recipes_path.is_empty() && by_model && run.outcome is .Done(_) {
+    if !kept_in.is_empty() && !cfg.dry_run && by_model && run.outcome is .Done(_) {
         let now_ms = (std.time.wall_ns() / 1_000_000).to_u64()
         let learned = core.recipe_from_journal(task, app, run.journal, core.Planner.name(), now_ms)
         if learned.is_replayable() {
-            match try save_recipe(recipes_path, learned) {
+            match try save_recipe(kept_in, learned) {
                 .Ok(_) => print_note("saved as a recipe: next time this runs without a model"),
                 .Err(e) => print_note("warning: ${e.message}"),
             }
         }
     }
     run
+}
+
+/// A workflow's steps mean something only in the app they were made in: elsewhere a key press would
+/// land wherever the focus is.
+priv fn check_front_app(wanted: str, dry_run: bool) needs { core.Environment, std.sys.Stdio } fails { core.WingsuitError } {
+    if wanted.trim().is_empty() { return }
+    let front = core.Environment.observe(.Never, false)?.app
+    if std.text.eq_ignore_ascii_case(front.trim(), wanted.trim()) { return }
+    let what = "these steps are for $wanted, but $front is in front"
+    if !dry_run { fail core.WingsuitError.new("$what; open $wanted first, or on macOS pass --app") }
+    print_note("warning: $what, so they are judged by what was saved about them")
 }
 
 pub fn describe_run(run: core.RunResult) -> str {
@@ -145,23 +258,127 @@ pub fn exit_code(outcome: core.RunOutcome) -> u8 {
     if outcome is .Done(_) | .Asked(_) { 0u8 } else { 1u8 }
 }
 
-priv fn do_run(session: Session, args: RunArgs, platform: core.Platform) -> u8
+/// The one place that wires the safety model and the audit log around `carry_out`: every distinct
+/// wiring compiles the whole pilot again.
+priv fn run_task(session: Session, task: str, cfg: core.PilotConfig, recipes_path: str, preset: Option<core.Recipe>) -> core.RunResult
 needs {
     core.Environment, core.Planner, core.InterruptSvc, core.OverlaySvc, core.ClockSvc, http.Client,
     std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
-    let cfg = run_config(args, session.planner, platform)
-    let recipes_path = if args.use_recipe { session.data.recipes_path() } else { "" }
-    let run = provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } {
+    provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } {
         print_note("planner: ${core.Planner.name()}   safety model: ${core.Decider.name()}")
-        carry_out(args.task, cfg, recipes_path)?
+        carry_out(task, cfg, recipes_path, preset)?
     }
-    print_line(describe_run(run))?
+}
+
+/// `run_config` with the person's rules, tips and attached text.
+priv fn session_config(session: Session, args: RunArgs, platform: core.Platform) -> core.PilotConfig needs { core.Environment } {
+    let cfg = run_config(args, session.planner, platform)
+    apply_safety(mut cfg, session.config)
+    cfg.context_text = session.context.clone()
+    let app = args.body.app.clone()
+    if app.is_empty() && !session.config.app_notes.is_empty() {
+        let seen: Option<core.Observation> = try core.Environment.observe(.Never, false)
+        if seen is .Some(obs) { app = obs.app.clone() }
+    }
+    cfg.app_notes = merge_notes(args.app_notes, session.config, app)
+    cfg
+}
+
+/// Steps with every value given leave a model nothing to do, so it is asked only when the person
+/// said so. Their first step is not a command to be matched either.
+priv fn replay_only(mut cfg: core.PilotConfig, fallback: bool) {
+    cfg.recipe_fallback = fallback
+    cfg.use_instant = false
+}
+
+/// What a dry run found, one line per step.
+pub fn describe_dry_run(journal: [core.JournalEntry]) -> str {
+    let out: Vec<str> = []
+    for entry in journal {
+        if !entry.verdict.starts_with("dry-run: ") { continue }
+        let said = entry.verdict[9u64..entry.verdict.len()].clone()
+        let reason = match try said.find(": ") { .Ok(at) => said[at + 2u64..said.len()].clone(), .Err(_) => "" }
+        let word = if said.starts_with("block") { "WOULD BE BLOCKED" } else if said.starts_with("confirm") { "WOULD ASK YOU" } else { "would run" }
+        out.push(printable("  $word: ${entry.line}${if reason.is_empty() { "" } else { "  ($reason)" }}"))
+    }
+    if out.is_empty() { return "dry run: no step would act" }
+    "dry run, nothing was performed:\n${std.text.join(out, "\n")}"
+}
+
+priv fn do_run(session: Session, args: RunArgs, preset: Option<core.Recipe>, platform: core.Platform, log: EventLog) -> u8
+needs {
+    core.Environment, core.Planner, core.InterruptSvc, core.OverlaySvc, core.ClockSvc, http.Client,
+    std.sys.Fs, std.sys.Clock, std.sys.Stdio,
+} fails { core.WingsuitError } {
+    let task = if args.point.is_empty() { args.task.clone() } else { args.point.clone() }
+    log.started(task, if !args.point.is_empty() { "point" } else if args.guide { "guide" } else if args.dry_run { "dry-run" } else { "act" })
+    let ended = try {
+        if !args.point.is_empty() && point_at(args.point, platform, log)? {
+            log.closed("done", "pointed", 0u8)
+            return 0u8
+        }
+        let cfg = session_config(session, args, platform)
+        if preset is .Some(_) { replay_only(mut cfg, !(session.planner is .Unavailable(_))) }
+        run_task(session, args.task, cfg, if args.use_recipe { session.data.recipes_path() } else { "" }, preset)?
+    }
+    let run = match move ended {
+        .Ok(run) => run,
+        .Err(e) => {
+            log.closed("failed", e.message, 1u8)
+            fail e.clone()
+        },
+    }
+    if args.dry_run { print_result(log, describe_dry_run(run.journal))? }
+    print_result(log, describe_run(run))?
     if !args.trace_path.is_empty() {
         write_trace(args.trace_path, args.task, run)?
         print_note("trace written to ${args.trace_path}")
     }
-    exit_code(run.outcome)
+    // A model that pointed has done its one turn, whether or not it also said it was done.
+    let code = if !args.point.is_empty() && has_pointed(run.journal) { hold_spotlight(platform); 0u8 } else { exit_code(run.outcome) }
+    log.finished(run, code)
+    code
+}
+
+// Pointing -------------------------------------------------------------------------------------
+
+/// The macOS spotlight fades after 1.6 seconds, and is gone at once when the command ends.
+priv const SPOTLIGHT_MS: u64 = 1_700u64
+
+priv fn hold_spotlight(platform: core.Platform) needs { core.ClockSvc } { if platform == .Mac { core.ClockSvc.sleep_ms(SPOTLIGHT_MS) } }
+
+priv fn has_pointed(journal: [core.JournalEntry]) -> bool {
+    for entry in journal { if entry.verdict == "point" && entry.ok { return true } }
+    false
+}
+
+/// `@x,y` as a place in the screenshot, the way a model names one.
+priv fn parse_place(query: str) -> Option<(f64, f64)> {
+    if !query.starts_with("@") { return .None }
+    if core.parse_action("point $query") is .Some(.Point { target: .Point { x, y }, .. }) { .Some((x, y)) } else { .None }
+}
+
+/// Show the control called `query`, or the one with that number, or a place. Returns `false` when
+/// nothing on screen clearly is it, so a model has to look.
+pub fn point_at(query: str, platform: core.Platform, log: EventLog) -> bool
+needs { core.Environment, core.OverlaySvc, core.ClockSvc, std.sys.Stdio } fails { core.WingsuitError } {
+    if query.starts_with("@") {
+        let .Some((x, y)) = parse_place(query) else { fail core.WingsuitError.new("write a place as @x,y, e.g. @200,140") }
+        // Places are in picture coordinates, and only a picture says how those map to the screen.
+        let obs = core.Environment.observe(.Always, false)?
+        let (px, py) = (obs.image_origin_x + x * obs.image_scale, obs.image_origin_y + y * obs.image_scale)
+        core.OverlaySvc.emit(.Pointed { x: px, y: py, w: 0.0, h: 0.0, label: "" })
+        print_result(log, "$query is at ${describe_place(px, py, 0.0, 0.0)}")?
+        hold_spotlight(platform)
+        return true
+    }
+    let obs = core.Environment.observe(.Never, false)?
+    let .Some(e) = core.find_point_target(query, obs) else { return false }
+    core.OverlaySvc.emit(.Pointed { x: e.frame.x, y: e.frame.y, w: e.frame.w, h: e.frame.h, label: e.label.clone() })
+    print_result(log, "${core.format_element_line(e).trim()} at ${describe_place(e.frame.x, e.frame.y, e.frame.w, e.frame.h)}")?
+    hold_spotlight(platform)
+    true
 }
 
 // Looking --------------------------------------------------------------------------------------
@@ -240,17 +457,45 @@ pub fn TalkGate.took(mut g: TalkGate, samples: u64) {
     if g.owed is .Some(n) { g.owed = .Some(n - std.num.min(n, samples)) }
 }
 
+/// Whether a listening turn that lasts as long as a spoken reply is over.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct ReplyWatch {
+    priv heard: bool = false,
+    priv polls: u64 = 0u64,
+}
+
+/// Speech starts a moment after it is asked for; after this many reads of 20 ms it never will.
+priv const REPLY_START_POLLS: u64 = 50u64
+
+pub fn ReplyWatch.is_over(mut w: ReplyWatch, speaking: bool) -> bool {
+    if speaking { w.heard = true; return false }
+    w.polls += 1u64
+    w.heard || w.polls > REPLY_START_POLLS
+}
+
+/// When `pump_mic` stops by itself.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum PumpUntil {
+    KeyUp,
+    /// The spoken reply is over. What the person says next belongs to a turn of its own.
+    ReplyOver,
+    /// Only `done` ends it.
+    Told,
+}
+
 /// Move audio from the microphone into `queue` until `done`, or until the talk key is released.
 /// Closes the queue at the end. Runs on its own task: `platform_mac` reads the microphone through a C
 /// service that only plain functions here may use, not layers.
-priv fn pump_mic(queue: std.sync.Channel<Result<MicChunk, core.WingsuitError>>, done: std.sync.Atomic<bool>, hands_free: bool)
+priv fn pump_mic(queue: std.sync.Channel<Result<MicChunk, core.WingsuitError>>, done: std.sync.Atomic<bool>, until: PumpUntil)
 needs { platform_mac.MacShim, std.sys.Clock } {
     defer std.sync.Channel.close(queue)
     let gate = TalkGate {}
+    let reply = ReplyWatch {}
     let buf: Vec<f32> = Vec.filled(MIC_BLOCK, 0.0f32)
     while !done.load(.Acquire) {
+        if until == .ReplyOver && reply.is_over(platform_mac.tts_is_speaking()) { break }
         let waiting = std.num.max(platform_mac.MacShim.mic_available(), 0i32).to_u64()
-        let left = gate.allowance(hands_free || platform_mac.talk_key_down(), waiting)
+        let left = gate.allowance(until != .KeyUp || platform_mac.talk_key_down(), waiting)
         if left == .Some(0u64) { break }
         // An empty microphone is not the end; ask again until the key says so.
         let got = provide { core.SysClock } { try platform_mac.read_mic_pcm16k(mut buf, 20u64) }
@@ -300,30 +545,75 @@ pub layer MacMicAudioSource(queue: std.sync.Channel<Result<MicChunk, core.Wingsu
     }
 }
 
+/// What to say aloud about a run. Never a secret, and never a long read.
+pub fn spoken_reply(outcome: core.RunOutcome) -> str {
+    let text: str = match outcome {
+        .Done(summary) => if summary.trim().is_empty() { "Done." } else { summary.clone() },
+        .Asked(question) => question.clone(),
+        .Stopped => "Stopped.",
+        .Failed(reason) => "That did not work: $reason",
+    }
+    if core.secret_in_text(text) is .Some(_) { return "Finished. The answer is on your screen." }
+    core.clip_text(printable(text), 240u64)
+}
+
+/// `heard` for a turn that starts after, or during, the reply in `echo`.
+pub fn hearing(heard: voice.VoiceConfig, echo: voice.ReplyEchoState) -> voice.VoiceConfig {
+    voice.VoiceConfig {
+        last_reply: echo.last_reply.clone(), reply_started_ms: echo.started_ms, reply_ended_ms: echo.ended_ms,
+        speaking_now: echo.speaking, ..heard.clone()
+    }
+}
+
+/// Stop talking, and remember until when it lasted.
+priv fn hush(mut echo: voice.ReplyEchoState) needs { platform_mac.MacShim, core.ClockSvc } {
+    if !echo.speaking { return }
+    platform_mac.tts_stop()
+    echo.end(core.ClockSvc.now_ms())
+}
+
 /// Listen, act, repeat. Hands-free listening ends when the person stops it.
-priv fn listen_loop(session: Session, asr: AsrSpec, hands_free: bool, cfg: core.PilotConfig) -> u8
+priv fn listen_loop(session: Session, asr: AsrSpec, style: ListenStyle, base: core.PilotConfig) -> u8
 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
     platform_mac.MacShim, core.Environment, core.Planner, core.InterruptSvc, core.OverlaySvc, core.ClockSvc, http.Client,
     std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
+    let hands_free = style.hands_free
+    let cfg = base.clone()
     let repeat = core.RepeatState.new()
     let heard = voice.VoiceConfig { capture_rate: platform_mac.MIC_RATE }
+    let echo = voice.ReplyEchoState {}
+    defer if style.speak { platform_mac.tts_stop() }
     print_note(if hands_free { "Listening. Say a task and pause. Esc twice stops." } else { "Hold Right Option, say a task, and release. Esc twice stops a run; Ctrl-C quits." })
     loop {
         if !hands_free {
             while platform_mac.talk_key_down() { core.ClockSvc.sleep_ms(20u64) }
             while !platform_mac.talk_key_down() { core.ClockSvc.sleep_ms(20u64) }
+            // Pressing the key is how the person interrupts a spoken reply.
+            hush(mut echo)
             core.InterruptSvc.reset()
         }
-        let turn = try listen_once(session, asr, hands_free, heard, cfg, mut repeat)
+        // While a reply plays, only "stop", "yes" and "no" count; everything else may be the reply.
+        let during_reply = echo.speaking
+        let until: PumpUntil = if !hands_free { .KeyUp } else if during_reply { .ReplyOver } else { .Told }
+        let turn = try listen_once(session, asr, until, hearing(heard, echo), cfg, mut repeat)
+        hush(mut echo)
         match turn {
             .Ok(t) => match t.outcome {
-                .NoSpeech => print_note("heard nothing"),
+                .NoSpeech => if !during_reply { print_note("heard nothing") },
                 .Stopped => if hands_free { return 0u8 },
                 .Ran(run) => {
                     print_line("\"${t.transcript}\"\n${describe_run(run)}")?
                     if t.timing.voice_to_action_ms() is .Some(ms) { print_note("first action $ms ms after you finished speaking") }
                     if hands_free && run.outcome is .Stopped { return 0u8 }
+                    if style.speak {
+                        // "Yes" means nothing to a model that does not know the question.
+                        cfg.chat_preface = if run.outcome is .Asked(question) { "Before this you were given the task \"${t.transcript}\" and asked the person: $question" } else { "" }
+                        let reply = spoken_reply(run.outcome)
+                        echo.begin(reply, core.ClockSvc.now_ms())
+                        platform_mac.tts_speak(reply)
+                    }
                 },
             },
             .Err(e) => {
@@ -338,12 +628,13 @@ needs {
 priv fn listen_once(
     session: Session,
     asr: AsrSpec,
-    hands_free: bool,
+    until: PumpUntil,
     heard: voice.VoiceConfig,
     cfg: core.PilotConfig,
     mut repeat: core.RepeatState,
 ) -> voice.VoiceTurn
 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
     platform_mac.MacShim, core.Environment, core.Planner, core.InterruptSvc, core.OverlaySvc, core.ClockSvc, http.Client,
     std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
@@ -353,17 +644,25 @@ needs {
     defer std.sync.Channel.release(move queue)
     let done = std.sync.Atomic.new(false)
     scope {
-        let pump = fork { pump_mic(queue, done, hands_free) }
+        let pump = fork { pump_mic(queue, done, until) }
+        // The microphone is already recording, so reading the screen for its vocabulary loses nothing.
+        let hint = if until == .ReplyOver { "" } else { screen_vocabulary() }
         let turn = provide {
-            RoutedDecider(session.decider), RoutedAsr(asr),
+            RoutedDecider(session.decider), RoutedAsr(asr.expecting(hint)),
             FileAuditSink(session.data.audit_path()), MacMicAudioSource(queue),
         } {
-            try voice.run_voice_turn(heard, cfg, .None, mut repeat)
+            try voice.run_voice_turn(voice.VoiceConfig { prompt_hint: hint, ..heard.clone() }, cfg, .None, mut repeat)
         }
         done.store(true, .Release)
         std.tasks.Task.join_ok(move pump)
         (move turn)?
     }
+}
+
+/// Names on the screen for the speech engine to expect. Hearing works without them.
+pub fn screen_vocabulary() -> str needs { core.Environment } {
+    let seen: Option<core.Observation> = try core.Environment.observe(.Never, false)
+    match seen { .Some(obs) => voice.voice_hints_from_obs(obs), .None => "" }
 }
 
 // Wiring ---------------------------------------------------------------------------------------
@@ -396,19 +695,67 @@ needs { platform_mac.MacShim, core.ClockSvc } fails { core.WingsuitError } {
     fail core.WingsuitError.new("$name did not start")
 }
 
+/// The one window that `wanted` names: its number, its whole title, or a part of its title that no
+/// other window has. `pid` 0 looks in every app.
+pub fn pick_window(windows: [platform_mac.WindowInfo], wanted: str, pid: i32) -> platform_mac.WindowInfo fails { core.WingsuitError } {
+    let mine: Vec<platform_mac.WindowInfo> = []
+    for w in windows { if pid == 0i32 || w.pid == pid { mine.push(w.clone()) } }
+    for w in mine { if "${w.window_id}" == wanted { return w.clone() } }
+    let folded = std.text.ascii_lower_str(wanted)
+    let (whole, part): (Vec<platform_mac.WindowInfo>, Vec<platform_mac.WindowInfo>) = ([], [])
+    for w in mine {
+        let title = std.text.ascii_lower_str(w.title)
+        if title == folded { whole.push(w.clone()) } else if title.contains(folded) { part.push(w.clone()) }
+    }
+    let found = if whole.is_empty() { part } else { whole }
+    if found.is_empty() { fail core.WingsuitError.new("no window is called \"$wanted\"; `wingsuit apps` lists them") }
+    if found.len() > 1u64 {
+        let ids: Vec<str> = []
+        for w in found { ids.push("${w.window_id} (${printable(w.app)})") }
+        fail core.WingsuitError.new("more than one window is called \"$wanted\"; choose one by its number: ${std.text.join(ids, ", ")}")
+    }
+    found[0].clone()
+}
+
+/// Point `cfg` at the window and display in `body`. A title is looked up once, here, so the choice
+/// cannot move to another window when titles change.
+priv fn choose_window(mut cfg: platform_mac.MacEnvConfig, body: BodyArgs) needs { platform_mac.MacShim } fails { core.WingsuitError } {
+    cfg.display_index = body.display ?? 0i32
+    if body.window.is_empty() { return }
+    let w = pick_window(platform_mac.list_windows(), body.window, cfg.target_pid)?
+    cfg.target_window_id = w.window_id
+    cfg.target_pid = w.pid
+    if body.display is .None { cfg.display_index = std.num.max(w.display, 0i32) }
+}
+
 /// Looking never opens an app or moves a window, and captures the window even when it is covered.
-priv fn mac_view_config(app: str) -> platform_mac.MacEnvConfig needs { platform_mac.MacShim } fails { core.WingsuitError } {
+priv fn mac_view_config(body: BodyArgs) -> platform_mac.MacEnvConfig needs { platform_mac.MacShim } fails { core.WingsuitError } {
     let cfg = platform_mac.MacEnvConfig { background: true, show_pings: false }
-    if app.is_empty() { return cfg }
-    let .Some(pid) = platform_mac.find_app(app) else { fail core.WingsuitError.new("$app is not running") }
-    cfg.target_pid = pid
+    if !body.app.is_empty() {
+        let .Some(pid) = platform_mac.find_app(body.app) else { fail core.WingsuitError.new("${body.app} is not running") }
+        cfg.target_pid = pid
+    }
+    choose_window(mut cfg, body)?
+    // A display has no controls of its own, so look at the window on top of it.
+    if body.display is .Some(n) && body.window.is_empty() {
+        let .Some(top) = top_window(platform_mac.list_windows(), n, cfg.target_pid) else { fail core.WingsuitError.new("there is no window on display $n; `wingsuit apps` lists them") }
+        cfg.target_window_id = top.window_id
+        cfg.target_pid = top.pid
+    }
     cfg
+}
+
+/// The front window on `display`. `windows` come front to back.
+pub fn top_window(windows: [platform_mac.WindowInfo], display: i32, pid: i32) -> Option<platform_mac.WindowInfo> {
+    for w in windows { if w.display == display && (pid == 0i32 || w.pid == pid) { return .Some(w.clone()) } }
+    .None
 }
 
 priv fn mac_act_config(body: BodyArgs) -> platform_mac.MacEnvConfig
 needs { platform_mac.MacShim, core.ClockSvc, std.sys.Stdio } fails { core.WingsuitError } {
     let cfg = platform_mac.MacEnvConfig { background: body.background }
     if !body.app.is_empty() { cfg.target_pid = open_mac_app(body.app, body.background)? }
+    choose_window(mut cfg, body)?
     if (try platform_mac.start_screen(cfg)) is .Err(e) { print_note("warning: ${e.message}") }
     cfg
 }
@@ -430,98 +777,171 @@ pub fn start_mac(job: Job) needs { platform_mac.MacShim } fails { core.WingsuitE
 /// The Mac body for `job`. Only a job that acts may open an app or start the screen stream.
 pub fn mac_body(job: Job, body: BodyArgs) -> platform_mac.MacEnvConfig
 needs { platform_mac.MacShim, core.ClockSvc, std.sys.Stdio } fails { core.WingsuitError } {
-    if job is .See { .. } { mac_view_config(body.app)? } else { mac_act_config(body)? }
+    if only_looks(job) { mac_view_config(body)? } else { mac_act_config(body)? }
 }
 
 /// An MCP client owns standard input, so nobody can type an approval there.
 pub fn can_ask(job: Job) -> bool { !(job is .Serve { .. }) }
 
 /// Run `job` in a browser, reached over the DevTools protocol or through a remote body server.
-pub fn run_in_browser(job: Job, body: BodyArgs) -> u8
+pub fn run_in_browser(job: Job, body: BodyArgs, log: EventLog) -> u8
 needs {
     core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client, http.HostLookup, tls.Tls,
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process, std.sys.Env,
     std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
     if body.cdp_port is .Some(port) {
-        return provide { browser.BrowserEnv(browser.BrowserConfig { cdp_port: port }) } { do_job(job, .Browser)? }
+        return provide { browser.BrowserEnv(browser.BrowserConfig { cdp_port: port, tab_id: body.tab.clone() }) } { do_job(job, .Browser, log)? }
     }
     let cfg = browser.RemoteBodyConfig { base_url: body.remote_url.clone(), token: body.remote_token.clone(), extra_header: body.remote_header.clone() }
-    provide { browser.RemoteBodyEnv(cfg) } { do_job(job, .Browser)? }
+    provide { browser.RemoteBodyEnv(cfg) } { do_job(job, .Browser, log)? }
 }
 
-/// Run `job` on whatever body, clock, kill switch and overlay the caller provides, with the planner
-/// its session asks for.
-pub fn do_job(job: Job, platform: core.Platform) -> u8
+/// Only the transport runs on other tasks. The body stays on the main thread.
+priv fn concurrent_planned(cell: std.sync.Shared<std.sync.Mutex<McpRunTracker>>, session: Session, args: McpArgs, platform: core.Platform) -> u8
 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+    core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
+    core.Planner, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+} fails { core.WingsuitError } {
+    let cfg = session_config(session, RunArgs { task: "", body: args.body.clone(), strict_safety: args.strict }, platform)
+    cfg.allowed_apps = args.allowed.clone()
+    provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } {
+        let daemon = args.command == "daemon"
+        let secret = if daemon { daemon_token(args, session.data)? } else { "" }
+        scope {
+            let transport = fork {
+                if daemon { try daemon_transport(cell, args.port, secret) }
+                else { try mcp_transport(cell, args.read_only, platform == .Linux) }
+            }
+            desktop_worker(cell, args, cfg, session.data)
+            std.tasks.Task.join_ok(move transport)?
+        }
+    }
+}
+
+/// The planner captures its own streaming transport. Restore strict HTTP for every
+/// other consumer, including the safety model, before entering the pilot.
+pub fn do_job(job: Job, platform: core.Platform, log: EventLog) -> u8
+needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
     core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
     std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
-    let .Listen { session, asr, hands_free, background } = job else { return do_typed_job(job, platform)? }
+    let session = match job {
+        .See { som, out_image } => return see_screen(som, out_image)?,
+        .Run { session, .. } | .Chat { session, .. } | .Serve { session, .. } | .Listen { session, .. } => session,
+    }
     match session.planner {
         .Anthropic { model, api_key, base_url } => {
-            provide { models.AnthropicPlanner(model, api_key, base_url, 4096u64) } { listen_with(session, asr, hands_free, background, platform)? }
+            let local = models.is_loopback_url(base_url)
+            let transport = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
+            provide { http.Client.Reactor(transport), models.AnthropicPlanner(model, api_key, base_url, 4096u64) } {
+                provide { http.Client.Live } { planned_job(job, platform, log)? }
+            }
         },
         .OpenAICompat { provider, model, api_key, base_url } => {
             let effort = std.sys.Env.var_non_empty("WINGSUIT_REASONING_EFFORT")
-            provide { models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } { listen_with(session, asr, hands_free, background, platform)? }
+            let local = models.is_loopback_url(base_url)
+            let transport = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
+            provide { http.Client.Reactor(transport), models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } {
+                provide { http.Client.Live } { planned_job(job, platform, log)? }
+            }
         },
-        .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
-        .CodexCli(model) => provide { models.CodexCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
-        .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
-        .AgyCli(model) => provide { models.AgyCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
-        .Unavailable(reason) => provide { NoPlanner(reason) } { listen_with(session, asr, hands_free, background, platform)? },
+        spec => provide { models.ClaudeCliPlanner(claude_cli_model(spec)), RoutedCliPlanner(spec) } { planned_job(job, platform, log)? },
     }
 }
 
-priv fn listen_with(session: Session, asr: AsrSpec, hands_free: bool, background: bool, platform: core.Platform) -> u8
+priv fn planned_job(job: Job, platform: core.Platform, log: EventLog) -> u8
 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+    core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
+    std.sys.Env, std.sys.Process, core.Planner, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+} fails { core.WingsuitError } {
+    let cell = std.sync.Shared.new_mutex(McpRunTracker {})
+    defer std.sync.Shared.release_mutex(move cell)
+    let daemon = match job { .Serve { args, .. } => args.command == "daemon", _ => false }
+    provide { TrackedInterrupt(cell, job is .Serve { .. }), DaemonOverlay(cell, daemon) } {
+        if job is .Serve { session, args } && args.command == "live" {
+            let cfg = session_config(session, RunArgs { task: "", body: args.body.clone(), strict_safety: args.strict }, platform)
+            return provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } { live_session(args, cfg)? }
+        }
+        match job {
+            .Serve { session, args } => concurrent_planned(cell, session, args, platform)?,
+            .Listen { session, asr, style, background } => listen_with(session, asr, style, background, platform)?,
+            .Run { session, args, preset } => do_run(session, args, preset, platform, log)?,
+            .Chat { session, args } => chat_loop(session, args, platform),
+            .See { som, out_image } => see_screen(som, out_image)?,
+        }
+    }
+}
+
+priv fn listen_with(session: Session, asr: AsrSpec, style: ListenStyle, background: bool, platform: core.Platform) -> u8
+needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
     core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim,
     http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
-    listen_loop(session, asr, hands_free, pilot_config(session.planner, platform, background))?
+    let cfg = pilot_config(session.planner, platform, background)
+    apply_safety(mut cfg, session.config)
+    if !session.config.app_notes.is_empty() {
+        if (try core.Environment.observe(.Never, false)) is .Ok(obs) { cfg.app_notes = merge_notes([], session.config, obs.app) }
+    }
+    listen_loop(session, asr, style, cfg)?
 }
 
 /// `do_job` for a body that cannot listen. Voice transcribes on another thread, and the compiler
 /// refuses to build it over the X11 library, which is not safe to call from two.
-pub fn do_typed_job(job: Job, platform: core.Platform) -> u8
+pub fn do_typed_job(job: Job, platform: core.Platform, log: EventLog) -> u8
 needs {
-    core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
-    std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+    core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, platform_linux.LinuxShim, http.Client,
+    std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
     let session = match job {
         .See { som, out_image } => return see_screen(som, out_image)?,
-        .Run { session, .. } | .Serve { session, .. } => session,
+        .Run { session, .. } | .Chat { session, .. } | .Serve { session, .. } => session,
         .Listen { .. } => fail core.WingsuitError.new("`listen` needs macOS for the microphone and the talk key"),
     }
     match session.planner {
         .Anthropic { model, api_key, base_url } => {
-            provide { models.AnthropicPlanner(model, api_key, base_url, 4096u64) } { do_planned(job, platform)? }
+            let local = models.is_loopback_url(base_url)
+            let transport = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
+            provide { http.Client.Reactor(transport), models.AnthropicPlanner(model, api_key, base_url, 4096u64) } {
+                provide { http.Client.Live } { do_planned(job, platform, log)? }
+            }
         },
         .OpenAICompat { provider, model, api_key, base_url } => {
             let effort = std.sys.Env.var_non_empty("WINGSUIT_REASONING_EFFORT")
-            provide { models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } { do_planned(job, platform)? }
+            let local = models.is_loopback_url(base_url)
+            let transport = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
+            provide { http.Client.Reactor(transport), models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } {
+                provide { http.Client.Live } { do_planned(job, platform, log)? }
+            }
         },
-        .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { do_planned(job, platform)? },
-        .CodexCli(model) => provide { models.CodexCliPlanner(model) } { do_planned(job, platform)? },
-        .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { do_planned(job, platform)? },
-        .AgyCli(model) => provide { models.AgyCliPlanner(model) } { do_planned(job, platform)? },
-        .Unavailable(reason) => provide { NoPlanner(reason) } { do_planned(job, platform)? },
+        spec => provide { models.ClaudeCliPlanner(claude_cli_model(spec)), RoutedCliPlanner(spec) } { do_planned(job, platform, log)? },
     }
 }
 
-priv fn do_planned(job: Job, platform: core.Platform) -> u8
+priv fn do_planned(job: Job, platform: core.Platform, log: EventLog) -> u8
 needs {
-    core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim,
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+    core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, platform_linux.LinuxShim,
     http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
     match job {
         .See { som, out_image } => see_screen(som, out_image)?,
-        .Run { session, args } => do_run(session, args, platform)?,
+        .Run { session, args, preset } => do_run(session, args, preset, platform, log)?,
+        .Chat { session, args } => chat_loop(session, args, platform),
         .Listen { .. } => fail core.WingsuitError.new("listening starts in do_job"),
-        .Serve { session, background } => {
-            let cfg = pilot_config(session.planner, platform, background)
-            provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } { serve_mcp(cfg, session.data)? }
+        .Serve { session, args } => {
+            let cfg = session_config(session, RunArgs { task: "", body: args.body.clone(), strict_safety: args.strict }, platform)
+            cfg.allowed_apps = args.allowed.clone()
+            provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } {
+                let cell = std.sync.Shared.new_mutex(McpRunTracker {})
+                defer std.sync.Shared.release_mutex(move cell)
+                sync_transport(cell, args, cfg, session.data)?
+            }
         },
     }
 }

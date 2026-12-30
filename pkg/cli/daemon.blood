@@ -1,0 +1,220 @@
+/// Local HTTP transport. Authenticate before reading any body or touching the worker.
+namespace cli
+
+@derive(std.Copy, std.Json)
+priv struct Approval {
+    allow: bool,
+}
+
+priv fn daemon_token(args: McpArgs, data: DataDir) -> str needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    if !args.token.trim().is_empty() { return args.token.clone() }
+    let .Ok(bytes) = try std.sys.Random.bytes(32u64) else { fail core.WingsuitError.new("cannot generate daemon token") }
+    let secret = core.bytes_to_hex(bytes)
+    let path = std.path.join(data.root, "daemon.token")
+    write_private(path, secret)?
+    print_note("daemon token written to $path")
+    secret
+}
+
+priv fn valid_host(host: str) -> bool {
+    let h = std.text.ascii_lower_str(host)
+    for base in ["localhost", "127.0.0.1", "[::1]"] {
+        if h == base { return true }
+        if h.starts_with("$base:") {
+            let port = h[base.len()+1u64..]
+            for i in 0..port.len() { if port.byte(i) < '0' || port.byte(i) > '9' { return false } }
+            let n = std.num.parse_u64(port) ?? 0u64
+            return n > 0u64 && n <= 65535u64
+        }
+    }
+    false
+}
+priv fn reply(fd: std.os.Fd, status: str, body: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let response = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n$body"
+    std.sys.Net.send(fd,std.bytes.of_str(response).view_of())?
+}
+
+priv fn const_time_eq(a: str, b: str) -> bool {
+    let max_len = if a.len() > b.len() { a.len() } else { b.len() }
+    let diff: u8 = if a.len() == b.len() { 0u8 } else { 1u8 }
+    for i in 0..max_len {
+        let ba = if i < a.len() { a.byte(i) } else { 0u8 }
+        let bb = if i < b.len() { b.byte(i) } else { 0u8 }
+        diff = diff | (ba ^ bb)
+    }
+    diff == 0u8
+}
+
+priv fn readable(mut poll: std.sys.Poller, deadline: u64) -> bool needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    if now>=deadline { return false }
+    let ready = Vec.with_capacity(std.sys.POLL_BATCH)
+    std.sys.Poll.wait(mut poll,mut ready,.Some(deadline-now))?>0u64
+}
+
+priv fn serve_one(fd: std.os.Fd, secret: str, cell: std.sync.Shared<std.sync.Mutex<McpRunTracker>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let deadline = std.sys.Clock.now()+10000000000u64
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll,fd.borrow().raw_fd(),std.sys.Token { raw:1u64 },std.sys.Interest.of(.Readable))?
+    let buf = std.bytes.Bytes.new()
+    let bad = "{\"error\":\"invalid HTTP request\"}"
+    let header = ""
+    while true {
+        if buf.len()>=16384u64 { return reply(fd,"400 Bad Request",bad)? }
+        if !readable(mut poll,deadline)? || std.sys.Net.recv_upto(fd,mut buf,4096u64)?==0u64 { return }
+        let bytes = buf.view_of()
+        let end = 0u64
+        for i in 3u64..bytes.len() {
+            if bytes[i-3u64]==13u8 && bytes[i-2u64]==10u8 && bytes[i-1u64]==13u8 && bytes[i]==10u8 {
+                end=i+1u64
+                break
+            }
+        }
+        if end>0u64 {
+            let .Ok(s) = try std.text.from_utf8_slice(bytes[0..end]) else { return reply(fd,"400 Bad Request",bad)? }
+            header=s.clone()
+            break
+        }
+    }
+    let lines = header.split("\r\n")
+    let parts = lines[0].split(" ")
+    if parts.len()!=3u64 || (parts[0]!="GET" && parts[0]!="POST") { return reply(fd,"400 Bad Request",bad)? }
+    let length: Option<u64> = .None
+    let token = ""
+    let origin = false
+    let last = 0u64
+    let got_host = false
+    let host = ""
+    let content_type = ""
+    for i in 1u64..lines.len() {
+        let line = lines[i]
+        if line.is_empty() { continue }
+        let .Ok(pos) = try line.find(":") else { return reply(fd,"400 Bad Request",bad)? }
+        let name = std.text.ascii_lower_str(line[0..pos].trim())
+        let value = line[pos+1u64..line.len()].trim()
+        if name=="transfer-encoding" { return reply(fd,"400 Bad Request",bad)? }
+        if name=="x-wingsuit-token" { token=value.clone() }
+        if name=="origin" { origin=true }
+        if name=="host" {
+            if got_host { return reply(fd,"403 Forbidden",bad)? }
+            got_host = true
+            host=value.clone()
+        }
+        if name=="authorization" && value.starts_with("Bearer ") { token=value[7..].clone() }
+        if name=="last-event-id" { last=std.num.parse_u64(value) ?? 0u64 }
+        if name=="content-type" { content_type=value.clone() }
+        if name=="content-length" {
+            if length is .Some(_) { return reply(fd,"400 Bad Request",bad)? }
+            length=try std.num.parse_u64(value)
+            if length is .None { return reply(fd,"400 Bad Request",bad)? }
+        }
+    }
+    if origin { return reply(fd,"403 Forbidden","{\"error\":\"cross-origin requests forbidden\"}")? }
+    if !valid_host(host) { return reply(fd,"403 Forbidden","{\"error\":\"forbidden host\"}")? }
+    if secret.is_empty() || !const_time_eq(token,secret) { return reply(fd,"401 Unauthorized","{\"error\":\"unauthorized\"}")? }
+    if parts[0]=="POST" && std.text.ascii_lower_str(content_type).split(";")[0].trim() != "application/json" { return reply(fd,"415 Unsupported Media Type","{\"error\":\"application/json required\"}")? }
+    if parts[0]=="POST" && length is .None { return reply(fd,"411 Length Required",bad)? }
+    let size = length ?? 0u64
+    if size>1048576u64 { return reply(fd,"413 Content Too Large",bad)? }
+    let total = header.len()+size
+    while buf.len()<total {
+        let need = total-buf.len()
+        if !readable(mut poll,deadline)? || std.sys.Net.recv_upto(fd,mut buf,need)?==0u64 { return }
+    }
+    let .Ok(body) = try std.text.from_utf8_slice(buf.view_of()[header.len()..total]) else { return reply(fd,"400 Bad Request",bad)? }
+    if parts[0] == "GET" && parts[1] == "/v1/events" {
+        let available = std.sync.Shared.with_mutex(cell) { t =>
+            if t.streams >= 2u64 { false } else { t.streams += 1u64; true }
+        }
+        if !available { return reply(fd, "503 Service Unavailable", bad)? }
+        defer std.sync.Shared.with_mutex(cell) { t => t.streams -= 1u64 }
+        std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?
+        let tick = 0u64
+        loop {
+            let frames = std.sync.Shared.with_mutex(cell) { t =>
+                let out = ""
+                for (seq, json) in t.events {
+                    if seq > last { out.push("id: $seq\ndata: $json\n\n") }
+                }
+                (out, t.seq)
+            }
+            let (text, seq) = frames
+            if !text.is_empty() { std.sys.Net.send(fd, text)?; last = seq }
+            tick += 1u64
+            if tick % 100u64 == 0u64 { std.sys.Net.send(fd, ": ping\n\n")? }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+    }
+    let now = std.sys.Clock.now()/1000000u64
+    let (status, text) = std.sync.Shared.with_mutex(cell) { t => daemon_route(mut t, parts[0], parts[1], body, now) }
+    reply(fd, status, text)?
+}
+
+priv fn daemon_route(mut t: McpRunTracker, method: str, path: str, body: str, now: u64) -> (str, str) {
+    let bad = ("400 Bad Request", r#"{"error":"invalid request"}"#)
+    let missing = ("404 Not Found", r#"{"error":"unknown id or route"}"#)
+    let conflict = ("409 Conflict", r#"{"error":"not available"}"#)
+    let busy = t.status.state == "running"
+    let id = t.status.run_id.clone()
+    if method == "GET" {
+        if path == "/v1/health" {
+            let active = if busy { id.clone() } else { "" }
+            return ("200 OK", "{\"ok\":true,\"version\":\"$VERSION\",\"running\":$busy,\"stopped\":${t.status.stopped},\"active_run_id\":\"$active\"}")
+        }
+        if path.starts_with("/v1/runs/") && path.len() > 9u64 {
+            let wanted = path[9..]
+            if wanted == id { return ("200 OK", std.json.encode(t.status)) }
+            if t.history.get_cloned(wanted) is .Some(text) { return ("200 OK", text.clone()) }
+        }
+        return missing
+    }
+    if path == "/v1/runs" {
+        let .Ok(call) = try arguments<RunCall>(body) else { return bad }
+        if call.task.trim().is_empty() || !is_one_of(call.mode, ["act", "guide", "dry-run"]) { return bad }
+        if busy || t.status.human_stopped { return conflict }
+        return ("202 Accepted", start_request(mut t, Request { name: "wingsuit_run", args: body.clone(), wait: false }, now))
+    }
+    if !id.is_empty() && path == "/v1/runs/$id/stop" {
+        if !busy { return conflict }
+        t.status.stopped = true
+        return ("200 OK", r#"{"ok":true,"stopped":true}"#)
+    }
+    if path.starts_with("/v1/approvals/") {
+        if t.resolved.contains(path[14..]) { return conflict }
+        if t.approval.is_empty() || path != "/v1/approvals/${t.approval}" { return missing }
+        if t.decision is .Some(_) || !busy || t.status.stopped { return conflict }
+        let .Ok(answer) = try arguments<Approval>(body) else { return bad }
+        t.decision = .Some(answer.allow)
+        return ("200 OK", r#"{"ok":true}"#)
+    }
+    missing
+}
+
+/// Reserve capacity for control requests even when both stream slots are occupied.
+priv fn accept_loop(listener: std.os.Fd, secret: str, cell: std.sync.Shared<std.sync.Mutex<McpRunTracker>>)
+needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    loop {
+        let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+        defer std.sys.Net.close_quiet(move fd)
+        if (try serve_one(fd, secret, cell)) is .Err(_) { continue }
+    }
+}
+
+priv fn daemon_transport(cell: std.sync.Shared<std.sync.Mutex<McpRunTracker>>, port: u16, secret: str) -> u8
+needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { core.WingsuitError } {
+    defer std.sync.Shared.with_mutex(cell) { t => t.closed = true }
+    let listener = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 32 })? }
+        catch { e => fail io_failure("listen on 127.0.0.1:$port", e) }
+    defer std.sys.Net.close_quiet(move listener)
+    scope {
+        let first = fork { accept_loop(listener, secret, cell) }
+        let second = fork { accept_loop(listener, secret, cell) }
+        accept_loop(listener, secret, cell)
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move second)
+    }
+    0u8
+}

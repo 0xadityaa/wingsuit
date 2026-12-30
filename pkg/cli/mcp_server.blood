@@ -7,28 +7,51 @@ pub struct McpState {
     /// The person pressed stop, during a call or between calls. Nothing acts again until the server is
     /// restarted, so a client cannot undo a stop by asking again.
     pub stopped: bool = false,
+    pub read_only: bool = false,
 }
 
-@derive(std.Copy, std.Json)
+@derive(std.Json)
 priv struct SeeCall {
     image: bool = false,
+    find: str = "",
+    tabs: bool = false,
+}
+
+@derive(std.Json)
+priv struct TargetCall {
+    target: str,
+    label: str = "",
+    grid: bool = true,
 }
 
 @derive(std.Json)
 priv struct ActCall {
     actions: str,
     task: str = "",
+    mode: str = "act",
 }
 
 @derive(std.Json)
 priv struct RunCall {
     task: str,
+    mode: str = "act",
+    wait: bool = true,
+    dry_run: bool = false,
+    guide: bool = false,
 }
 
-priv const SEE_SCHEMA: str = r#"{"type":"object","properties":{"image":{"type":"boolean","description":"Also return a screenshot with the element numbers drawn on it"}},"additionalProperties":false}"#
-priv const ACT_SCHEMA: str = r#"{"type":"object","properties":{"actions":{"type":"string","description":"One action per line, e.g. click 12, fill 3 \"text\", key cmd+s, scroll down 5, menu \"File > Save\", expect \"Saved\""},"task":{"type":"string","description":"What these actions are for, in a few words; the safety check and the audit log use it"}},"required":["actions"],"additionalProperties":false}"#
-priv const RUN_SCHEMA: str = r#"{"type":"object","properties":{"task":{"type":"string","description":"The task in plain words"}},"required":["task"],"additionalProperties":false}"#
-priv const EMPTY_SCHEMA: str = r#"{"type":"object","properties":{},"additionalProperties":false}"#
+@derive(std.Json)
+priv struct WorkflowCall {
+    action: str,
+    name: str = "",
+    vars: Map<str, str> = Map.new(),
+    dry_run: bool = false,
+}
+
+@derive(std.Json)
+priv struct StatusCall {
+    run_id: str = "",
+}
 
 priv struct ToolText {
     name: str,
@@ -47,25 +70,19 @@ priv fn tool(t: ToolText, read_only: bool) -> mcp.Tool fails { mcp.Error } {
         })
 }
 
-pub fn mcp_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
-    [
-        tool(ToolText {
-            name: "wingsuit_see", title: "See the screen", schema: SEE_SCHEMA.clone(),
-            about: "Read the current app or page as text. Every control has a number that wingsuit_act can use.",
-        }, true)?,
-        tool(ToolText {
-            name: "wingsuit_act", title: "Act on the screen", schema: ACT_SCHEMA.clone(),
-            about: "Carry out actions on numbered controls and return the results and what changed. Actions that look hard to undo wait for the person's approval, or are declined when nobody can give it.",
-        }, false)?,
-        tool(ToolText {
-            name: "wingsuit_run", title: "Run a task", schema: RUN_SCHEMA.clone(),
-            about: "Give wingsuit a whole task and let its own model carry it out. Slower than wingsuit_act, but needs no numbers.",
-        }, false)?,
-        tool(ToolText {
-            name: "wingsuit_verify_audit", title: "Verify the audit log", schema: EMPTY_SCHEMA.clone(),
-            about: "Check that nobody has edited the log of everything wingsuit has done.",
-        }, true)?,
-    ]
+pub fn mcp_tools(read_only: bool = false) -> Vec<mcp.Tool> fails { mcp.Error } {
+    let out: Vec<mcp.Tool> = []
+    out.push(tool(ToolText { name: "wingsuit_see", title: "see", about: "Read numbered controls or browser tabs", schema: r#"{"type":"object","properties":{"image":{"type":"boolean"},"find":{"type":"string"},"tabs":{"type":"boolean"}},"additionalProperties":false}"# }, true)?)
+    out.push(tool(ToolText { name: "wingsuit_zoom", title: "zoom", about: "Magnify an element ID or @x,y with the body coordinate grid", schema: r#"{"type":"object","properties":{"target":{"type":"string"},"grid":{"type":"boolean"}},"additionalProperties":false,"required":["target"]}"# }, true)?)
+    out.push(tool(ToolText { name: "wingsuit_point", title: "point", about: "Highlight an element ID, label or @x,y without input", schema: r#"{"type":"object","properties":{"target":{"type":"string"},"label":{"type":"string"}},"additionalProperties":false,"required":["target"]}"# }, true)?)
+    if !read_only { out.push(tool(ToolText { name: "wingsuit_act", title: "act", about: "Run gated action lines such as click 12 or point 3", schema: r#"{"type":"object","properties":{"actions":{"type":"string"},"task":{"type":"string"},"mode":{"type":"string","enum":["act","dry-run","guide"]}},"additionalProperties":false,"required":["actions"]}"# }, false)?) }
+    if !read_only { out.push(tool(ToolText { name: "wingsuit_run", title: "run", about: "Give the planner a task", schema: r#"{"type":"object","properties":{"task":{"type":"string"},"mode":{"type":"string","enum":["act","dry-run","guide"]},"wait":{"type":"boolean"}},"additionalProperties":false,"required":["task"]}"# }, false)?) }
+    out.push(tool(ToolText { name: "wingsuit_status", title: "status", about: "Inspect the latest run", schema: r#"{"type":"object","properties":{"run_id":{"type":"string"}},"additionalProperties":false}"# }, true)?)
+    if !read_only { out.push(tool(ToolText { name: "wingsuit_stop", title: "stop", about: "Stop until the server restarts", schema: r#"{"type":"object","properties":{},"additionalProperties":false}"# }, false)?) }
+    out.push(tool(ToolText { name: "wingsuit_apps", title: "apps", about: "List windows or browser tabs", schema: r#"{"type":"object","properties":{"tabs":{"type":"boolean"}},"additionalProperties":false}"# }, true)?)
+    out.push(tool(ToolText { name: "wingsuit_workflows", title: "workflows", about: if read_only { "List or show saved workflows" } else { "List, show or replay saved workflows" }, schema: if read_only { r#"{"type":"object","properties":{"action":{"type":"string","enum":["list","show"]},"name":{"type":"string"}},"additionalProperties":false,"required":["action"]}"# } else { r#"{"type":"object","properties":{"action":{"type":"string","enum":["list","show","run"]},"name":{"type":"string"},"vars":{"type":"object"},"dry_run":{"type":"boolean"}},"additionalProperties":false,"required":["action"]}"# } }, read_only)?)
+    out.push(tool(ToolText { name: "wingsuit_verify_audit", title: "verify_audit", about: "Verify the audit log", schema: r#"{"type":"object","properties":{},"additionalProperties":false}"# }, true)?)
+    out
 }
 
 /// Sends a fixed script, then answers with the results and the changed screen that the pilot hands
@@ -121,14 +138,30 @@ needs {
     let run = provide { ScriptPlanner(std.text.join(lines, "\n")) } {
         core.run_pilot(goal, once, .None, mut core.RepeatState.new())
     }
-    match run.outcome {
-        .Done(report) => if step_failed(report, run.journal) { mcp.Tool.Result.error(report.clone()) } else { mcp.Tool.Result.text(report.clone()) },
-        other => mcp.Tool.Result.error(describe_outcome(other)),
-    }
+    run_reply(run, true)
 }
 
-priv fn see(with_image: bool) -> mcp.Tool.Result needs { core.Environment } fails { core.WingsuitError } {
+priv fn run_reply(run: core.RunResult, script: bool = false) -> mcp.Tool.Result {
+    if script { return match run.outcome {
+        .Done(report) => if step_failed(report, run.journal) { mcp.Tool.Result.error(report.clone()) } else { mcp.Tool.Result.text(report.clone()) },
+        other => mcp.Tool.Result.error(describe_outcome(other)),
+    } }
+    let report = describe_run(run)
+    if exit_code(run.outcome) == 0u8 { mcp.Tool.Result.text(report) } else { mcp.Tool.Result.error(report) }
+}
+
+priv fn see(call: SeeCall) -> mcp.Tool.Result needs { core.Environment } fails { core.WingsuitError } {
+    let with_image = call.image
     let obs = core.Environment.observe(if with_image { .Always } else { .Never }, true)?
+    let query = std.text.ascii_lower_str(call.find.trim())
+    if !query.is_empty() {
+        let matches: Vec<core.UIElement> = []
+        for e in obs.elements {
+            if std.text.ascii_lower_str(e.label).contains(query) || std.text.ascii_lower_str(e.role).contains(query) ||
+                (!e.secure && std.text.ascii_lower_str(e.value ?? "").contains(query)) { matches.push(e.clone()) }
+        }
+        obs.elements = matches
+    }
     let result = mcp.Tool.Result.text(core.format_obs_full(obs))
     if with_image {
         match obs.image_jpeg {
@@ -146,23 +179,99 @@ priv fn arguments<T: std.Json>(raw: str) -> T fails { core.WingsuitError } {
     }
 }
 
-priv fn dispatch(name: str, args: str, cfg: core.PilotConfig, data: DataDir) -> mcp.Tool.Result
+priv fn with_mode(cfg: core.PilotConfig, mode: str) -> core.PilotConfig fails { core.WingsuitError } {
+    if !is_one_of(mode, ["act", "dry-run", "guide"]) { fail core.WingsuitError.new("unknown run mode") }
+    core.PilotConfig { dry_run: mode == "dry-run", guide: mode == "guide", ..cfg.clone() }
+}
+
+priv fn highlight(call: TargetCall) -> mcp.Tool.Result needs { core.Environment, core.OverlaySvc } fails { core.WingsuitError } {
+    let query = call.target.trim()
+    if query.starts_with("@") {
+        let .Some((x, y)) = parse_place(query) else { fail core.WingsuitError.new("invalid coordinates") }
+        let obs = core.Environment.observe(.Always, false)?
+        let px = obs.image_origin_x + x * obs.image_scale
+        let py = obs.image_origin_y + y * obs.image_scale
+        core.OverlaySvc.emit(.Pointed { x: px, y: py, w: 0.0, h: 0.0, label: call.label.clone() })
+        return mcp.Tool.Result.text(describe_place(px, py, 0.0, 0.0))
+    }
+    let obs = core.Environment.observe(.Never, false)?
+    let number: Option<u64> = try std.num.parse_u64(query)
+    let found = match number { .Some(id) => obs.find_element(id), .None => core.find_point_target(query, obs) }
+    let .Some(e) = found else { fail core.WingsuitError.new("no unique target") }
+    let r = e.frame
+    core.OverlaySvc.emit(.Pointed { x: r.x, y: r.y, w: r.w, h: r.h, label: if call.label.is_empty() { e.label.clone() } else { call.label.clone() } })
+    mcp.Tool.Result.text("${core.format_element_line(e)} at ${describe_place(r.x, r.y, r.w, r.h)}")
+}
+
+/// Native zoom crops include a grid. For an unmarked crop use the masked
+/// screenshot from this observation, in its own image coordinates.
+priv fn plain_zoom(target: core.Target, obs: core.Observation) -> Option<Vec<u8>> {
+    let jpeg = obs.image_jpeg?
+    let decoded: Option<image.Image> = try image.decode(jpeg, image.Caps.default())
+    let img = decoded?
+    let (cx, cy) = match target {
+        .Point { x, y } => (x, y),
+        .Element(id) => {
+            let e = obs.find_element(id)?
+            if obs.image_scale <= 0.0 { return .None }
+            ((e.frame.center_x() - obs.image_origin_x) / obs.image_scale, (e.frame.center_y() - obs.image_origin_y) / obs.image_scale)
+        },
+    }
+    let z = vision.compute_zoom_region(img.w, img.h, cx, cy, 400u32, 2u32)
+    let encoded: Option<Vec<u8>> = try {
+        let crop = image.crop(img, image.Rect { x: z.crop_x, y: z.crop_y, w: z.crop_w, h: z.crop_h })?
+        image.jpeg_encode(image.resample(crop, z.crop_w * z.scale, z.crop_h * z.scale, .Nearest)?, 85u32)?
+    }
+    encoded
+}
+
+priv fn zoom_result(call: TargetCall) -> mcp.Tool.Result needs { core.Environment } fails { core.WingsuitError } {
+    let .Some(.Zoom(target)) = core.parse_action("zoom ${call.target}") else { fail core.WingsuitError.new("expected element ID or @x,y") }
+    let obs = core.Environment.observe(.Always, false)?
+    let crop = if call.grid { core.Environment.zoom(target, obs) } else { plain_zoom(target, obs) }
+    let .Some(jpeg) = crop else { fail core.WingsuitError.new("zoom unavailable") }
+    let result = mcp.Tool.Result.text(if call.grid { "Zoom with screen coordinates" } else { "Zoom" })
+    result.content.push(.Image { data_base64: std.enc.base64_str(jpeg.view_of(), .Standard), mime_type: "image/jpeg" })
+    result
+}
+
+priv fn dispatch(name: str, args: str, cfg: core.PilotConfig, data: DataDir, state: McpState) -> mcp.Tool.Result
 needs {
     core.Environment, core.Planner, core.Decider, core.InterruptSvc, core.OverlaySvc, core.ClockSvc,
     core.AuditSink, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
+    if state.read_only && is_one_of(name, ["wingsuit_act", "wingsuit_run", "wingsuit_stop"]) { fail core.WingsuitError.new("read-only server") }
     match name {
-        "wingsuit_see" => see(arguments<SeeCall>(args)?.image)?,
+        "wingsuit_see" => see(arguments<SeeCall>(args)?)?,
+        "wingsuit_zoom" => zoom_result(arguments<TargetCall>(args)?)?,
+        "wingsuit_point" => highlight(arguments<TargetCall>(args)?)?,
+        "wingsuit_workflows" => {
+            let call = arguments<WorkflowCall>(args)?
+            let path = data.workflows_path()
+            if call.action == "list" { return mcp.Tool.Result.text(describe_workflows(load_workflows(path)?)) }
+            if call.action == "show" { return mcp.Tool.Result.text(describe_workflow(find_workflow(path, call.name)?)) }
+            if call.action != "run" || state.read_only || state.stopped { fail core.WingsuitError.new("workflow run refused") }
+            let vars: Vec<(str, str)> = []
+            for key in call.vars.keys_view() { vars.push((key.clone(), call.vars.get_cloned(key) ?? "")) }
+            let steps = fill_workflow(find_workflow(path, call.name)?, vars)?
+            let once = cfg.clone()
+            once.dry_run = call.dry_run
+            replay_only(mut once, false)
+            let run = carry_out("workflow ${call.name}", once, "", .Some(steps))?
+            if exit_code(run.outcome) == 0u8 { mcp.Tool.Result.text(describe_run(run)) } else { mcp.Tool.Result.error(describe_run(run)) }
+        },
+        "wingsuit_stop" => mcp.Tool.Result.text(r#"{"stopped":true}"#),
+        "wingsuit_status" => mcp.Tool.Result.text(std.json.encode(RunStatus { stopped: state.stopped, human_stopped: core.InterruptSvc.is_stopped() })),
         "wingsuit_act" => {
             let call = arguments<ActCall>(args)?
-            act(call.actions, call.task, cfg)?
+            act(call.actions, call.task, with_mode(cfg, call.mode)?)?
         },
         "wingsuit_run" => {
-            let task = arguments<RunCall>(args)?.task.trim()
+            let call = arguments<RunCall>(args)?
+            let task = call.task.trim()
             if task.is_empty() { fail core.WingsuitError.new("the task is empty") }
-            let run = carry_out(task, cfg, data.recipes_path())?
-            let report = describe_run(run)
-            if exit_code(run.outcome) == 0u8 { mcp.Tool.Result.text(report) } else { mcp.Tool.Result.error(report) }
+            let run = carry_out(task, with_mode(cfg, call.mode)?, data.recipes_path())?
+            run_reply(run)
         },
         "wingsuit_verify_audit" => {
             let check = verify_audit_file(data.audit_path())?
@@ -182,7 +291,8 @@ needs {
     // The kill switch is never reset here, so a stop pressed between calls counts too.
     if core.InterruptSvc.is_stopped() { state.stopped = true }
     if acts && state.stopped { return mcp.Tool.Result.error("the person stopped wingsuit; it stays stopped until this server is restarted") }
-    let answer = try dispatch(name, args, cfg, data)
+    if name == "wingsuit_stop" && !state.read_only { state.stopped = true }
+    let answer = try dispatch(name, args, cfg, data, state)
     if core.InterruptSvc.is_stopped() { state.stopped = true }
     match move answer {
         .Ok(result) => result,
@@ -191,7 +301,7 @@ needs {
 }
 
 /// Serve calls one at a time until the client closes standard input.
-pub fn serve_mcp(cfg: core.PilotConfig, data: DataDir) -> u8
+priv fn serve_mcp(cfg: core.PilotConfig, data: DataDir) -> u8
 needs {
     core.Environment, core.Planner, core.Decider, core.InterruptSvc, core.OverlaySvc, core.ClockSvc,
     core.AuditSink, std.sys.Fs, std.sys.Clock, std.sys.Stdio,

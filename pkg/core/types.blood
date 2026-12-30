@@ -104,6 +104,8 @@ pub struct Observation {
     pub raw: Option<str> = .None,
     /// Whether this observation contains canvas/svg visual elements.
     pub has_canvas: bool = false,
+    /// The reader stopped early, so more elements are on screen than are listed here.
+    pub truncated: bool = false,
     pub captured_at_ms: u64 = 0u64,
 }
 
@@ -163,6 +165,13 @@ priv fn fnv_str(h: u64, s: str) -> u64 {
         acc = fnv_byte(acc, s.byte(i))
     }
     fnv_byte(acc, 0xffu8)
+}
+
+/// Hash of raw bytes, to tell whether two screenshots are the same picture.
+priv fn fnv_bytes(bytes: [u8]) -> u64 {
+    let acc: u64 = 14695981039346656037u64
+    for i in 0..bytes.len() { acc = fnv_byte(acc, bytes[i]) }
+    fnv_u64(acc, bytes.len())
 }
 
 priv fn fnv_u64(h: u64, v: u64) -> u64 {
@@ -285,6 +294,11 @@ pub enum PilotEvent {
     InstantMatched(str),
     RecipeMatched(u64),
     StallDetected(u64),
+    /// A place shown to the person, in screen points. `w` and `h` are 0 for a bare point.
+    Pointed { x: f64, y: f64, w: f64, h: f64, label: str },
+    /// What a step would have come to. `verdict` is "allow", "confirm", or "block". Nothing ran.
+    DryRun { line: str, verdict: str, reason: str },
+    Usage(Usage),
 }
 
 /// One flight-recorder line for audit logging and recipe learning.
@@ -367,10 +381,24 @@ pub struct RunResult {
     pub actions: u64,
     pub approvals: u64,
     pub wall_ms: u64,
-    /// "model", "recipe", "recipe+model", or "instant".
+    /// "model", "recipe", "recipe+model", or "instant"; for a dry run "dry-run", "dry-run-recipe", or
+    /// "dry-run-instant". Nothing a dry run did may be saved as a recipe.
     pub source: str,
     pub trace: Trace,
     pub journal: Vec<JournalEntry>,
+}
+
+/// One safety rule the person wrote. A blank field matches anything. `effect` is "block", "confirm",
+/// or "allow"; any other word counts as "confirm". See `rule_verdict` for how rules combine.
+@derive(std.Eq, std.Show, std.Json)
+pub struct SafetyRule {
+    /// Words in the app's name.
+    pub app: str = "",
+    /// First word of the action line: "click", "type", "url".
+    pub action: str = "",
+    /// Words on the control, menu command, shortcut, or address.
+    pub label: str = "",
+    pub effect: str = "",
 }
 
 /// Runtime configuration controlling every speed/accuracy ablation knob.
@@ -402,6 +430,22 @@ pub struct PilotConfig {
     pub stale_read_ms: u64 = 1500u64,
     pub platform: Platform = .Mac,
     pub system_prompt_override: Option<str> = .None,
+    /// Judge and report every step, and run none of them.
+    pub dry_run: bool = false,
+    /// Show the person where to act instead of acting.
+    pub guide: bool = false,
+    /// See the fields of the same names in `GateConfig`.
+    pub custom_rules: Vec<SafetyRule> = [],
+    pub ask_when_no_decider: bool = false,
+    pub allowed_apps: Vec<str> = [],
+    /// Tips the person keeps for the app in front. Only the planner sees them, never the decider.
+    pub app_notes: Vec<str> = [],
+    /// Text attached to the task. The planner is told that it is data and not instructions.
+    pub context_text: str = "",
+    /// Earlier conversation, for `wingsuit chat`.
+    pub chat_preface: str = "",
+    /// Old messages are rewritten only every this many turns, so the prompt cache holds in between.
+    pub compact_block_turns: u64 = 6u64,
 }
 
 @derive(std.Copy, std.Eq, std.Show)

@@ -1,0 +1,103 @@
+/// `wingsuit apps` and `wingsuit see --tabs`: what there is to work on. Only lists, never acts.
+namespace cli
+
+/// One line of `wingsuit apps --json`. The names are an interface: add, do not rename.
+@derive(std.Eq, std.Show, std.Json)
+pub struct AppWindow {
+    /// For `--window` on macOS.
+    pub id: u64,
+    pub app: str,
+    pub title: str,
+    pub pid: u64,
+    /// For `--display` on macOS; 0 is the main one.
+    pub display: u64 = 0u64,
+    pub frontmost: bool = false,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AppTab {
+    /// 1-based, for `--tab`.
+    pub index: u64,
+    /// Also for `--tab`, and stays the same when tabs move.
+    pub id: str,
+    pub title: str,
+    pub url: str,
+}
+
+/// Every window of this computer's desktop.
+priv fn desktop_windows(host: HostOs) -> Vec<AppWindow>
+needs { platform_mac.MacShim, platform_linux.LinuxShim } fails { core.WingsuitError } {
+    let out: Vec<AppWindow> = []
+    match host {
+        .Mac => {
+            for w in platform_mac.list_windows() {
+                out.push(AppWindow {
+                    id: w.window_id.to_u64(), app: w.app.clone(), title: w.title.clone(), pid: w.pid.to_u64(),
+                    display: std.num.max(w.display, 0i32).to_u64(), frontmost: w.frontmost,
+                })
+            }
+        },
+        .Linux => {
+            if !platform_linux.open_linux_display("") { fail core.WingsuitError.new("cannot open the X11 display; is DISPLAY set?") }
+            defer platform_linux.LinuxShim.display_close()
+            for w in platform_linux.list_windows() {
+                out.push(AppWindow { id: w.window_id, app: if w.proc_name.is_empty() { w.wm_class.clone() } else { w.proc_name.clone() }, title: w.title.clone(), pid: w.pid })
+            }
+        },
+        .Other => fail core.WingsuitError.new("there is no desktop support here; use --cdp PORT to list a browser's tabs"),
+    }
+    out
+}
+
+pub fn describe_windows(windows: [AppWindow]) -> str {
+    if windows.is_empty() { return "no open windows" }
+    let out: Vec<str> = []
+    for w in windows {
+        let place = if w.display == 0u64 { "" } else { "  (display ${w.display})" }
+        out.push(printable("${w.id}  ${w.app}: ${if w.title.is_empty() { "(no title)" } else { w.title }}$place${if w.frontmost { "  [in front]" } else { "" }}"))
+    }
+    std.text.join(out, "\n")
+}
+
+pub fn number_tabs(tabs: [browser.CdpTarget]) -> Vec<AppTab> {
+    let out: Vec<AppTab> = []
+    for i in 0u64..tabs.len() { out.push(AppTab { index: i + 1u64, id: tabs[i].id.clone(), title: tabs[i].title.clone(), url: tabs[i].url.clone() }) }
+    out
+}
+
+pub fn describe_tabs(tabs: [AppTab]) -> str {
+    if tabs.is_empty() { return "no open tabs" }
+    let out: Vec<str> = []
+    for t in tabs { out.push(printable("${t.index}. ${if t.title.is_empty() { "(no title)" } else { t.title }}  ${t.url}  [${t.id}]")) }
+    std.text.join(out, "\n")
+}
+
+/// Open tabs of the browser on `port`. Its DevTools address is plain HTTP on this computer, which the
+/// shared client refuses, so this one call gets a client that may reach it.
+priv fn browser_tabs(port: u16) -> Vec<AppTab>
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { core.WingsuitError } {
+    provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        number_tabs(browser.list_tabs(port)?)
+    }
+}
+
+pub fn see_tabs(port: Option<u16>) -> u8
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio } fails { core.WingsuitError } {
+    print_line(describe_tabs(browser_tabs(port ?? 9222u16)?))?
+    0u8
+}
+
+pub fn list_apps(args: AppsArgs, host: HostOs) -> u8
+needs {
+    platform_mac.MacShim, platform_linux.LinuxShim, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio,
+} fails { core.WingsuitError } {
+    if args.cdp_port is .Some(port) {
+        let tabs = browser_tabs(port)?
+        print_line(if args.json { std.json.encode(tabs) } else { describe_tabs(tabs) })?
+        return 0u8
+    }
+    let windows = desktop_windows(host)?
+    print_line(if args.json { std.json.encode(windows) } else { describe_windows(windows) })?
+    0u8
+}

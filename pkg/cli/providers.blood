@@ -43,11 +43,13 @@ priv fn provider_ids() -> str {
     std.text.join(ids, ", ")
 }
 
+priv fn unknown_provider(id: str) -> core.WingsuitError {
+    core.WingsuitError.new("unknown provider \"$id\"; known: ${provider_ids()}")
+}
+
 /// The provider and its key, failing when the key is not set.
 priv fn provider_with_key(id: str) -> (models.ProviderSpec, str) needs { std.sys.Env } fails { core.WingsuitError } {
-    let .Some(provider) = models.lookup_provider(id) else {
-        fail core.WingsuitError.new("unknown provider \"$id\"; known: ${provider_ids()}")
-    }
+    let .Some(provider) = models.lookup_provider(id) else { fail unknown_provider(id) }
     let key = match provider.key_env {
         .Some(name) => required_key(name)?,
         .None => "",
@@ -55,25 +57,76 @@ priv fn provider_with_key(id: str) -> (models.ProviderSpec, str) needs { std.sys
     (provider, key)
 }
 
+/// Where to reach a model, from the options and the person's configuration.
+@derive(std.Eq, std.Show)
+pub struct Route {
+    /// `--base-url`.
+    pub base_url: str = "",
+    /// `--api-key-env`: the variable whose key may go to `base_url`.
+    pub api_key_env: str = "",
+    pub saved_model: str = "",
+    pub saved_base_url: str = "",
+}
+
+/// Whether a provider's own key may be sent to `url`. `models.is_same_host` ignores the scheme, and a
+/// key sent over plain HTTP can be read on the way.
+pub fn may_receive_key(url: str, provider_url: str) -> bool {
+    (models.is_same_host(url, provider_url) && url.starts_with("https://")) || models.is_loopback_url(url)
+}
+
+/// The custom address for `provider`, or "" for its own. An option wins over `OPENAI_BASE_URL`, which
+/// wins over the configuration, whose address belongs to the provider of the model saved beside it.
+priv fn chosen_base_url(id: str, route: Route) -> str needs { std.sys.Env } fails { core.WingsuitError } {
+    if !route.base_url.is_empty() { return check_base_url(route.base_url)? }
+    if id == "openai" { if std.sys.Env.var_non_empty("OPENAI_BASE_URL") is .Some(url) { return check_base_url(url)? } }
+    if route.saved_base_url.is_empty() { return "" }
+    if models.parse_model_spec(route.saved_model) is .Some((owner, _)) { if owner != id { return "" } }
+    check_base_url(route.saved_base_url)?
+}
+
+/// The address and key for `provider`.
+priv fn reach(provider: models.ProviderSpec, route: Route) -> (str, str) needs { std.sys.Env } fails { core.WingsuitError } {
+    let custom = chosen_base_url(provider.id, route)?
+    let url = if custom.is_empty() { provider.base_url.clone() } else { custom.clone() }
+    if !route.api_key_env.is_empty() {
+        // The name is not repeated: it may be a key pasted in the wrong place.
+        let .Some(key) = std.sys.Env.var_non_empty(route.api_key_env) else { fail core.WingsuitError.new("the variable named by --api-key-env is not set") }
+        return (url, key.trim())
+    }
+    let .Some(name) = provider.key_env else { return (url, "") }
+    if custom.is_empty() { return (url, required_key(name)?) }
+    if !may_receive_key(custom, provider.base_url) {
+        fail core.WingsuitError.new("$name is not sent to ${models.url_host(custom)}: a saved ${provider.id} key only goes over https to ${models.url_host(provider.base_url)}, or to this computer. If that server should get a key, name its variable with --api-key-env VAR")
+    }
+    // A server on this computer usually needs no key.
+    if models.is_loopback_url(custom) { return (url, (std.sys.Env.var_non_empty(name) ?? "").trim()) }
+    (url, required_key(name)?)
+}
+
 priv fn required_key(name: str) -> str needs { std.sys.Env } fails { core.WingsuitError } {
     let .Some(key) = std.sys.Env.var_non_empty(name) else { fail core.WingsuitError.new("$name is not set") }
     key.trim()
 }
 
-/// Resolve `spec`, or `WINGSUIT_MODEL`, or whatever this computer already has: an installed Claude Code
-/// or Codex, then an Anthropic key.
-pub fn resolve_planner(spec: str) -> PlannerSpec needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
-    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_MODEL") ?? default_model()? } else { spec.clone() }
+/// Resolve `spec`, or `WINGSUIT_MODEL`, or the saved model, or whatever this computer already has: an
+/// installed Claude Code or Codex, then an Anthropic key.
+pub fn resolve_planner(spec: str, route: Route = Route {}) -> PlannerSpec needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
+    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_MODEL") ?? route.saved_model } else { spec.clone() }
+    if chosen.is_empty() { chosen = default_model()? }
     let .Some((id, model)) = models.parse_model_spec(chosen) else {
         fail core.WingsuitError.new("name a model as provider:model, e.g. claude-cli:haiku, not \"$chosen\"")
+    }
+    if is_one_of(id, ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"]) && (!route.base_url.is_empty() || !route.api_key_env.is_empty()) {
+        fail core.WingsuitError.new("$id signs in by itself, so it takes no --base-url or --api-key-env")
     }
     if id == "claude-cli" { return .ClaudeCli(model) }
     if id == "codex-cli" { return .CodexCli(model) }
     if id == "opencode-cli" { return .OpenCodeCli(model) }
     if id == "agy-cli" { return .AgyCli(model) }
-    let (provider, api_key) = provider_with_key(id)?
-    if id == "anthropic" { return .Anthropic { model, api_key, base_url: provider.base_url.clone() } }
-    .OpenAICompat { provider: id, model, api_key, base_url: provider.base_url.clone() }
+    let .Some(provider) = models.lookup_provider(id) else { fail unknown_provider(id) }
+    let (base_url, api_key) = reach(provider, route)?
+    if id == "anthropic" { return .Anthropic { model, api_key, base_url } }
+    .OpenAICompat { provider: id, model, api_key, base_url }
 }
 
 priv fn default_model() -> str needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
@@ -83,7 +136,29 @@ priv fn default_model() -> str needs { std.sys.Env, std.sys.Fs } fails { core.Wi
     fail core.WingsuitError.new("no model is set up: install Claude Code or Codex and sign in, or set an API key and pass --model provider:model")
 }
 
-/// Stands in when no model is set up; every use fails with `reason`.
+/// The model for the Claude CLI layer under `RoutedCliPlanner`; empty when another planner is chosen.
+priv fn claude_cli_model(spec: PlannerSpec) -> str { if spec is .ClaudeCli(model) { model.clone() } else { "" } }
+
+/// Route command-line planners through one pilot specialization.
+/// Provide it together with `models.ClaudeCliPlanner(claude_cli_model(spec))`, which starts nothing
+/// until it is used: that layer keeps one Claude process open between turns, and a process that lives
+/// in here would be started again for every reply.
+pub layer RoutedCliPlanner(spec: PlannerSpec): core.Planner needs { core.Planner, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    fn name() -> str { spec.name() }
+    fn warm(system: str) { if spec is .ClaudeCli(_) { core.Planner.warm(system) } }
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        match spec {
+            .ClaudeCli(_) => core.Planner.stream(system, messages, on_chunk)?,
+            .CodexCli(model) => provide { models.CodexCliPlanner(model) } { core.Planner.stream(system, messages, on_chunk)? },
+            .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { core.Planner.stream(system, messages, on_chunk)? },
+            .AgyCli(model) => provide { models.AgyCliPlanner(model) } { core.Planner.stream(system, messages, on_chunk)? },
+            .Unavailable(reason) => fail core.WingsuitError.new(reason),
+            _ => fail core.WingsuitError.new("not a CLI planner"),
+        }
+    }
+}
+
+/// A planner that every use fails, with `reason`.
 pub layer NoPlanner(reason: str): core.Planner {
     fn name() -> str { "none" }
     fn warm(_system: str) {}
@@ -102,9 +177,9 @@ pub enum DeciderSpec {
     Classifier { model: str, api_key: str, base_url: str },
 }
 
-/// Resolve `spec`, or `WINGSUIT_DECIDER`, or the first decision model with a key.
-pub fn resolve_decider(spec: str) -> DeciderSpec needs { std.sys.Env } fails { core.WingsuitError } {
-    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_DECIDER") ?? "" } else { spec.clone() }
+/// Resolve `spec`, or `WINGSUIT_DECIDER`, or the `saved` one, or the first decision model with a key.
+pub fn resolve_decider(spec: str, saved: str = "") -> DeciderSpec needs { std.sys.Env } fails { core.WingsuitError } {
+    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_DECIDER") ?? saved } else { spec.clone() }
     if chosen.is_empty() {
         if std.sys.Env.var_non_empty("GEMINI_API_KEY") is .Some(_) { chosen = "gemini" }
         else if std.sys.Env.var_non_empty("TYPESAFE_API_KEY") is .Some(_) { chosen = "jev" }
@@ -162,8 +237,41 @@ pub enum AsrSpec {
     Cli(voice.WhisperCliConfig),
 }
 
-/// Resolve the `--asr` options, or pick the first engine with an address or key.
-pub fn resolve_asr(args: AsrArgs) -> AsrSpec needs { std.sys.Env } fails { core.WingsuitError } {
+/// Resolve the `--asr` options, or pick the first engine with an address or key. `saved_lang` is the
+/// language to expect when the options name none.
+pub fn resolve_asr(args: AsrArgs, saved_lang: str = "") -> AsrSpec needs { std.sys.Env } fails { core.WingsuitError } {
+    let spec = resolve_engine(args)?
+    let lang = if args.lang.is_empty() { saved_lang.clone() } else { args.lang.clone() }
+    if lang.is_empty() { return spec }
+    let auto = lang == "auto"
+    match spec {
+        .Whisper(cfg) => {
+            // The hosted engines detect the language when they are given none; whisper.cpp, which has
+            // no key, assumes English and has to be told.
+            let code = if auto && !cfg.api_key.is_empty() { "" } else { lang }
+            .Whisper(voice.WhisperHttpConfig { language: code, ..cfg.clone() })
+        },
+        .Deepgram(cfg) => .Deepgram(voice.DeepgramConfig { language: if auto { "multi" } else { lang }, ..cfg.clone() }),
+        .Cli(cfg) => .Cli(voice.WhisperCliConfig { language: if auto { "" } else { lang }, ..cfg.clone() }),
+    }
+}
+
+/// `spec` told to expect the words in `hint`. Deepgram has no such setting.
+pub fn AsrSpec.expecting(spec: AsrSpec, hint: str) -> AsrSpec {
+    match spec {
+        .Whisper(cfg) => .Whisper(voice.WhisperHttpConfig { prompt: hint.clone(), ..cfg.clone() }),
+        .Deepgram(cfg) => .Deepgram(cfg.clone()),
+        .Cli(cfg) => .Cli(voice.WhisperCliConfig { prompt: hint.clone(), ..cfg.clone() }),
+    }
+}
+
+priv fn check_asr_host(url: str, original: str) fails { core.WingsuitError } {
+    if !may_receive_key(url, original) {
+        fail core.WingsuitError.new("refusing to send the saved speech key to this --asr-url")
+    }
+}
+
+priv fn resolve_engine(args: AsrArgs) -> AsrSpec needs { std.sys.Env } fails { core.WingsuitError } {
     let engine = args.engine.clone()
     if engine.is_empty() {
         engine = if !args.url.is_empty() { "whisper-cpp" }
@@ -185,7 +293,7 @@ pub fn resolve_asr(args: AsrArgs) -> AsrSpec needs { std.sys.Env } fails { core.
         },
         "deepgram" => {
             let cfg = voice.DeepgramConfig { api_key: required_key("DEEPGRAM_API_KEY")? }
-            if !args.url.is_empty() { cfg.base_url = args.url.clone() }
+            if !args.url.is_empty() { check_asr_host(args.url, cfg.base_url)?; cfg.base_url = args.url.clone() }
             if !args.model.is_empty() { cfg.model = args.model.clone() }
             .Deepgram(cfg)
         },
@@ -196,13 +304,14 @@ pub fn resolve_asr(args: AsrArgs) -> AsrSpec needs { std.sys.Env } fails { core.
                 cfg.model = model
                 return .Whisper(cfg)
             }
+            check_asr_host(args.url, cfg.url)?
             .Whisper(voice.WhisperHttpConfig.openai_compatible(args.url, model, cfg.api_key))
         },
         other => fail core.WingsuitError.new("unknown speech engine \"$other\""),
     }
 }
 
-pub layer RoutedAsr(spec: AsrSpec): voice.Asr needs { http.Client, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+pub layer RoutedAsr(spec: AsrSpec): voice.Asr needs { http.Client, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     fn name() -> str {
         match spec {
             .Whisper(cfg) => "whisper/${cfg.model}",
@@ -212,8 +321,8 @@ pub layer RoutedAsr(spec: AsrSpec): voice.Asr needs { http.Client, std.sys.Clock
     }
     fn transcribe(pcm16k: [f32]) -> voice.AsrResult fails { core.WingsuitError } {
         match spec {
-            .Whisper(cfg) => provide { voice.WhisperHttpAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
-            .Deepgram(cfg) => provide { voice.DeepgramAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
+            .Whisper(cfg) => if models.is_loopback_url(cfg.url) { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { provide { voice.WhisperHttpAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? } } } else { provide { voice.WhisperHttpAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? } },
+            .Deepgram(cfg) => if models.is_loopback_url(cfg.base_url) { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { provide { voice.DeepgramAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? } } } else { provide { voice.DeepgramAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? } },
             .Cli(cfg) => provide { voice.WhisperCliAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
         }
     }

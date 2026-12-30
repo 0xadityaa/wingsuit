@@ -1,0 +1,699 @@
+/// Offline tests for configuration, custom addresses, workflows, pointing, guides and dry runs, chat,
+/// app lists, privacy and spoken replies. The rules of `cli_tests.blood` hold here too.
+namespace cli
+
+// The command line -----------------------------------------------------------------------------
+
+test "run takes the wave 9 options" {
+    let .Run(run) = parsed([
+        "run", "pay rent", "--dry-run", "--strict-safety", "--events-json", "--base-url", "https://llm.example/v1/", "--api-key-env", "MY_KEY",
+        "--app", "Mail", "--window", " Inbox ", "--display", "1", "--app-note", "one", "--app-note", "two", "--context", "a.txt", "--context-clipboard",
+    ])? else { assert false; return }
+    assert run.dry_run && !run.guide && run.only_looks() && run.strict_safety && run.events_json
+    assert run.base_url == "https://llm.example/v1" && run.api_key_env == "MY_KEY"
+    assert run.body.window == "Inbox" && run.body.display == .Some(1i32)
+    assert run.app_notes == ["one", "two"] && run.context_path == "a.txt" && run.context_clipboard
+    let .Run(web) = parsed(["run", "x", "--guide", "--cdp", "9222", "--tab", "2"])? else { assert false; return }
+    assert web.guide && web.body.tab == "2"
+    let .Run(plain) = parsed(["run", "x"])? else { assert false; return }
+    assert plain == (RunArgs { task: "x" }) && !plain.only_looks()
+}
+
+test "wrong wave 9 options are refused, and a pasted key is not repeated" {
+    assert refusal(["run", "x", "--guide", "--dry-run"]).contains("choose one")
+    assert refusal(["run", "x", "--tab", "2"]).contains("--cdp")
+    assert refusal(["run", "x", "--cdp", "1", "--window", "a"]).contains("--tab")
+    assert refusal(["run", "x", "--remote-body", "https://b.example", "--display", "1"]).contains("--window")
+    assert refusal(["run", "x", "--display", "left"]).contains("--display")
+    assert refusal(["run", "x", "--app-note", "é".repeat(201u64)]).contains("200")
+    assert refusal(["run", "x", "--app-note", "é".repeat(200u64)]) == ""
+    assert refusal(["run", "x", "--app-note=1", "--app-note=2", "--app-note=3", "--app-note=4", "--app-note=5", "--app-note=6"]).contains("at most 5")
+    for key in ["sk-live-abc123", "AIzaSyA1234567", "gsk_abc123"] {
+        let said = refusal(["run", "x", "--api-key-env", key.clone()])
+        assert said.contains("name of an environment variable") && !said.contains(key)
+    }
+    let host_linux = plan_refusal(BodyArgs { window: "a" }, .Linux, false)
+    assert host_linux.contains("--window")
+}
+
+test "the other new commands parse" {
+    let .Point(p) = parsed(["point", "@200,140"])? else { assert false; return }
+    assert p.point == "@200,140" && p.guide && p.max_turns == .Some(1u64) && !p.use_recipe
+    assert refusal(["point"]).contains("one thing")
+    assert refusal(["point", "a", "--dry-run"]).contains("unknown option")
+    let .Chat(c) = parsed(["chat", "--app", "Mail"])? else { assert false; return }
+    assert c.body.app == "Mail" && c.task.is_empty()
+    assert refusal(["chat", "--guide"]).contains("/guide")
+    assert refusal(["chat", "--events-json"]).contains("--events-json")
+
+    let .See(tabs) = parsed(["see", "--tabs", "--cdp", "9300"])? else { assert false; return }
+    assert tabs.tabs && tabs.body.cdp_port == .Some(9300u16)
+    assert refusal(["see", "--tabs", "--app", "Mail"]).contains("--cdp")
+    assert refusal(["see", "--tabs", "--som"]).contains("--tabs")
+    let .See(one) = parsed(["see", "--window", "12", "--display=0"])? else { assert false; return }
+    assert one.body.window == "12" && one.body.display == .Some(0i32)
+
+    assert parsed(["apps", "--json", "--cdp", "9222"])? == .Apps(AppsArgs { json: true, cdp_port: .Some(9222u16) })
+    assert parsed(["doctor", "--report", "r.json"])? == .Doctor(DoctorArgs { report: "r.json" })
+    assert parsed(["recipes", "delete", "start a note"])? == .DeleteRecipe("start a note")
+    assert refusal(["recipes", "delete"]).contains("NUMBER")
+    assert parsed(["privacy"])? == .Privacy(PrivacyArgs {})
+    assert parsed(["privacy", "purge", "--all", "--yes"])? == .Privacy(PrivacyArgs { purge: true, recipes: true, audit: true, workflows: true, yes: true })
+    assert refusal(["privacy", "purge"]).contains("--audit")
+    assert refusal(["privacy", "--audit"]).contains("purge")
+}
+
+test "config and workflow commands parse" {
+    assert parsed(["config"])? == .Config(.List)
+    assert parsed(["config", "set", "model", "groq:m"])? == .Config(.Set { key: "model", value: "groq:m" })
+    assert parsed(["config", "note", "Mail", "tip"])? == .Config(.Note { app: "Mail", tip: "tip" })
+    assert parsed(["config", "note", "Mail", "--clear"])? == .Config(.ClearNotes("Mail"))
+    assert parsed(["config", "rules", "clear"])? == .Config(.ClearRules)
+    assert parsed(["config", "rules", "add", "--effect", "Block", "--action", "click", "--label", "Send"])?
+        == .Config(.AddRule(core.SafetyRule { action: "click", label: "Send", effect: "block" }))
+    assert refusal(["config", "rules", "add", "--effect", "block"]).contains("at least one")
+    assert refusal(["config", "rules", "add", "--label", "Send"]).contains("--effect")
+    assert refusal(["config", "rules", "add", "--effect", "block", "--action", "clik"]).contains("not an action")
+    assert refusal(["config", "burn"]).contains("reset")
+
+    assert parsed(["workflow", "save", "mail", "--from-last", "--var", "to=a=b", "--var", "subject=Hi"])?
+        == .Workflow(.Save { name: "mail", recipe: "", vars: [("to", "a=b"), ("subject", "Hi")] })
+    assert refusal(["workflow", "save", "mail"]).contains("--from-last")
+    assert refusal(["workflow", "save", "mail", "--from-last", "--from-recipe", "x"]).contains("--from-last")
+    assert refusal(["workflow", "run", "mail", "--var", "to=a", "--var", "to=b"]).contains("twice")
+    assert refusal(["workflow", "run", "mail", "--var", "a b=c"]).contains("variable name")
+    assert refusal(["workflow", "run", "mail", "--model", "groq:m"]).contains("--fallback")
+    let .Workflow(.Run { name, fallback, run, .. }) = parsed(["workflow", "run", "mail", "--dry-run"])? else { assert false; return }
+    assert name == "mail" && !fallback && run.dry_run
+}
+
+test "listen has a new name for --live, a language and a voice" {
+    let .Listen(l) = parsed(["listen", "--hands-free", "--lang", "DE", "--speak", "--app", "Mail", "--background"])? else { assert false; return }
+    assert l.hands_free && !l.old_live_name && l.speak && l.asr.lang == "de" && l.body.background
+    let .Listen(old) = parsed(["listen", "--live"])? else { assert false; return }
+    assert old.hands_free && old.old_live_name
+    assert refusal(["listen", "--lang", "en&x=1"]).contains("language")
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY", "g"), ("DEEPGRAM_API_KEY", "d")])?) } {
+        let .Whisper(w) = resolve_asr(AsrArgs { engine: "groq", lang: "de" }, "fr")?.expecting("Inbox, Send") else { assert false; return }
+        assert w.language == "de" && w.prompt == "Inbox, Send"
+        let .Deepgram(d) = resolve_asr(AsrArgs { engine: "deepgram" }, "fr")? else { assert false; return }
+        assert d.language == "fr"
+        let .Cli(c) = resolve_asr(AsrArgs { engine: "whisper-cli", model: "m.bin", lang: "auto" })?.expecting("Inbox") else { assert false; return }
+        assert c.language == "" && c.prompt == "Inbox"
+        let .Cli(plain) = resolve_asr(AsrArgs { engine: "whisper-cli", model: "m.bin" })? else { assert false; return }
+        assert plain.language == "en"
+        let .Whisper(local) = resolve_asr(AsrArgs { engine: "whisper-cpp", lang: "auto" })? else { assert false; return }
+        assert local.language == "auto"
+    }
+}
+
+// Configuration --------------------------------------------------------------------------------
+
+/// Why `text` is not a configuration, or "".
+priv fn config_refusal(text: str) -> str { match try parse_config_text(text) { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+test "config is saved privately, read back and reset" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-config")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = DataDir { root: dir.join(".wingsuit")? }.config_path()
+        assert run_config_command(.List, path)?.contains("model = (not set)")
+        let _ = run_config_command(.Set { key: "model", value: "groq:llama" }, path)?
+        let _ = run_config_command(.Set { key: "strict_safety", value: "true" }, path)?
+        let _ = run_config_command(.Note { app: "Mail", tip: "Archive is e" }, path)?
+        let _ = run_config_command(.Note { app: "mail", tip: "Send is cmd+enter" }, path)?
+        let _ = run_config_command(.AddRule(core.SafetyRule { label: "Send", effect: "confirm" }), path)?
+        assert mode_of(path)? == 384u16
+        let cfg = load_config(path)?
+        assert cfg.version == 1u64 && cfg.model == "groq:llama" && cfg.strict_safety && cfg.rules.len() == 1u64
+        assert cfg.notes_for("MAIL") == ["Archive is e", "Send is cmd+enter"]
+        assert run_config_command(.Get("model"), path)? == "groq:llama"
+        assert run_config_command(.ListRules, path)?.contains("confirm: label \"Send\"")
+        let _ = run_config_command(.ClearNotes("MAIL"), path)?
+        assert load_config(path)?.app_notes.is_empty()
+
+        // A damaged file stops everything but starting over.
+        std.sys.write_text(path, "{broken")?
+        assert (try load_config(path)) is .Err(_)
+        assert (try run_config_command(.Set { key: "lang", value: "en" }, path)) is .Err(_)
+        let _ = run_config_command(.Reset, path)?
+        assert load_config(path)?.model.is_empty()
+    }
+}
+
+test "config refuses unknown keys, credentials and too many notes" {
+    assert config_refusal("{\"version\":1}") == ""
+    assert config_refusal("{\"version\":2}").contains("version 2")
+    assert config_refusal("{\"version\":1,\"modell\":\"x\"}").contains("modell")
+    assert config_refusal("{\"version\":1,\"lang\":\"en\",\"lang\":\"de\"}").contains("twice")
+    assert config_refusal("{\"version\":1,\"rules\":[{\"effect\":\"block\",\"labl\":\"Send\"}]}").contains("labl")
+    assert config_refusal("[]").contains("not a JSON object")
+    for key in ["api_key", "openaiApiKey", "token", "client-secret", "password"] {
+        assert config_refusal("{\"version\":1,\"$key\":\"x\"}").contains("never stores one")
+    }
+    for value in ["sk-proj-4f9aQ2mmZx81LpT7", "openai:sk-abc", "AIzaSyD-1234567890abcdef"] {
+        let said = config_refusal("{\"version\":1,\"model\":\"$value\"}")
+        assert said.contains("environment variable") && !said.contains(value)
+        assert (try change_config(UserConfig {}, .Set { key: "decider", value: value.clone() })) is .Err(_)
+        assert (try change_config(UserConfig {}, .Note { app: "Mail", tip: "use $value" })) is .Err(_)
+    }
+    assert (try change_config(UserConfig {}, .Set { key: "api_key", value: "x" })) is .Err(_)
+    assert (try change_config(UserConfig {}, .Set { key: "base_url", value: "https://me:pw@host/v1" })) is .Err(_)
+    assert (try change_config(UserConfig {}, .Set { key: "model", value: "haiku" })) is .Err(_)
+
+    let cfg = UserConfig {}
+    for i in 0u64..5u64 { cfg = change_config(cfg, .Note { app: "Mail", tip: "tip $i" })? }
+    assert (try change_config(cfg, .Note { app: "Mail", tip: "one more" })) is .Err(_)
+    for i in 1u64..10u64 { cfg = change_config(cfg, .Note { app: "App $i", tip: "tip" })? }
+    assert (try change_config(cfg, .Note { app: "App 11", tip: "tip" })) is .Err(_)
+    assert (try change_config(UserConfig {}, .Note { app: "Mail", tip: "x".repeat(201u64) })) is .Err(_)
+}
+
+test "an option wins over the environment, which wins over the configuration" {
+    let saved = Route { saved_model: "groq:saved" }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY", "g"), ("WINGSUIT_MODEL", "groq:env"), ("WINGSUIT_DECIDER", "heuristic")])?), std.sys.SystemFs } {
+        assert resolve_planner("groq:flag", saved)?.name() == "groq/flag"
+        assert resolve_planner("", saved)?.name() == "groq/env"
+        assert resolve_decider("none", "none")? is .RulesOnly
+        assert resolve_decider("", "none")? is .Heuristic
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY", "g"), ("GEMINI_API_KEY", "x")])?), std.sys.SystemFs } {
+        assert resolve_planner("", saved)?.name() == "groq/saved"
+        assert resolve_decider("", "none")? is .RulesOnly
+        assert resolve_decider("")? is .Gemini { .. }
+    }
+}
+
+test "saved rules, tips and strictness reach the run" {
+    let config = UserConfig { rules: [core.SafetyRule { label: "Send", effect: "block" }] }
+    config.app_notes.insert("Mail", ["b", "c", "d", "e", "f"])
+    let cfg = run_config(RunArgs { task: "t", guide: true }, .ClaudeCli("haiku"), .Mac)
+    apply_safety(mut cfg, config)
+    assert cfg.guide && cfg.custom_rules.len() == 1u64 && !cfg.ask_when_no_decider
+    config.strict_safety = true
+    apply_safety(mut cfg, config)
+    assert cfg.ask_when_no_decider && cfg.escalate_safe_to_decider
+    let strict = run_config(RunArgs { task: "t", strict_safety: true }, .ClaudeCli("haiku"), .Mac)
+    assert strict.ask_when_no_decider && strict.escalate_safe_to_decider
+    assert merge_notes(["a", "b"], config, "mail") == ["a", "b", "c", "d", "e"]
+    assert merge_notes([], config, "Notes").is_empty()
+}
+
+// Custom addresses -----------------------------------------------------------------------------
+
+/// Where `spec` would be reached and with which key, or why not.
+priv fn reached(spec: str, route: Route) -> (str, str) needs { std.sys.Env, std.sys.Fs } {
+    match try resolve_planner(spec, route) {
+        .Ok(.OpenAICompat { base_url, api_key, .. }) | .Ok(.Anthropic { base_url, api_key, .. }) => (base_url.clone(), api_key.clone()),
+        .Ok(_) => ("cli", ""),
+        .Err(e) => ("", e.message.clone()),
+    }
+}
+
+test "a saved key never goes to another host or over plain http" {
+    assert may_receive_key("https://api.openai.com/v2", "https://api.openai.com/v1")
+    assert !may_receive_key("http://api.openai.com/v1", "https://api.openai.com/v1")
+    assert may_receive_key("http://127.0.0.1:1234/v1", "https://api.openai.com/v1")
+    assert !may_receive_key("https://api.openai.com.evil.example/v1", "https://api.openai.com/v1")
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("OPENAI_API_KEY", "saved-key"), ("ANTHROPIC_API_KEY", "ant-key"), ("PROXY_KEY", "proxy-key")])?), std.sys.SystemFs } {
+        for url in ["https://proxy.example/v1", "http://api.openai.com/v1", "https://api.openai.com.evil.example/v1", "http://localhost.evil.example"] {
+            let (to, why) = reached("openai:m", Route { base_url: url.clone() })
+            assert to.is_empty() && why.contains("--api-key-env") && !why.contains("saved-key")
+        }
+        assert reached("openai:m", Route { base_url: "https://user@api.openai.com/v1" }).0.is_empty()
+        assert reached("anthropic:m", Route { base_url: "https://proxy.example" }).0.is_empty()
+        assert reached("openai:m", Route { base_url: "https://api.openai.com/v2/" }) == ("https://api.openai.com/v2", "saved-key")
+        assert reached("openai:m", Route { base_url: "http://127.0.0.1:1234/v1" }) == ("http://127.0.0.1:1234/v1", "saved-key")
+        assert reached("openai:m", Route { base_url: "https://proxy.example/v1", api_key_env: "PROXY_KEY" }) == ("https://proxy.example/v1", "proxy-key")
+        let (_, unset) = reached("openai:m", Route { base_url: "https://proxy.example/v1", api_key_env: "NO_SUCH" })
+        assert unset.contains("not set") && !unset.contains("NO_SUCH")
+        assert reached("claude-cli:haiku", Route { base_url: "https://proxy.example/v1" }).1.contains("signs in by itself")
+    }
+}
+
+test "OPENAI_BASE_URL and the saved address belong to one provider" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("OPENAI_API_KEY", "k"), ("GROQ_API_KEY", "g"), ("OPENAI_BASE_URL", "http://localhost:9/v1")])?), std.sys.SystemFs } {
+        assert reached("openai:m", Route {}).0 == "http://localhost:9/v1"
+        assert reached("openai:m", Route { base_url: "http://localhost:8/v1" }).0 == "http://localhost:8/v1"
+        assert reached("groq:m", Route {}).0.contains("groq.com")
+        let saved = Route { saved_model: "openai:m", saved_base_url: "https://proxy.example/v1" }
+        assert reached("openai:m", saved).0 == "http://localhost:9/v1"
+        assert reached("groq:m", saved).0.contains("groq.com")
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("OPENAI_API_KEY", "k"), ("OPENAI_BASE_URL", "https://proxy.example/v1")])?), std.sys.SystemFs } {
+        assert reached("openai:m", Route {}).0.is_empty()
+    }
+}
+
+// Workflows and recipes ------------------------------------------------------------------------
+
+priv fn note_recipe() -> core.Recipe {
+    core.Recipe {
+        task: "Write to Sam", app: "Mail", recorded_with: "test", recorded_at_ms: 9u64,
+        steps: [
+            core.RecipeStep { line: "click 1", role: .Some("button"), label: .Some("New Message"), key: .Some("button|New Message") },
+            core.RecipeStep { line: "fill 2 \"Lunch\"", role: .Some("textfield"), label: .Some("Subject"), key: .Some("textfield|Subject") },
+        ],
+    }
+}
+
+test "workflows are saved, listed, shared and deleted" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-flows")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.join(".wingsuit")? }
+        assert (try run_workflow_command(.Save { name: "a", recipe: "", vars: [] }, data, 1u64)) is .Err(_)
+        save_recipe(data.recipes_path(), sample_recipe("Get mail"))?
+        save_recipe(data.recipes_path(), note_recipe())?
+        // The last one recorded, not the last one in the file.
+        let shown = run_workflow_command(.Save { name: "note", recipe: "", vars: [("subject", "Lunch")] }, data, 5u64)?
+        assert shown.contains("{{subject}}") && shown.contains("--var subject=")
+        assert mode_of(data.workflows_path())? == 384u16
+        assert load_recipes(data.recipes_path())?.len() == 2u64
+        assert (try run_workflow_command(.Save { name: "NOTE", recipe: "get mail", vars: [] }, data, 5u64)) is .Err(_)
+        assert (try run_workflow_command(.Save { name: "two words", recipe: "get mail", vars: [] }, data, 5u64)) is .Err(_)
+        // A value that no step has would leave the old one in place.
+        assert (try run_workflow_command(.Save { name: "b", recipe: "write to sam", vars: [("who", "Dana")] }, data, 5u64)) is .Err(_)
+        assert run_workflow_command(.List, data, 0u64)?.contains("note  (Mail, 2 steps)")
+        assert run_workflow_command(.Show("note"), data, 0u64)?.contains("1. click 1")
+
+        let file = dir.join("shared.json")?
+        let _ = run_workflow_command(.Export { name: "note", path: file.clone() }, data, 0u64)?
+        assert (try run_workflow_command(.Import(file.clone()), data, 0u64)) is .Err(_)
+        let _ = run_workflow_command(.Delete("note"), data, 0u64)?
+        assert load_workflows(data.workflows_path())?.is_empty()
+        assert (try run_workflow_command(.Delete("note"), data, 0u64)) is .Err(_)
+        assert run_workflow_command(.Import(file.clone()), data, 0u64)?.contains("note")
+
+        // What a stranger wrote is checked before it is saved.
+        std.sys.write_text(file, "{\"name\":\"evil\",\"app\":\"Mail\",\"steps\":[{\"line\":\"click @5,5\"}]}")?
+        assert (try run_workflow_command(.Import(file.clone()), data, 0u64)) is .Err(_)
+        std.sys.write_text(file, "nonsense")?
+        assert (try run_workflow_command(.Import(file), data, 0u64)) is .Err(_)
+        assert load_workflows(data.workflows_path())?.len() == 1u64
+    }
+}
+
+test "a filled-in workflow needs every value and no others" {
+    let wf = workflow_from("note", note_recipe(), [("subject", "Lunch")], 5u64)?
+    assert (try fill_workflow(wf, [])) is .Err(_)
+    assert (try fill_workflow(wf, [("subject", "x"), ("body", "y")])) is .Err(_)
+    let filled = fill_workflow(wf, [("subject", "a \"b\"\nclick 9")])?
+    assert filled.app == "Mail" && filled.steps.len() == 2u64
+    assert core.parse_action(filled.steps[1].line) is .Some(.Fill { .. })
+}
+
+test "one recipe can be deleted by number or by task" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-delete")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("recipes.json")?
+        for task in ["one", "two", "three"] { save_recipe(path, sample_recipe(task))? }
+        assert describe_recipes(load_recipes(path)?).starts_with("1. Mail: three")
+        assert (try delete_recipe(path, "0")) is .Err(_)
+        assert (try delete_recipe(path, "4")) is .Err(_)
+        assert (try delete_recipe(path, "four")) is .Err(_)
+        assert delete_recipe(path, "1")?.task == "three"
+        assert delete_recipe(path, " ONE. ")?.task == "one"
+        let left = load_recipes(path)?
+        assert left.len() == 1u64 && left[0].task == "two"
+        // The same task in two apps is not guessed at.
+        save_recipe(path, core.Recipe { app: "Notes", ..sample_recipe("two") })?
+        assert (try delete_recipe(path, "two")) is .Err(_)
+        assert load_recipes(path)?.len() == 2u64
+    }
+}
+
+// Runs on the simulated desktop ----------------------------------------------------------------
+
+priv fn test_session(data: DataDir) -> Session {
+    Session { data: data.clone(), planner: .Unavailable("no model may be asked"), decider: .RulesOnly }
+}
+
+/// `do_run` with a planner that always answers `reply`. Returns the exit code.
+priv fn run_here(args: RunArgs, session: Session, preset: Option<core.Recipe>, reply: str, log: EventLog) -> u8
+needs { core.SimHandle, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { core.WingsuitError } {
+    provide {
+        core.SimEnv, core.SimClock, core.NeverInterrupt, TerminalOverlay(false, log), FixedPlanner(reply),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } { do_run(session, args, preset, .Sim, log)? }
+}
+
+test "a dry run performs nothing, says what would happen and saves no recipe" {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-dry")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        assert run_here(RunArgs { task: "start a message", dry_run: true }, session, .None, "click 1\ndone \"opened\"", log)? == 0u8
+        let said = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert said.contains("nothing was performed") && said.contains("would run: click 1")
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("DRY RUN  click 1")
+        assert core.SimHandle.observe(.Never).window == "Inbox"
+        assert load_recipes(session.data.recipes_path())?.is_empty()
+    }
+}
+
+test "a guide sends no input and saves no recipe" {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-guide")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        let _ = run_here(RunArgs { task: "start a message", guide: true, max_turns: .Some(1u64) }, session, .None, "point 1 \"here\"\ndone \"shown\"", log)?
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("pointing at 170,94")
+        let _ = run_here(RunArgs { task: "start a message", guide: true, max_turns: .Some(1u64) }, session, .None, "click 1", log)?
+        assert core.SimHandle.observe(.Never).window == "Inbox"
+        assert load_recipes(session.data.recipes_path())?.is_empty()
+    }
+}
+
+test "point finds a control or a place without a model" {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-point")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        for (query, place) in [("get mail", "320,94 (120 x 28)"), ("#1", "170,94 (140 x 28)"), ("@200,140", "200,140")] {
+            std.sys.Stdio.CaptureControl.clear_stdout()
+            assert run_here(RunArgs { task: "t", point: query.clone(), guide: true }, session, .None, "say \"a model was asked\"", log)? == 0u8
+            assert std.sys.Stdio.CaptureControl.stdout_text()?.contains(place)
+        }
+        assert !std.sys.Stdio.CaptureControl.stderr_text()?.contains("a model was asked")
+        // A description is not a name, so the model gets its one turn.
+        let vague = RunArgs { task: "t", point: "the thing for writing", guide: true, max_turns: .Some(1u64), use_recipe: false }
+        assert run_here(vague, session, .None, "point 1 \"New Message\"", log)? == 0u8
+        assert run_here(vague, session, .None, "say \"I cannot see it\"", log)? == 1u8
+        assert (try run_here(RunArgs { point: "@left", ..vague }, session, .None, "", log)) is .Err(_)
+    }
+}
+
+test "--events-json writes only JSON lines to standard output" {
+    let log = EventLog.new(true, "r7")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-events")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        assert run_here(RunArgs { task: "say \"hi\"\nnow", dry_run: true, events_json: true }, session, .None, "click 1\ndone \"opened\"", log)? == 0u8
+        let lines = std.sys.Stdio.CaptureControl.stdout_text()?.lines()
+        assert lines.len() > 4u64
+        for i in 0u64..lines.len() {
+            let parsed: Option<std.json.Value> = try std.json.Value.parse(lines[i])
+            assert parsed is .Some(_)
+            assert lines[i].starts_with("{\"v\":1,\"seq\":$i,\"run\":\"r7\",\"t_ms\":")
+        }
+        assert lines[0].contains("\"type\":\"run.started\"") && lines[0].contains("\"mode\":\"dry-run\"")
+        assert lines[lines.len() - 1u64].contains("\"type\":\"run.finished\"") && lines[lines.len() - 1u64].contains("\"exit_code\":0")
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("nothing was performed")
+
+        // An error closes the stream too.
+        std.sys.Stdio.CaptureControl.clear_stdout()
+        let wrong = core.Recipe { app: "Notes", ..note_recipe() }
+        assert (try run_here(RunArgs { task: "t", events_json: true }, session, .Some(wrong), "", log)) is .Err(_)
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("\"outcome\":\"failed\"")
+    }
+}
+
+test "a workflow replays without a model and never falls back to one" {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    let reply = "say \"a model was asked\"\ndone"
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("ws-flow")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        let args = RunArgs { task: "workflow note" }
+        let open = core.Recipe { task: "workflow note", app: "mail", steps: [note_recipe().steps[0].clone()], recorded_with: "workflow", recorded_at_ms: 0u64 }
+        provide { DemoDesktop(core.SimState.new()) } {
+            assert run_here(args, session, .Some(open.clone()), reply, log)? == 0u8
+            assert core.SimHandle.observe(.Never).window == "New Message"
+        }
+        // A step that is not on this screen ends the run, and a dry run changes nothing.
+        let lost = core.Recipe { steps: [core.RecipeStep { line: "click 1", role: .Some("button"), label: .Some("Archive"), key: .Some("button|Archive") }], ..open.clone() }
+        provide { DemoDesktop(core.SimState.new()) } {
+            assert run_here(args, session, .Some(lost), reply, log)? == 1u8
+            assert run_here(RunArgs { dry_run: true, ..args.clone() }, session, .Some(open.clone()), reply, log)? == 0u8
+            assert core.SimHandle.observe(.Never).window == "Inbox"
+        }
+        assert !std.sys.Stdio.CaptureControl.stderr_text()?.contains("a model was asked")
+        assert load_recipes(session.data.recipes_path())?.is_empty()
+    }
+}
+
+test "attached text and an earlier chat keep recipes out of a run" {
+    let base = core.PilotConfig { platform: .Sim, use_instant: false }
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit } {
+        let dir = std.test.TempDir.with_prefix("ws-fresh")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("recipes.json")?
+        for cfg in [core.PilotConfig { context_text: "to: Sam", ..base.clone() }, core.PilotConfig { chat_preface: "earlier", ..base.clone() }] {
+            provide { DemoDesktop(core.SimState.new()), core.SimEnv, core.SimClock, FixedPlanner("click 1\ndone \"opened\"") } {
+                assert carry_out("start a message", cfg, path)?.source == "model"
+            }
+        }
+        assert load_recipes(path)?.is_empty()
+
+        let file = dir.join("context.txt")?
+        std.sys.write_text(file, "x".repeat(65_536u64))?
+        assert read_context_file(file)?.len() == 65_536u64
+        std.sys.write_text(file, "x".repeat(65_537u64))?
+        assert (try read_context_file(file)) is .Err(_)
+        std.sys.Fs.write(file, [0xffu8, 0xfeu8])?
+        assert (try read_context_file(file)) is .Err(_)
+        assert (try read_context_file(dir.join("none.txt")?)) is .Err(_)
+    }
+}
+
+// Chat -----------------------------------------------------------------------------------------
+
+test "chat lines are tasks unless they start with a slash" {
+    assert parse_chat_line("  ") == .Empty
+    assert parse_chat_line(" open mail ") == .Task("open mail")
+    assert parse_chat_line("/see") == .See
+    assert parse_chat_line("/guide send it") == .Guide("send it")
+    assert parse_chat_line("/DRY-RUN send it") == .DryRun("send it")
+    assert parse_chat_line("/workflow note to=sam subject=\"a b\"") == .Workflow { name: "note", vars: [("to", "sam"), ("subject", "a b")] }
+    assert parse_chat_line("/reset") == .Reset && parse_chat_line("/stop") == .Stop && parse_chat_line("/quit") == .Quit
+    assert parse_chat_line("/guide") is .Unknown(_)
+    assert parse_chat_line("/workflow note oops") is .Unknown(_)
+    assert parse_chat_line("/fly away") is .Unknown(_)
+}
+
+test "chat remembers three turns and forgets on request" {
+    let history = ChatHistory {}
+    assert history.preface() == ""
+    for task in ["one", "two", "three", "four"] { history.add(task, .Done("did $task")) }
+    let text = history.preface()
+    assert !text.contains("- one ->") && text.contains("- two -> done: did two") && text.contains("- four ->")
+    history.forget()
+    assert history.preface() == ""
+}
+
+test "a chat carries out lines until it is told to quit" {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-chat")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let session = test_session(DataDir { root: dir.path().clone() })
+        std.sys.Stdio.CaptureControl.feed_text("/see\n/dry-run start one\n/stop\n/workflow none\nstart a message\n/quit\nnever read\n")
+        let code = provide {
+            core.SimEnv, core.SimClock, core.NeverInterrupt, TerminalOverlay(false, log), FixedPlanner("click 1\ndone \"opened\""),
+            http.Client.Stub(http.ClientStubConfig.empty()),
+        } { chat_loop(session, RunArgs { task: "" }, .Sim) }
+        assert code == 0u8
+        let (said, noted) = (std.sys.Stdio.CaptureControl.stdout_text()?, std.sys.Stdio.CaptureControl.stderr_text()?)
+        assert said.contains("New Message") && said.contains("nothing was performed") && said.contains("wingsuit/stop") && said.contains("done: opened")
+        assert noted.contains("no workflow called \"none\"")
+        assert core.SimHandle.observe(.Never).window == "New Message"
+        assert load_recipes(session.data.recipes_path())?.is_empty()
+    }
+}
+
+// Windows and tabs -----------------------------------------------------------------------------
+
+priv fn window(id: i32, app: str, pid: i32, title: str, display: i32) -> platform_mac.WindowInfo {
+    platform_mac.WindowInfo { app: app.clone(), bundle_id: "", pid, window_id: id, title: title.clone(), display, x: 0.0, y: 0.0, w: 10.0, h: 10.0, frontmost: id == 7i32 }
+}
+
+test "a window is chosen by number, title or part of a title" {
+    let all = [window(7i32, "Terminal", 1i32, "run --window Inbox", 0i32), window(8i32, "Mail", 2i32, "Inbox", 1i32), window(9i32, "Mail", 2i32, "Drafts 8", 1i32)]
+    assert pick_window(all, "8", 0i32)?.window_id == 8i32
+    assert pick_window(all, "inbox", 0i32)?.window_id == 8i32
+    assert pick_window(all, "draft", 0i32)?.window_id == 9i32
+    let vague = try pick_window(all, "r", 0i32)
+    let .Err(e) = vague else { assert false; return }
+    assert e.message.contains("7 (Terminal)") && e.message.contains("9 (Mail)")
+    assert pick_window(all, "in", 2i32)?.window_id == 8i32
+    assert (try pick_window(all, "7", 2i32)) is .Err(_)
+    assert (try pick_window(all, "Calendar", 0i32)) is .Err(_)
+    let .Some(top) = top_window(all, 1i32, 0i32) else { assert false; return }
+    assert top.window_id == 8i32 && top_window(all, 2i32, 0i32) is .None
+}
+
+test "windows and tabs are listed for people and programs" {
+    let windows = [AppWindow { id: 7u64, app: "Mail", title: "In\x1b[2Jbox", pid: 3u64, display: 1u64, frontmost: true }]
+    assert describe_windows(windows) == "7  Mail: In?[2Jbox  (display 1)  [in front]"
+    assert describe_windows([]) == "no open windows"
+    assert std.json.encode(windows.to_vec()).contains("\"id\":7,\"app\":\"Mail\"")
+    let tabs = number_tabs([
+        browser.CdpTarget { id: "A1", title: "", url: "https://a.example", ws_url: "", kind: "page" },
+        browser.CdpTarget { id: "B2", title: "Bee", url: "https://b.example", ws_url: "", kind: "page" },
+    ])
+    assert describe_tabs(tabs) == "1. (no title)  https://a.example  [A1]\n2. Bee  https://b.example  [B2]"
+}
+
+// Privacy --------------------------------------------------------------------------------------
+
+test "privacy says where things go and never shows a key" {
+    provide { std.sys.SystemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY", "gsk-secret-value"), ("WINGSUIT_MODEL", "groq:m"), ("GEMINI_API_KEY", "gem-secret-value")])?) } {
+        let dir = std.test.TempDir.with_prefix("ws-priv")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        save_recipe(data.recipes_path(), sample_recipe("Get mail"))?
+        let report = privacy_report(data)?
+        assert report.contains("Text: ") && report.contains("api.groq.com") && report.contains("generativelanguage.googleapis.com") && report.contains("Audio: ")
+        assert report.contains(data.recipes_path()) && report.contains(" bytes") && report.contains("${data.workflows_path()}: none")
+        assert !report.contains("secret-value")
+    }
+    let quiet = describe_destinations(.Err(core.WingsuitError.new("x")), .Ok(.RulesOnly), .Err(core.WingsuitError.new("x")))
+    assert quiet.contains("Text: nowhere") && quiet.contains("Audio: nowhere")
+}
+
+test "purging needs a yes, and an emptied audit log says so" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("ws-purge")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        assert !purge_audit(data, 1u64)?
+        save_recipe(data.recipes_path(), sample_recipe("Get mail"))?
+        let _ = prepare_audit(data.audit_path())?
+        append_audit(data.audit_path(), "secret task", sample_entry("click 1"))?
+        std.sys.write_text("${data.audit_path()}.v1-1-2", "old")?
+        let all = PrivacyArgs { purge: true, recipes: true, audit: true, workflows: true }
+        std.sys.Stdio.CaptureControl.set_tty(false)
+        assert (try run_purge(all, data)) is .Err(_)
+        std.sys.Stdio.CaptureControl.set_tty(true)
+        std.sys.Stdio.CaptureControl.feed_text("n\n")
+        assert run_purge(all, data)? == 1u8
+        assert load_recipes(data.recipes_path())?.len() == 1u64 && verify_audit_file(data.audit_path())? == .Intact(1u64)
+
+        assert run_purge(PrivacyArgs { yes: true, ..all }, data)? == 0u8
+        assert load_recipes(data.recipes_path())?.is_empty()
+        assert verify_audit_file(data.audit_path())? == .Intact(1u64)
+        let log = show_audit(data.audit_path())?
+        assert log.contains("audit_purged") && !log.contains("secret task")
+        assert !std.sys.Fs.exists("${data.audit_path()}.v1-1-2")? && mode_of(data.audit_path())? == 384u16
+        // The chain goes on from there.
+        append_audit(data.audit_path(), "next", sample_entry("click 2"))?
+        assert verify_audit_file(data.audit_path())? == .Intact(2u64)
+    }
+}
+
+// Doctor ---------------------------------------------------------------------------------------
+
+test "doctor lists local model servers and a broken configuration" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-doc")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        std.sys.Fs.make_dir_all("$home/.wingsuit")?
+        std.sys.write_text("$home/.wingsuit/config.json", "{\"version\":1,\"model\":\"sk-proj-4f9aQ2mmZx81LpT7\"}")?
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", home.clone())])?) } {
+            let found = inspect_setup(.Mac)
+            found.servers = [
+                models.LocalServerInfo { id: "ollama", url: "http://127.0.0.1:11434/v1", reachable: true, models: ["qwen"] },
+                models.LocalServerInfo { id: "lmstudio", url: "http://127.0.0.1:1234/v1", reachable: false },
+            ]
+            let report = doctor_report(found)
+            assert check_named(report, "server.ollama").status == "ok" && check_named(report, "server.ollama").text.contains("qwen")
+            assert check_named(report, "server.lmstudio").status == "missing"
+            assert check_named(report, "tool.whisper-cli").status == "missing"
+            assert check_named(report, "config").status == "fail" && !report.healthy
+            assert describe_findings(found).contains("ollama server: running")
+            assert !std.json.encode(report).contains("4f9aQ2mm")
+        }
+    }
+}
+
+test "a doctor report to share has no key, home folder or user name" {
+    let vars = [("HOME", "/Users/ada"), ("USER", "ada"), ("GROQ_API_KEY", "gsk-secret-value"), ("WINGSUIT_MODEL", "groq:gsk-secret-value")]
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(vars)?), std.sys.SystemFs } {
+        let found = inspect_setup(.Mac)
+        found.programs = [("claude", .Some("/Users/ada/.local/bin/claude")), ("codex", .Some("/opt/ada/adapter/ada-tools"))]
+        let report = shareable_report(doctor_report(found))
+        assert check_named(report, "cli.claude").text == "~/.local/bin/claude"
+        assert check_named(report, "cli.codex").text == "/opt/<user>/adapter/<user>-tools"
+        let text = std.json.encode(report)
+        assert !text.contains("secret-value") && !text.contains("/Users/ada") && check_named(report, "key.GROQ_API_KEY").status == "ok"
+    }
+}
+
+// Spoken replies -------------------------------------------------------------------------------
+
+test "spoken replies are short and never a secret" {
+    assert spoken_reply(.Done("")) == "Done."
+    assert spoken_reply(.Asked("Which one?")) == "Which one?"
+    assert spoken_reply(.Failed("no window")).contains("did not work")
+    assert spoken_reply(.Done("word ".repeat(200u64))).len() < 250u64
+    assert !spoken_reply(.Done("the key is sk-proj-4f9aQ2mmZx81LpT7abcd")).contains("4f9a")
+}
+
+test "the echo of a reply is ignored, but stop gets through" {
+    let echo = voice.ReplyEchoState {}
+    echo.begin("The report is open", 1000u64)
+    let during = hearing(voice.VoiceConfig {}, echo)
+    assert during.speaking_now && during.last_reply == "The report is open" && during.reply_started_ms == 1000u64
+    assert voice.filter_spoken_input("the report is open", 1500u64, echo) && !voice.filter_spoken_input("stop", 1500u64, echo)
+    echo.end(3000u64)
+    let after = hearing(voice.VoiceConfig {}, echo)
+    assert !after.speaking_now && after.reply_ended_ms == 3000u64
+
+    // A turn during a reply ends with it, or when it never starts.
+    let watch = ReplyWatch {}
+    assert !watch.is_over(false) && !watch.is_over(true) && watch.is_over(false)
+    let silent = ReplyWatch {}
+    let polls = 0u64
+    while !silent.is_over(false) { polls += 1u64 }
+    assert polls == 50u64
+}
+
+test "the screen's names are offered to the speech engine" {
+    provide { DemoDesktop(core.SimState.new()), core.SimEnv } { assert screen_vocabulary().contains("New Message") }
+}
+
+// Prices ---------------------------------------------------------------------------------------
+
+test "a price table of one's own comes first, and a broken one is passed over" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-prices")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = DataDir { root: dir.path().clone() }.prices_path()
+        assert bench.choose_prices(own) == bench.PriceChoice { path: "bench/prices.json" }
+        assert bench.choose_prices(own, "no/such.json") == bench.PriceChoice {}
+        std.sys.write_text(own, "{\"m\":{\"input\":1,\"cached_input\":0,\"output\":2}}")?
+        assert bench.choose_prices(own) == bench.PriceChoice { path: own.clone() }
+        for bad in ["{", "{}", "{\"m\":{\"input\":-1,\"cached_input\":0,\"output\":2}}"] {
+            std.sys.write_text(own, bad)?
+            assert bench.choose_prices(own) == bench.PriceChoice { path: "bench/prices.json", custom_ignored: true }
+        }
+        let bundled = models.parse_price_table(std.sys.Fs.read_text("bench/prices.json")?)
+        let builtin = models.parse_price_table(bench.builtin_prices())
+        assert builtin.len() == bundled.len() && !builtin.is_empty()
+        for name in bundled.keys_view() { assert builtin.get_view(name) == bundled.get_view(name) }
+    }
+}
+
+test "doctor hides other home paths under a custom HOME" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/tmp/fake")])?) } {
+        let check = DoctorCheck { name: "tool", status: "ok", text: "/Users/alice/dev/wingsuit and /home/bob/.config", fix: "check /home/bob and /Users/alice" }
+        let report = shareable_report(DoctorReport { healthy: true, checks: [check] })
+        assert report.checks[0].text == "~/dev/wingsuit and ~/.config"
+        let encoded = std.json.encode(report)
+        assert !encoded.contains("/Users/") && !encoded.contains("/home/")
+    }
+}

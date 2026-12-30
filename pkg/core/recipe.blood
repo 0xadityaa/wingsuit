@@ -190,6 +190,10 @@ pub fn recipe_from_journal(
             .Some(a) => a.is_mutating(),
             .None => true,
         }
+        // Nothing in a dry run happened.
+        if entry.verdict.starts_with("dry-run") { clean = false; continue }
+        // Pointing showed the person something once; there is nothing in it to repeat.
+        if action is .Some(.Point { .. }) { continue }
         if entry.secret || entry.approved == .Some(false) || entry.verdict.starts_with("block") { clean = false }
         if mutating {
             last_failed = !entry.ok

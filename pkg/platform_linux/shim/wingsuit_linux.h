@@ -9,6 +9,7 @@ int32_t ws_linux_ping(void);
 int32_t ws_linux_display_open(const char *name);
 void ws_linux_display_close(void);
 int32_t ws_linux_screen_size(int32_t *w, int32_t *h);
+int32_t ws_linux_list_windows(char *out_json, int32_t cap);
 int32_t ws_linux_active_window(char *out, int32_t cap);
 int32_t ws_linux_list_vault_rects(char *out, int32_t cap);
 int32_t ws_linux_capture_rgba(uint8_t *out, int32_t cap, int32_t *w, int32_t *h);

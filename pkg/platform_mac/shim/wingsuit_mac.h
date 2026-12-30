@@ -73,6 +73,17 @@ int32_t ws_mac_combo_parse(const char *combo, int32_t *out_code, int64_t *out_fl
 int32_t ws_mac_owner_name(double x, double y, char *out, int32_t cap);
 
 // ---- Screen ----
+int32_t ws_mac_list_windows(char *out_json, int32_t cap);
+int32_t ws_mac_clipboard_read(char *out, int32_t cap);
+void ws_mac_tts_speak(const char *utf8);
+int32_t ws_mac_tts_is_speaking(void);
+void ws_mac_tts_stop(void);
+void ws_mac_overlay_spotlight(double x, double y, double w, double h, const char *label, int32_t duration_ms);
+int32_t ws_mac_ax_snapshot_window(int32_t target_pid, int32_t window_id, char *out_json, int32_t cap);
+void ws_mac_screen_origin(double *x, double *y);
+int32_t ws_mac_screen_start_display(int32_t max_long_edge, int32_t display_index);
+int32_t ws_mac_window_capture_id_rgba(int32_t window_id, double *x, double *y, double *w, double *h, int32_t max_long_edge,
+                                      uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h);
 int32_t ws_mac_screen_start(int32_t max_long_edge);
 /// Newest frame of the main display. Returns bytes written; WS_ERR_BUFFER still sets the size.
 int32_t ws_mac_screen_capture_rgba(uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h);

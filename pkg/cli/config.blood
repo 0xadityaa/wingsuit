@@ -1,0 +1,321 @@
+/// The person's defaults in `~/.wingsuit/config.json`. Options and environment variables win over
+/// them. The file never holds a credential: keys belong in environment variables.
+namespace cli
+
+priv const CONFIG_VERSION: u64 = 1u64
+const MAX_NOTED_APPS: u64 = 10u64
+const MAX_NOTES_PER_APP: u64 = 5u64
+/// Characters, not bytes.
+const MAX_NOTE_CHARS: u64 = 200u64
+
+/// Keys that `config get` and `config set` take. Notes and rules have commands of their own.
+priv const CONFIG_KEYS: [str; 5] = ["model", "decider", "base_url", "lang", "strict_safety"]
+priv const RULE_KEYS: [str; 4] = ["app", "action", "label", "effect"]
+/// First words of the action lines that a safety rule can match.
+priv const RULE_ACTIONS: [str; 11] = ["click", "hover", "fill", "select", "type", "key", "menu", "scroll", "drag", "open", "url"]
+
+@derive(std.Json)
+pub struct UserConfig {
+    pub version: u64 = 1u64,
+    pub model: str = "",
+    pub decider: str = "",
+    pub base_url: str = "",
+    pub lang: str = "",
+    pub strict_safety: bool = false,
+    /// Tips for the model, by the name of the app they are about.
+    pub app_notes: Map<str, Vec<str>> = Map.new(),
+    pub rules: Vec<core.SafetyRule> = [],
+}
+
+// Checks ---------------------------------------------------------------------------------------
+
+/// How the keys of well-known services begin.
+priv const KEY_PREFIXES: [str; 14] = [
+    "sk-", "sk_", "AIza", "gsk_", "xai-", "csk-", "ghp_", "gho_", "github_pat_", "AKIA", "hf_", "dtn_", "xoxb-", "xoxp-",
+]
+
+/// Whether any word of `text` looks like an API key.
+pub fn credential_in(text: str) -> bool {
+    let word = std.bytes.Bytes.new()
+    for i in 0u64..text.len() + 1u64 {
+        let b = if i < text.len() { text.byte(i) } else { ' ' }
+        let inside = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if inside { word.push_byte(b); continue }
+        let seen = std.text.from_utf8_lossy(word.view_of())
+        for prefix in KEY_PREFIXES { if seen.starts_with(prefix) { return true } }
+        word = std.bytes.Bytes.new()
+    }
+    core.secret_in_text(text) is .Some(_)
+}
+
+/// Whether a field called `name` would hold a credential.
+priv fn names_credential(name: str) -> bool {
+    let flat = std.text.ascii_lower_str(name).replace("_", "").replace("-", "").replace(" ", "")
+    for word in ["apikey", "token", "secret", "password", "passwd", "credential", "privatekey", "accesskey", "bearer"] {
+        if flat.contains(word) { return true }
+    }
+    flat == "key" || credential_in(name)
+}
+
+/// Never repeats what it refused.
+priv fn refuse_credential(field: str) -> core.WingsuitError {
+    core.WingsuitError.new("$field looks like it holds an API key or a password; config.json never stores one, so set it as an environment variable")
+}
+
+priv fn char_count(text: str) -> u64 {
+    let n = 0u64
+    for i in 0u64..text.len() { if (text.byte(i) & 0xc0u8) != 0x80u8 { n += 1u64 } }
+    n
+}
+
+priv fn has_control(text: str) -> bool {
+    for i in 0u64..text.len() { if text.byte(i) < 0x20u8 || text.byte(i) == 0x7fu8 { return true } }
+    false
+}
+
+/// A tip for the model, trimmed.
+pub fn check_note(raw: str) -> str fails { core.WingsuitError } {
+    let tip = raw.trim()
+    if tip.is_empty() { fail core.WingsuitError.new("the tip is empty") }
+    if has_control(tip) { fail core.WingsuitError.new("a tip is one line of text") }
+    if char_count(tip) > MAX_NOTE_CHARS { fail core.WingsuitError.new("a tip can have at most $MAX_NOTE_CHARS characters") }
+    if credential_in(tip) { fail refuse_credential("the tip") }
+    tip
+}
+
+pub fn check_rule(rule: core.SafetyRule) -> core.SafetyRule fails { core.WingsuitError } {
+    if !is_one_of(rule.effect, ["block", "confirm", "allow"]) { fail core.WingsuitError.new("a safety rule needs --effect block, confirm or allow") }
+    if rule.app.is_empty() && rule.action.is_empty() && rule.label.is_empty() {
+        fail core.WingsuitError.new("a safety rule needs at least one of --app, --action and --label")
+    }
+    // A misspelt action would match nothing, and the person would think they were protected.
+    if !rule.action.is_empty() && !is_one_of(rule.action, RULE_ACTIONS) {
+        fail core.WingsuitError.new("\"${rule.action}\" is not an action; use one of: ${std.text.join(RULE_ACTIONS.to_vec(), ", ")}")
+    }
+    for text in [rule.app.clone(), rule.label.clone()] {
+        if has_control(text) || char_count(text) > MAX_NOTE_CHARS { fail core.WingsuitError.new("the words of a safety rule go on one line of at most $MAX_NOTE_CHARS characters") }
+        if credential_in(text) { fail refuse_credential("the rule") }
+    }
+    rule.clone()
+}
+
+/// The address of a model's API, without the closing slash.
+pub fn check_base_url(raw: str) -> str fails { core.WingsuitError } {
+    let url = raw.trim()
+    if !(url.starts_with("https://") || url.starts_with("http://")) || models.url_host(url).is_empty() {
+        fail core.WingsuitError.new("the model address must be an http or https URL without a user name")
+    }
+    if url.contains("?") || url.contains("#") { fail core.WingsuitError.new("the model address cannot have a query or a fragment") }
+    while url.ends_with("/") { url = url[0u64..url.len() - 1u64].clone() }
+    url
+}
+
+priv fn is_known_provider(id: str) -> bool {
+    is_one_of(id, ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"]) || models.lookup_provider(id) is .Some(_)
+}
+
+/// Every rule a stored configuration must keep, whoever wrote it.
+priv fn check_config(cfg: UserConfig) fails { core.WingsuitError } {
+    if cfg.version != CONFIG_VERSION { fail core.WingsuitError.new("version ${cfg.version} is not supported; this wingsuit reads version $CONFIG_VERSION") }
+    for (name, value) in [("model", cfg.model.clone()), ("decider", cfg.decider.clone()), ("base_url", cfg.base_url.clone()), ("lang", cfg.lang.clone())] {
+        if credential_in(value) { fail refuse_credential(name) }
+        if has_control(value) { fail core.WingsuitError.new("$name must be one line") }
+    }
+    if !cfg.model.is_empty() {
+        let known = match models.parse_model_spec(cfg.model) { .Some((id, _)) => is_known_provider(id), .None => false }
+        if !known { fail core.WingsuitError.new("model must be provider:model, with one of: ${provider_ids()}") }
+    }
+    if !cfg.decider.is_empty() && !is_one_of(cfg.decider, ["none", "heuristic", "gemini", "jev"]) {
+        let known = match models.parse_model_spec(cfg.decider) { .Some((id, _)) => id == "jev" || models.lookup_provider(id) is .Some(_), .None => false }
+        if !known { fail core.WingsuitError.new("decider must be gemini:NAME, jev:NAME, openai:NAME, heuristic or none") }
+    }
+    if !cfg.base_url.is_empty() { let _ = check_base_url(cfg.base_url)? }
+    let _ = check_lang(cfg.lang)?
+    if cfg.app_notes.len() > MAX_NOTED_APPS { fail core.WingsuitError.new("tips can be kept for at most $MAX_NOTED_APPS apps") }
+    for app in cfg.app_notes.keys_view() {
+        if app.trim().is_empty() || has_control(app) || char_count(app) > MAX_NOTE_CHARS { fail core.WingsuitError.new("a tip needs the name of an app") }
+        if credential_in(app) { fail refuse_credential("app_notes") }
+        let tips = cfg.app_notes.get_cloned(app) ?? []
+        if tips.len() > MAX_NOTES_PER_APP { fail core.WingsuitError.new("$app has more than $MAX_NOTES_PER_APP tips") }
+        for tip in tips { let _ = check_note(tip)? }
+    }
+    for rule in cfg.rules { let _ = check_rule(rule)? }
+}
+
+/// Every key of `value` is one of `known`, once. A misspelt key would otherwise be ignored in silence.
+priv fn check_keys(value: std.json.Value, known: [str], place: str) fails { core.WingsuitError } {
+    let .Object { keys, .. } = value else { fail core.WingsuitError.new("$place is not a JSON object") }
+    let seen: Vec<str> = []
+    for key in keys.view_of() {
+        if !is_one_of(key, known) {
+            if names_credential(key) { fail refuse_credential("a field of $place") }
+            fail core.WingsuitError.new("$place has an unknown key \"$key\"")
+        }
+        if is_one_of(key, seen) { fail core.WingsuitError.new("$place has \"$key\" twice") }
+        seen.push(key.clone())
+    }
+}
+
+/// Read a configuration from its JSON text.
+pub fn parse_config_text(text: str) -> UserConfig fails { core.WingsuitError } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(root) = parsed else { fail core.WingsuitError.new("it is not valid JSON") }
+    let known: Vec<str> = ["version", "app_notes", "rules"]
+    for key in CONFIG_KEYS { known.push(key.clone()) }
+    check_keys(root, known, "config.json")?
+    if root is .Object { keys, values } {
+        if !is_one_of("version", keys.view_of()) { fail core.WingsuitError.new("it has no version") }
+        for i in 0u64..keys.len() {
+            if keys[i] != "rules" { continue }
+            if values[i] is .List { items } { for item in items.view_of() { check_keys(item, RULE_KEYS, "a safety rule")? } }
+        }
+    }
+    let decoded: Option<UserConfig> = try std.json.decode<UserConfig>(text)
+    let .Some(cfg) = decoded else { fail core.WingsuitError.new("a value has the wrong type") }
+    check_config(cfg)?
+    cfg
+}
+
+// The file -------------------------------------------------------------------------------------
+
+/// The saved configuration, or the defaults when there is none. A file that cannot be used stops the
+/// command: it may hold safety rules, and running without them would be worse than not running.
+pub fn load_config(path: str) -> UserConfig needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(text) = read_optional(path)? else { return UserConfig {} }
+    match try parse_config_text(text) {
+        .Ok(cfg) => cfg.clone(),
+        .Err(e) => fail core.WingsuitError.new("$path cannot be used: ${e.message}. Correct it, or start over with `wingsuit config reset`"),
+    }
+}
+
+pub fn save_config(path: str, cfg: UserConfig) needs { std.sys.Fs } fails { core.WingsuitError } {
+    check_config(cfg)?
+    write_private(path, std.json.encode(cfg))?
+}
+
+/// The saved name of `app`, whatever its case.
+priv fn noted_app(cfg: UserConfig, app: str) -> Option<str> {
+    for name in cfg.app_notes.keys_view() { if std.text.eq_ignore_ascii_case(name.trim(), app.trim()) { return .Some(name.clone()) } }
+    .None
+}
+
+/// Tips saved for `app`.
+pub fn UserConfig.notes_for(cfg: UserConfig, app: str) -> Vec<str> {
+    match noted_app(cfg, app) { .Some(name) => cfg.app_notes.get_cloned(name) ?? [], .None => [] }
+}
+
+/// `cfg` after `command`. Commands that only read leave it as it is.
+pub fn change_config(cfg: UserConfig, command: ConfigCommand) -> UserConfig fails { core.WingsuitError } {
+    let next = cfg.clone()
+    match command {
+        .Set { key, value } => {
+            let given = value.trim()
+            match key {
+                "model" => next.model = given,
+                "decider" => next.decider = given,
+                "base_url" => next.base_url = if given.is_empty() { "" } else { check_base_url(given)? },
+                "lang" => next.lang = check_lang(given)?,
+                "strict_safety" => {
+                    if !is_one_of(given, ["true", "false", ""]) { fail core.WingsuitError.new("strict_safety is true or false") }
+                    next.strict_safety = given == "true"
+                },
+                _ => {
+                    if names_credential(key) { fail refuse_credential("that key") }
+                    fail unknown_key(key)
+                },
+            }
+        },
+        .Note { app, tip } => {
+            let checked = check_note(tip)?
+            let name = noted_app(cfg, app) ?? app.trim()
+            let tips = cfg.app_notes.get_cloned(name) ?? []
+            if is_one_of(checked, tips) { return next }
+            tips.push(checked)
+            next.app_notes.insert(name, tips)
+        },
+        .ClearNotes(app) => {
+            let .Some(name) = noted_app(cfg, app) else { fail core.WingsuitError.new("there are no tips for \"$app\"") }
+            let _ = next.app_notes.remove(name)
+        },
+        .AddRule(rule) => {
+            for known in cfg.rules { if known == rule { return next } }
+            next.rules.push(check_rule(rule)?)
+        },
+        .ClearRules => next.rules = [],
+        .Reset => next = UserConfig {},
+        .List | .Get(_) | .ListRules => (),
+    }
+    check_config(next)?
+    next
+}
+
+priv fn unknown_key(key: str) -> core.WingsuitError {
+    core.WingsuitError.new("unknown key \"$key\"; keys: ${std.text.join(CONFIG_KEYS.to_vec(), ", ")}")
+}
+
+priv fn config_value(cfg: UserConfig, key: str) -> str fails { core.WingsuitError } {
+    match key {
+        "model" => cfg.model.clone(),
+        "decider" => cfg.decider.clone(),
+        "base_url" => cfg.base_url.clone(),
+        "lang" => cfg.lang.clone(),
+        "strict_safety" => "${cfg.strict_safety}",
+        _ => fail unknown_key(key),
+    }
+}
+
+priv fn describe_rules(rules: [core.SafetyRule]) -> str {
+    if rules.is_empty() { return "no safety rules of your own" }
+    let out: Vec<str> = []
+    for r in rules {
+        let parts: Vec<str> = []
+        if !r.action.is_empty() { parts.push("action ${r.action}") }
+        if !r.label.is_empty() { parts.push("label \"${r.label}\"") }
+        if !r.app.is_empty() { parts.push("app \"${r.app}\"") }
+        out.push(printable("${r.effect}: ${std.text.join(parts, ", ")}"))
+    }
+    std.text.join(out, "\n")
+}
+
+pub fn describe_config(cfg: UserConfig) -> str {
+    let out: Vec<str> = []
+    for key in CONFIG_KEYS {
+        let value: Option<str> = try config_value(cfg, key)
+        let text = value ?? ""
+        out.push("$key = ${if text.is_empty() { "(not set)" } else { text }}")
+    }
+    for app in cfg.app_notes.keys_view() {
+        for tip in cfg.notes_for(app) { out.push(printable("note for $app: $tip")) }
+    }
+    if !cfg.rules.is_empty() { for line in describe_rules(cfg.rules).lines() { out.push("rule $line") } }
+    std.text.join(out, "\n")
+}
+
+/// Carry out `wingsuit config`.
+pub fn run_config_command(command: ConfigCommand, path: str) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    match command {
+        .List => return describe_config(load_config(path)?),
+        .Get(key) => return config_value(load_config(path)?, key)?,
+        .ListRules => return describe_rules(load_config(path)?.rules),
+        _ => (),
+    }
+    make_private_parent(path)?
+    try {
+        std.sys.Fs.with_lock("$path.lock", .Exclusive) {
+            // A damaged file must not stand in the way of starting over.
+            let now = if command is .Reset { UserConfig {} } else { load_config(path)? }
+            save_config(path, change_config(now, command)?)?
+        }?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail io_failure("lock", std.sys.IoError { kind, path: at }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
+    }
+    match command {
+        .Reset => "configuration reset",
+        .Set { key, value } => if value.trim().is_empty() { "$key is no longer set" } else { "$key saved" },
+        .Note { app, .. } => "tip for $app saved",
+        .ClearNotes(app) => "tips for $app deleted",
+        .ClearRules => "your safety rules were deleted",
+        _ => "safety rule saved",
+    }
+}

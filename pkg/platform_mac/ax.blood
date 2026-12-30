@@ -102,6 +102,7 @@ pub fn reading_from_ax(snap: AxSnapshot, mut registry: core.IdRegistry, now_ms: 
     let origin = snap.window_frame ?? core.Rect.zero()
     AxReading {
         observation: core.Observation {
+            truncated: snap.truncated,
             app: snap.app.clone(),
             window: snap.window.clone(),
             url: snap.url.clone(),

@@ -2,7 +2,65 @@
 
 Notable changes to Wingsuit. Benchmark figures come from the receipts described in [BENCHMARKS.md](BENCHMARKS.md).
 
-## Unreleased: Wave 8
+## Unreleased: Wave 9
+
+Feature and surface parity with the open-source projects we compare against. The binary still reports version 0.2.0. The native desktop app is the next phase.
+
+### Added
+
+- **Preview:** `wingsuit point`, `run --guide` and `run --dry-run`. A dry run starts no app, moves no pointer, and neither saves nor carries out a recipe. The CLI and MCP report a verdict for each step.
+- **Workflows:** `workflow save`, `list`, `show`, `run`, `export`, `import` and `delete`, with `{{variables}}`, strict checks and untrusted imports. `recipes delete` removes one recipe.
+- **Chat:** `wingsuit chat` remembers the last three tasks.
+- **Live sessions:** `wingsuit live` with Gemini Live or OpenAI Realtime, through one gated `act(lines)` tool.
+- **Voice:** `--lang`, `--speak` with a working echo filter and interruption, and names from the screen as spelling hints.
+- **MCP:** 10 tools instead of 4, with modes, status and stop during a run, `--read-only`, `--allow-app`, `--decider` and `--strict-safety`.
+- **Daemon:** `wingsuit daemon`, a loopback-only HTTP API with live events and approvals.
+- **Configuration:** `wingsuit config` for defaults, app tips and your own safety rules.
+- **Safety:** `--strict-safety`, and rules that can block, ask, or allow only what the gate was unsure about.
+- **Model servers:** `--base-url`, `OPENAI_BASE_URL`, `--api-key-env`, and discovery of Ollama, LM Studio and llama.cpp in `doctor`.
+- **Targets:** `wingsuit apps`, `--window`, `--display`, `--tab` and `see --tabs`.
+- **Context and events:** `--context`, `--context-clipboard`, `--app-note` and `--events-json`.
+- **Privacy:** `wingsuit privacy`, `privacy purge` and `doctor --report`.
+- **Prices:** your own table in `~/.wingsuit/prices.json`.
+- **Waiting for text to go:** `expect "!Loading"`.
+- **Linux X11:** `open` and `url` through `xdg-open`, and `apps`.
+
+### Changed
+
+- **`listen --live` is now `listen --hands-free`.** The old name still works as a deprecated alias.
+- **Saved keys** are no longer sent to another host through `--asr-url`.
+- **Plain HTTP** works for model and speech servers on this computer, and nowhere else.
+- **`listen` now sends names of controls on screen to hosted Whisper engines.** Secret fields, values and page text are left out.
+- **Fewer tokens:** shorter diffs, notes sent once, compaction in blocks, no repeated screenshots, at most two kept, and a third Anthropic cache breakpoint.
+- **Linux screenshots** are resized to 1280 pixels, and the first turn says that X11 has no element list.
+- **Cut-off screens** say that more elements are not shown.
+- **Smaller binary:** the command-line planners share one compiled run loop (`RoutedCliPlanner`).
+
+### Measured
+
+| | Wave 8 | Wave 9 |
+|---|---:|---:|
+| Binary size | 10,188,997 bytes (9.72 MiB) | 9,695,061 bytes (9.25 MiB) |
+| Tests on macOS | 240/240 | 338/338 |
+| Golden vectors | 293 | 384 |
+| Hangar on a local Chrome, `wingsuit` | 11/12, 2,465.5 ms | 12/12, 2,736.5 ms |
+| Hangar on a local Chrome, `replay` | 11/12, 190 ms | 12/12, 234.5 ms |
+| Hangar on a local Chrome, `classic` | 11/12, 11,666 ms | 11/12, 15,982 ms |
+
+- **The Hangar times are from different sessions.** Beside a rebuilt Wave 8 control, the median was level (+0.2%), and input tokens were 10.6% lower, which is not statistically conclusive.
+- **The offline suites and comparison tracks** scored the same as in Wave 8.
+- **End-to-end checks:** 121/123, then the two failures were fixed. Hangar and these checks ran on `ce0b4a0e`, just before the final build, `0c16a81b`. See [BENCHMARKS.md](BENCHMARKS.md#wave-9-parity-check).
+
+### Known issues
+
+- The Linux X11 changes have not been compiled or run on Linux yet.
+- Live sessions, spoken replies, the microphone and the macOS window and display options have been tested offline only.
+- `live` does not play the model's own audio, and its default Gemini model needs replacing for `--text-only` or `--speak`.
+- Reading a page in a browser adds `data-ws-id` attributes to it, also in preview modes.
+- You cannot redirect a task while it runs.
+- There is no native desktop app, Windows or Wayland support.
+
+## Wave 8
 
 The binary still reports version 0.2.0.
 

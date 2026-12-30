@@ -93,6 +93,7 @@ pub fn format_obs_header(o: Observation) -> str {
             if vp.has_more_below() { h.push(" (more below)") }
         }
     }
+    if o.truncated { h.push(" | (more elements not shown)") }
     h
 }
 
@@ -112,7 +113,23 @@ pub fn format_obs_full(o: Observation) -> str {
     out
 }
 
-/// Semantic diff from `old` to `new`, or `.None` when a full tree is shorter or app changed.
+/// `[4, 5, 6, 9]` as `4-6, 9`.
+priv fn id_ranges(move ids: Vec<u64>) -> str {
+    ids.sort()
+    let out = ""
+    let i = 0u64
+    while i < ids.len() {
+        let last = i
+        while last + 1u64 < ids.len() && ids[last + 1u64] <= ids[last] + 1u64 { last += 1u64 }
+        if !out.is_empty() { out.push(", ") }
+        out.push(if ids[last] == ids[i] { "${ids[i]}" } else { "${ids[i]}-${ids[last]}" })
+        i = last + 1u64
+    }
+    out
+}
+
+/// Semantic diff from `old` to `new`, or `.None` when it would not be shorter than the full tree or
+/// the app changed.
 pub fn format_obs_diff(old: Observation, cur: Observation) -> Option<str> {
     if old.app != cur.app || cur.raw is .Some(_) { return .None }
     let before: Map<u64, str> = Map.new()
@@ -124,11 +141,11 @@ pub fn format_obs_diff(old: Observation, cur: Observation) -> Option<str> {
         after.insert(e.id, format_element_line(e))
     }
     let changes: Vec<str> = []
+    let removed: Vec<u64> = []
     for e in old.elements {
-        if after.get_view(e.id) is .None {
-            changes.push("- [${e.id}]")
-        }
+        if after.get_view(e.id) is .None { removed.push(e.id) }
     }
+    if !removed.is_empty() { changes.push("- [${id_ranges(move removed)}]") }
     for e in cur.elements {
         let now_line = after.get_cloned(e.id) ?? ""
         match before.get_view(e.id) {
@@ -145,16 +162,12 @@ pub fn format_obs_diff(old: Observation, cur: Observation) -> Option<str> {
         header.push("\n(no change)")
         return .Some(header)
     }
-    let limit = if cur.elements.len() > 4u64 { cur.elements.len() } else { 4u64 }
-    if changes.len() * 2u64 >= limit {
-        return .None
-    }
     let out = header
     for c in changes {
         out.push("\n")
         out.push(c)
     }
-    .Some(out)
+    if out.len() < format_obs_full(cur).len() { .Some(out) } else { .None }
 }
 
 /// Fast rough token estimator (~4 bytes per token).

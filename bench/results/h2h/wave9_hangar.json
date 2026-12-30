@@ -1,0 +1,2802 @@
+{
+  "meta": {
+    "date": "2026-12-30T15:41:38-0500",
+    "mac": "macOS-26.5.1-arm64-arm-64bit",
+    "chip": "Apple M2",
+    "peer_shas": {},
+    "binary_bytes": 9629077,
+    "binary_sha256": "ce0b4a0e47556e5c496cde302819a2bedf3db1e0b0e3b8d6eb0377fc1f38b8a8",
+    "python": "3.12.8",
+    "node": "v22.23.1\n",
+    "source": "b81efb0f50f396f9306cd0d9653a752a6a30df9e with uncommitted Waves 9A-9C-2",
+    "load_note": "The Mac was busy with other work (load average 7 to 18), so absolute times are high. Compare times only with the control build run beside them.",
+    "planner_check": {
+      "tools": [],
+      "mcp_servers": [],
+      "claude": "2.1.352",
+      "model": "claude-haiku-5-5"
+    }
+  },
+  "method": "bench/h2h/track5 hangar setup: headless Chrome, throwaway profile and HOME, CLAUDE* variables removed, planner confirmed to have no tools. The task named hangar_h2h.json as the Wave 7 receipt; that file does not exist, so Wave 7 is hangar_local.json at commit e6cbe66 and Wave 8 is the same file at 5f30d04.",
+  "summary": {
+    "classic": {
+      "passed": 11,
+      "total": 12,
+      "p50_ms": 15982.0,
+      "p95_ms": 41273.0,
+      "input": 1073669,
+      "cached": 935508,
+      "uncached": 138161,
+      "cached_pct": 87.1,
+      "output": 9872,
+      "turns": 103,
+      "actions": 83,
+      "cost_usd": 0.041903,
+      "input_per_turn": 10424,
+      "zero_cost_rows": 0,
+      "failures": [
+        "interrupted: State did not match"
+      ]
+    },
+    "wingsuit": {
+      "passed": 12,
+      "total": 12,
+      "p50_ms": 2736.5,
+      "p95_ms": 6468.0,
+      "input": 148543,
+      "cached": 101231,
+      "uncached": 47312,
+      "cached_pct": 68.1,
+      "output": 3518,
+      "turns": 32,
+      "actions": 52,
+      "cost_usd": 0.011795,
+      "input_per_turn": 4642,
+      "zero_cost_rows": 0,
+      "failures": []
+    },
+    "replay": {
+      "passed": 12,
+      "total": 12,
+      "p50_ms": 234.5,
+      "p95_ms": 728.0,
+      "input": 0,
+      "cached": 0,
+      "uncached": 0,
+      "cached_pct": 0,
+      "output": 0,
+      "turns": 0,
+      "actions": 52,
+      "cost_usd": 0.0,
+      "input_per_turn": 0,
+      "zero_cost_rows": 0,
+      "failures": []
+    }
+  },
+  "wave7": {
+    "binary_sha256": "71486c8eb5609476661ce1bef5168718cef10c1da3f3352b8b0501e687915551",
+    "date": "2026-12-30T05:41:51-0500",
+    "modes": {
+      "classic": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 15936.0,
+        "p95_ms": 58627.0,
+        "input": 1645363,
+        "cached": 1474480,
+        "uncached": 170883,
+        "cached_pct": 89.6,
+        "output": 10632,
+        "turns": 120,
+        "actions": 105,
+        "cost_usd": 0.054213,
+        "input_per_turn": 13711,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: State did not match"
+        ]
+      },
+      "wingsuit": {
+        "passed": 12,
+        "total": 12,
+        "p50_ms": 3030.5,
+        "p95_ms": 6471.0,
+        "input": 141595,
+        "cached": 95844,
+        "uncached": 45751,
+        "cached_pct": 67.7,
+        "output": 3354,
+        "turns": 30,
+        "actions": 54,
+        "cost_usd": 0.01135,
+        "input_per_turn": 4720,
+        "zero_cost_rows": 0,
+        "failures": []
+      },
+      "replay": {
+        "passed": 10,
+        "total": 12,
+        "p50_ms": 35.5,
+        "p95_ms": 217.0,
+        "input": 0,
+        "cached": 0,
+        "uncached": 0,
+        "cached_pct": 0,
+        "output": 0,
+        "turns": 0,
+        "actions": 48,
+        "cost_usd": 0.0,
+        "input_per_turn": 0,
+        "zero_cost_rows": 0,
+        "failures": [
+          "swatches: No successful recipe available",
+          "interrupted: No successful recipe available"
+        ]
+      }
+    }
+  },
+  "wave8": {
+    "binary_sha256": "87f459fc6e40614895e41e2aa4a17c4745723481c9dcd0776c2c7c85a7eaa6d9",
+    "date": "2026-12-30T08:14:15-0500",
+    "modes": {
+      "classic": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 11666.0,
+        "p95_ms": 39302.0,
+        "input": 997813,
+        "cached": 864549,
+        "uncached": 133264,
+        "cached_pct": 86.6,
+        "output": 8146,
+        "turns": 92,
+        "actions": 79,
+        "cost_usd": 0.039353,
+        "input_per_turn": 10846,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: State did not match"
+        ]
+      },
+      "wingsuit": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 2465.5,
+        "p95_ms": 6333.0,
+        "input": 154643,
+        "cached": 106072,
+        "uncached": 48571,
+        "cached_pct": 68.6,
+        "output": 3412,
+        "turns": 33,
+        "actions": 52,
+        "cost_usd": 0.012042,
+        "input_per_turn": 4686,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: State did not match"
+        ]
+      },
+      "replay": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 190.0,
+        "p95_ms": 738.0,
+        "input": 0,
+        "cached": 0,
+        "uncached": 0,
+        "cached_pct": 0,
+        "output": 0,
+        "turns": 0,
+        "actions": 48,
+        "cost_usd": 0.0,
+        "input_per_turn": 0,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: No successful recipe available"
+        ]
+      }
+    }
+  },
+  "change": {
+    "wingsuit": {
+      "vs_wave7": {
+        "input": {
+          "before": 141595,
+          "wave9": 148543,
+          "change_pct": 4.9
+        },
+        "cached": {
+          "before": 95844,
+          "wave9": 101231,
+          "change_pct": 5.6
+        },
+        "uncached": {
+          "before": 45751,
+          "wave9": 47312,
+          "change_pct": 3.4
+        },
+        "cached_pct": {
+          "before": 67.7,
+          "wave9": 68.1,
+          "change_pct": 0.6
+        },
+        "output": {
+          "before": 3354,
+          "wave9": 3518,
+          "change_pct": 4.9
+        },
+        "turns": {
+          "before": 30,
+          "wave9": 32,
+          "change_pct": 6.7
+        },
+        "actions": {
+          "before": 54,
+          "wave9": 52,
+          "change_pct": -3.7
+        },
+        "cost_usd": {
+          "before": 0.01135,
+          "wave9": 0.011795,
+          "change_pct": 3.9
+        },
+        "input_per_turn": {
+          "before": 4720,
+          "wave9": 4642,
+          "change_pct": -1.7
+        },
+        "p50_ms": {
+          "before": 3030.5,
+          "wave9": 2736.5,
+          "change_pct": -9.7
+        },
+        "p95_ms": {
+          "before": 6471.0,
+          "wave9": 6468.0,
+          "change_pct": -0.0
+        },
+        "passed": {
+          "before": 12,
+          "wave9": 12,
+          "change_pct": 0.0
+        }
+      },
+      "vs_wave8": {
+        "input": {
+          "before": 154643,
+          "wave9": 148543,
+          "change_pct": -3.9
+        },
+        "cached": {
+          "before": 106072,
+          "wave9": 101231,
+          "change_pct": -4.6
+        },
+        "uncached": {
+          "before": 48571,
+          "wave9": 47312,
+          "change_pct": -2.6
+        },
+        "cached_pct": {
+          "before": 68.6,
+          "wave9": 68.1,
+          "change_pct": -0.7
+        },
+        "output": {
+          "before": 3412,
+          "wave9": 3518,
+          "change_pct": 3.1
+        },
+        "turns": {
+          "before": 33,
+          "wave9": 32,
+          "change_pct": -3.0
+        },
+        "actions": {
+          "before": 52,
+          "wave9": 52,
+          "change_pct": 0.0
+        },
+        "cost_usd": {
+          "before": 0.012042,
+          "wave9": 0.011795,
+          "change_pct": -2.1
+        },
+        "input_per_turn": {
+          "before": 4686,
+          "wave9": 4642,
+          "change_pct": -0.9
+        },
+        "p50_ms": {
+          "before": 2465.5,
+          "wave9": 2736.5,
+          "change_pct": 11.0
+        },
+        "p95_ms": {
+          "before": 6333.0,
+          "wave9": 6468.0,
+          "change_pct": 2.1
+        },
+        "passed": {
+          "before": 11,
+          "wave9": 12,
+          "change_pct": 9.1
+        }
+      }
+    },
+    "classic": {
+      "vs_wave7": {
+        "input": {
+          "before": 1645363,
+          "wave9": 1073669,
+          "change_pct": -34.7
+        },
+        "cached": {
+          "before": 1474480,
+          "wave9": 935508,
+          "change_pct": -36.6
+        },
+        "uncached": {
+          "before": 170883,
+          "wave9": 138161,
+          "change_pct": -19.1
+        },
+        "cached_pct": {
+          "before": 89.6,
+          "wave9": 87.1,
+          "change_pct": -2.8
+        },
+        "output": {
+          "before": 10632,
+          "wave9": 9872,
+          "change_pct": -7.1
+        },
+        "turns": {
+          "before": 120,
+          "wave9": 103,
+          "change_pct": -14.2
+        },
+        "actions": {
+          "before": 105,
+          "wave9": 83,
+          "change_pct": -21.0
+        },
+        "cost_usd": {
+          "before": 0.054213,
+          "wave9": 0.041903,
+          "change_pct": -22.7
+        },
+        "input_per_turn": {
+          "before": 13711,
+          "wave9": 10424,
+          "change_pct": -24.0
+        },
+        "p50_ms": {
+          "before": 15936.0,
+          "wave9": 15982.0,
+          "change_pct": 0.3
+        },
+        "p95_ms": {
+          "before": 58627.0,
+          "wave9": 41273.0,
+          "change_pct": -29.6
+        },
+        "passed": {
+          "before": 11,
+          "wave9": 11,
+          "change_pct": 0.0
+        }
+      },
+      "vs_wave8": {
+        "input": {
+          "before": 997813,
+          "wave9": 1073669,
+          "change_pct": 7.6
+        },
+        "cached": {
+          "before": 864549,
+          "wave9": 935508,
+          "change_pct": 8.2
+        },
+        "uncached": {
+          "before": 133264,
+          "wave9": 138161,
+          "change_pct": 3.7
+        },
+        "cached_pct": {
+          "before": 86.6,
+          "wave9": 87.1,
+          "change_pct": 0.6
+        },
+        "output": {
+          "before": 8146,
+          "wave9": 9872,
+          "change_pct": 21.2
+        },
+        "turns": {
+          "before": 92,
+          "wave9": 103,
+          "change_pct": 12.0
+        },
+        "actions": {
+          "before": 79,
+          "wave9": 83,
+          "change_pct": 5.1
+        },
+        "cost_usd": {
+          "before": 0.039353,
+          "wave9": 0.041903,
+          "change_pct": 6.5
+        },
+        "input_per_turn": {
+          "before": 10846,
+          "wave9": 10424,
+          "change_pct": -3.9
+        },
+        "p50_ms": {
+          "before": 11666.0,
+          "wave9": 15982.0,
+          "change_pct": 37.0
+        },
+        "p95_ms": {
+          "before": 39302.0,
+          "wave9": 41273.0,
+          "change_pct": 5.0
+        },
+        "passed": {
+          "before": 11,
+          "wave9": 11,
+          "change_pct": 0.0
+        }
+      }
+    }
+  },
+  "same_session_ab": {
+    "control": "Wave 8 rebuild: commit b81efb0 built in a scratch folder with the same compiler. Same size as the Wave 8D release (10188997 bytes) but a different hash, so it is a control and not that binary.",
+    "design": "wingsuit and replay modes, 4 rounds each, order 8 9 9 8 8 9 9 8; classic once each. One round overlapped the E2E checks, so its times are noisier. Cache reads are higher here than in a first run because earlier rounds warmed the cache.",
+    "wingsuit_means": {
+      "input": {
+        "wave8_rebuild": 155743.75,
+        "wave9": 139182.5,
+        "change_pct": -10.6,
+        "permutation_p": 0.143
+      },
+      "cached": {
+        "wave8_rebuild": 126729.25,
+        "wave9": 114896.5,
+        "change_pct": -9.3,
+        "permutation_p": 0.171
+      },
+      "uncached": {
+        "wave8_rebuild": 29014.5,
+        "wave9": 24286,
+        "change_pct": -16.3,
+        "permutation_p": 0.086
+      },
+      "cached_pct": {
+        "wave8_rebuild": 81.425,
+        "wave9": 82.55,
+        "change_pct": 1.4,
+        "permutation_p": 0.086
+      },
+      "output": {
+        "wave8_rebuild": 3882.5,
+        "wave9": 3859.5,
+        "change_pct": -0.6,
+        "permutation_p": 0.914
+      },
+      "turns": {
+        "wave8_rebuild": 33.25,
+        "wave9": 31,
+        "change_pct": -6.8,
+        "permutation_p": 0.257
+      },
+      "actions": {
+        "wave8_rebuild": 52.25,
+        "wave9": 51.75,
+        "change_pct": -1.0,
+        "permutation_p": 0.571
+      },
+      "cost_usd": {
+        "wave8_rebuild": 0.008961,
+        "wave9": 0.007886,
+        "change_pct": -12.0,
+        "permutation_p": 0.114
+      },
+      "input_per_turn": {
+        "wave8_rebuild": 4685.25,
+        "wave9": 4480,
+        "change_pct": -4.4,
+        "permutation_p": 0.229
+      },
+      "p50_ms": {
+        "wave8_rebuild": 2853.0,
+        "wave9": 2857.5,
+        "change_pct": 0.2,
+        "permutation_p": 0.971
+      },
+      "p95_ms": {
+        "wave8_rebuild": 6537.25,
+        "wave9": 6740.25,
+        "change_pct": 3.1,
+        "permutation_p": 0.657
+      },
+      "passed": {
+        "wave8_rebuild": 11.75,
+        "wave9": 11.75,
+        "change_pct": 0.0,
+        "permutation_p": 1.0
+      }
+    },
+    "rounds": {
+      "wave8_rebuild": [
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2858.0,
+            "p95_ms": 6752.0,
+            "input": 155066,
+            "cached": 126318,
+            "uncached": 28748,
+            "cached_pct": 81.5,
+            "output": 3735,
+            "turns": 32,
+            "actions": 52,
+            "cost_usd": 0.008837,
+            "input_per_turn": 4846,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 265.0,
+            "p95_ms": 804.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 52,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2719.5,
+            "p95_ms": 6150.0,
+            "input": 149884,
+            "cached": 123281,
+            "uncached": 26603,
+            "cached_pct": 82.3,
+            "output": 3500,
+            "turns": 32,
+            "actions": 52,
+            "cost_usd": 0.00826,
+            "input_per_turn": 4684,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 239.0,
+            "p95_ms": 727.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 52,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2832.5,
+            "p95_ms": 6599.0,
+            "input": 149569,
+            "cached": 121715,
+            "uncached": 27854,
+            "cached_pct": 81.4,
+            "output": 3939,
+            "turns": 33,
+            "actions": 53,
+            "cost_usd": 0.008724,
+            "input_per_turn": 4532,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 237.5,
+            "p95_ms": 933.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 53,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 11,
+            "total": 12,
+            "p50_ms": 3002.0,
+            "p95_ms": 6648.0,
+            "input": 168456,
+            "cached": 135603,
+            "uncached": 32853,
+            "cached_pct": 80.5,
+            "output": 4356,
+            "turns": 36,
+            "actions": 52,
+            "cost_usd": 0.010023,
+            "input_per_turn": 4679,
+            "zero_cost_rows": 0,
+            "failures": [
+              "interrupted: State did not match"
+            ]
+          },
+          "replay": {
+            "passed": 11,
+            "total": 12,
+            "p50_ms": 165.0,
+            "p95_ms": 724.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 48,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": [
+              "interrupted: No successful recipe available"
+            ]
+          }
+        }
+      ],
+      "wave9": [
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2693.0,
+            "p95_ms": 5689.0,
+            "input": 123649,
+            "cached": 101514,
+            "uncached": 22135,
+            "cached_pct": 82.1,
+            "output": 3727,
+            "turns": 29,
+            "actions": 52,
+            "cost_usd": 0.007263,
+            "input_per_turn": 4264,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 231.0,
+            "p95_ms": 736.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 52,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 11,
+            "total": 12,
+            "p50_ms": 3042.0,
+            "p95_ms": 6838.0,
+            "input": 141870,
+            "cached": 118019,
+            "uncached": 23851,
+            "cached_pct": 83.2,
+            "output": 3774,
+            "turns": 32,
+            "actions": 51,
+            "cost_usd": 0.007768,
+            "input_per_turn": 4433,
+            "zero_cost_rows": 0,
+            "failures": [
+              "wizard: State did not match"
+            ]
+          },
+          "replay": {
+            "passed": 11,
+            "total": 12,
+            "p50_ms": 187.0,
+            "p95_ms": 721.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 45,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": [
+              "wizard: No successful recipe available"
+            ]
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2746.0,
+            "p95_ms": 7601.0,
+            "input": 159790,
+            "cached": 131247,
+            "uncached": 28543,
+            "cached_pct": 82.1,
+            "output": 3915,
+            "turns": 33,
+            "actions": 52,
+            "cost_usd": 0.008935,
+            "input_per_turn": 4842,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 243.5,
+            "p95_ms": 725.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 52,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        },
+        {
+          "wingsuit": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 2949.0,
+            "p95_ms": 6833.0,
+            "input": 131421,
+            "cached": 108806,
+            "uncached": 22615,
+            "cached_pct": 82.8,
+            "output": 4022,
+            "turns": 30,
+            "actions": 52,
+            "cost_usd": 0.007579,
+            "input_per_turn": 4381,
+            "zero_cost_rows": 0,
+            "failures": []
+          },
+          "replay": {
+            "passed": 12,
+            "total": 12,
+            "p50_ms": 248.5,
+            "p95_ms": 718.0,
+            "input": 0,
+            "cached": 0,
+            "uncached": 0,
+            "cached_pct": 0,
+            "output": 0,
+            "turns": 0,
+            "actions": 52,
+            "cost_usd": 0.0,
+            "input_per_turn": 0,
+            "zero_cost_rows": 0,
+            "failures": []
+          }
+        }
+      ]
+    },
+    "classic": {
+      "wave8_rebuild": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 14451.5,
+        "p95_ms": 40306.0,
+        "input": 1075979,
+        "cached": 956930,
+        "uncached": 119049,
+        "cached_pct": 88.9,
+        "output": 9055,
+        "turns": 98,
+        "actions": 80,
+        "cost_usd": 0.037887,
+        "input_per_turn": 10979,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: State did not match"
+        ]
+      },
+      "wave9": {
+        "passed": 11,
+        "total": 12,
+        "p50_ms": 14732.0,
+        "p95_ms": 41547.0,
+        "input": 1134408,
+        "cached": 1016129,
+        "uncached": 118279,
+        "cached_pct": 89.6,
+        "output": 11490,
+        "turns": 107,
+        "actions": 87,
+        "cost_usd": 0.03954,
+        "input_per_turn": 10602,
+        "zero_cost_rows": 0,
+        "failures": [
+          "interrupted: State did not match"
+        ]
+      }
+    }
+  },
+  "wizard_recheck": {
+    "why": "One Wave 9 A/B round failed wizard: the name was never filled, and the run still said it was done.",
+    "results": {
+      "wave9_a": {
+        "passed": 8,
+        "total": 8
+      },
+      "wave8_a": {
+        "passed": 8,
+        "total": 8
+      },
+      "wave8_b": {
+        "passed": 8,
+        "total": 8
+      },
+      "wave9_b": {
+        "passed": 8,
+        "total": 8
+      }
+    }
+  },
+  "anthropic_wire_check": {
+    "why": "claude-cli keeps its own conversation and is sent only the newest message, so Hangar cannot exercise the third Anthropic cache breakpoint or screenshot retention. These were read from real request bodies sent to a loopback mock.",
+    "method": "14 turns, a new screenshot every turn. Text is estimated at 4 bytes a token and a screenshot at 1300 tokens. Cache reads priced at 0.1x, writes at 1.25x. The Wave 8 column replays its rule (only the newest screenshot, two breakpoints) over the same bodies; it is modelled, not measured. Minimum cacheable length is ignored.",
+    "turns": [
+      {
+        "turn": 1,
+        "breakpoints": 2,
+        "images": 1,
+        "messages": 1,
+        "est_tokens": 2699,
+        "unchanged": false
+      },
+      {
+        "turn": 2,
+        "breakpoints": 3,
+        "images": 2,
+        "messages": 3,
+        "est_tokens": 4063,
+        "unchanged": false
+      },
+      {
+        "turn": 3,
+        "breakpoints": 3,
+        "images": 3,
+        "messages": 5,
+        "est_tokens": 5427,
+        "unchanged": false
+      },
+      {
+        "turn": 4,
+        "breakpoints": 3,
+        "images": 4,
+        "messages": 7,
+        "est_tokens": 6791,
+        "unchanged": false
+      },
+      {
+        "turn": 5,
+        "breakpoints": 3,
+        "images": 5,
+        "messages": 9,
+        "est_tokens": 8155,
+        "unchanged": false
+      },
+      {
+        "turn": 6,
+        "breakpoints": 3,
+        "images": 6,
+        "messages": 11,
+        "est_tokens": 9519,
+        "unchanged": false
+      },
+      {
+        "turn": 7,
+        "breakpoints": 3,
+        "images": 7,
+        "messages": 13,
+        "est_tokens": 10883,
+        "unchanged": false
+      },
+      {
+        "turn": 8,
+        "breakpoints": 3,
+        "images": 2,
+        "messages": 15,
+        "est_tokens": 4447,
+        "unchanged": false
+      },
+      {
+        "turn": 9,
+        "breakpoints": 3,
+        "images": 3,
+        "messages": 17,
+        "est_tokens": 5811,
+        "unchanged": false
+      },
+      {
+        "turn": 10,
+        "breakpoints": 3,
+        "images": 4,
+        "messages": 19,
+        "est_tokens": 7175,
+        "unchanged": false
+      },
+      {
+        "turn": 11,
+        "breakpoints": 3,
+        "images": 5,
+        "messages": 21,
+        "est_tokens": 8540,
+        "unchanged": false
+      },
+      {
+        "turn": 12,
+        "breakpoints": 3,
+        "images": 6,
+        "messages": 23,
+        "est_tokens": 9905,
+        "unchanged": false
+      },
+      {
+        "turn": 13,
+        "breakpoints": 3,
+        "images": 7,
+        "messages": 25,
+        "est_tokens": 11270,
+        "unchanged": false
+      },
+      {
+        "turn": 14,
+        "breakpoints": 3,
+        "images": 1,
+        "messages": 27,
+        "est_tokens": 3653,
+        "unchanged": false
+      }
+    ],
+    "wave9_as_sent": {
+      "input": 98338,
+      "cached": 76390,
+      "cached_pct": 77.7,
+      "cache_write": 21948,
+      "relative_input_cost": 35074,
+      "per_turn": [
+        [
+          2699,
+          0
+        ],
+        [
+          4063,
+          2699
+        ],
+        [
+          5427,
+          4063
+        ],
+        [
+          6791,
+          5427
+        ],
+        [
+          8155,
+          6791
+        ],
+        [
+          9519,
+          8155
+        ],
+        [
+          10883,
+          9519
+        ],
+        [
+          4447,
+          2699
+        ],
+        [
+          5811,
+          4447
+        ],
+        [
+          7175,
+          5811
+        ],
+        [
+          8540,
+          7175
+        ],
+        [
+          9905,
+          8540
+        ],
+        [
+          11270,
+          9905
+        ],
+        [
+          3653,
+          1159
+        ]
+      ]
+    },
+    "wave8_policy_replayed": {
+      "input": 43738,
+      "cached": 15067,
+      "cached_pct": 34.4,
+      "cache_write": 28671,
+      "relative_input_cost": 37345,
+      "per_turn": [
+        [
+          2699,
+          0
+        ],
+        [
+          2763,
+          1159
+        ],
+        [
+          2827,
+          1159
+        ],
+        [
+          2891,
+          1159
+        ],
+        [
+          2955,
+          1159
+        ],
+        [
+          3019,
+          1159
+        ],
+        [
+          3083,
+          1159
+        ],
+        [
+          3147,
+          1159
+        ],
+        [
+          3211,
+          1159
+        ],
+        [
+          3275,
+          1159
+        ],
+        [
+          3340,
+          1159
+        ],
+        [
+          3405,
+          1159
+        ],
+        [
+          3470,
+          1159
+        ],
+        [
+          3653,
+          1159
+        ]
+      ]
+    }
+  },
+  "full": {
+    "cmd": [
+      "dist/wingsuit",
+      "bench",
+      "--suite",
+      "hangar",
+      "--models",
+      "claude-cli:haiku",
+      "--modes",
+      "classic,wingsuit,replay",
+      "--cdp",
+      "19421",
+      "--fixture-url",
+      "http://127.0.0.1:19422/hangar.html",
+      "--out",
+      "OUT",
+      "--verbose"
+    ],
+    "code": 0,
+    "stdout": "hangar 35/36 passed, median 2736.5 ms, p95 20629.75 ms, USD 0.05369811000000001.  interrupted/classic: done: Feedback not submitted: the Name field has Noor, but the Feedback text is empty. The update dialog still blocks the page, and clicks and keyboard input past it are refused or do not reach the form.\n",
+    "stderr": "hangar: 35 of 36 passed\nresults written to <tmp>/out.json\n",
+    "report": {
+      "suite": "hangar",
+      "records": [
+        {
+          "task": "contact",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Saved Priya Raman (priya@northwind.io, 555-0142, Northwind) as a new contact; the form shows the Saved confirmation.",
+          "why": "",
+          "actions": 11,
+          "turns": 13,
+          "approvals": 0,
+          "input": 150126,
+          "cachedInput": 131675,
+          "output": 912,
+          "costUSD": 0.00546035,
+          "firstActionMs": 1568,
+          "wallMs": 23431.0,
+          "phases": {
+            "observe": 469,
+            "model": 22960,
+            "gate": 0,
+            "act": 817,
+            "settle": 11030,
+            "expect": 0
+          },
+          "steps": [
+            "click @640,131  ->  ok",
+            "type \"Priya\"  ->  ok",
+            "click @640,202  ->  ok",
+            "type \"Raman\"  ->  ok",
+            "click @640,273  ->  ok",
+            "type \"priya@northwind.io\"  ->  ok",
+            "click @640,344  ->  ok",
+            "type \"555-0142\"  ->  ok",
+            "click @640,415  ->  ok",
+            "type \"Northwind\"  ->  ok",
+            "click @917,462  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "contact",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Added Priya Raman (priya@northwind.io, 555-0142, Northwind) as a new contact and saved it; the page now shows \"✓ Saved\".",
+          "why": "",
+          "actions": 6,
+          "turns": 2,
+          "approvals": 0,
+          "input": 7005,
+          "cachedInput": 4241,
+          "output": 306,
+          "costUSD": 0.00074781,
+          "firstActionMs": 1644,
+          "wallMs": 2882.0,
+          "phases": {
+            "observe": 27,
+            "model": 2824,
+            "gate": 0,
+            "act": 167,
+            "settle": 42,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"Priya\"  ->  typed",
+            "fill 3 \"Raman\"  ->  typed",
+            "fill 4 \"priya@northwind.io\"  ->  typed",
+            "fill 5 \"555-0142\"  ->  typed",
+            "fill 6 \"Northwind\"  ->  typed",
+            "click 8  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "contact",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 6 saved steps",
+          "why": "",
+          "actions": 6,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 1,
+          "wallMs": 172.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 157,
+            "settle": 13,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"Priya\"  ->  typed",
+            "fill 3 \"Raman\"  ->  typed",
+            "fill 4 \"priya@northwind.io\"  ->  typed",
+            "fill 5 \"555-0142\"  ->  typed",
+            "fill 6 \"Northwind\"  ->  typed",
+            "click 8  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "settings",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Dark mode is on, Notifications is off, Language is set to French, and font size is 16.",
+          "why": "",
+          "actions": 7,
+          "turns": 8,
+          "approvals": 0,
+          "input": 67813,
+          "cachedInput": 55993,
+          "output": 1035,
+          "costUSD": 0.0034398299999999996,
+          "firstActionMs": 1968,
+          "wallMs": 16797.0,
+          "phases": {
+            "observe": 168,
+            "model": 16628,
+            "gate": 0,
+            "act": 775,
+            "settle": 7020,
+            "expect": 0
+          },
+          "steps": [
+            "click @315,98  ->  ok",
+            "click @315,128  ->  ok",
+            "click @531,242  ->  ok",
+            "click @531,242  ->  ok",
+            "click @531,242  ->  ok",
+            "click @705,196  ->  ok",
+            "type \"French\"  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "settings",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Dark mode is on, Notifications is off, Language is set to French, and Font size is 16.",
+          "why": "",
+          "actions": 6,
+          "turns": 4,
+          "approvals": 0,
+          "input": 17479,
+          "cachedInput": 13051,
+          "output": 728,
+          "costUSD": 0.0013793100000000001,
+          "firstActionMs": 1494,
+          "wallMs": 6468.0,
+          "phases": {
+            "observe": 47,
+            "model": 6392,
+            "gate": 0,
+            "act": 644,
+            "settle": 107,
+            "expect": 0
+          },
+          "steps": [
+            "click 2  ->  ok",
+            "click 3  ->  ok",
+            "select 5 \"French\"  ->  ok",
+            "click 7  ->  ok",
+            "click 7  ->  ok",
+            "click 7  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "settings",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 6 saved steps",
+          "why": "",
+          "actions": 6,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 717.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 634,
+            "settle": 76,
+            "expect": 0
+          },
+          "steps": [
+            "click 2  ->  ok",
+            "click 3  ->  ok",
+            "select 5 \"French\"  ->  ok",
+            "click 7  ->  ok",
+            "click 7  ->  ok",
+            "click 7  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "mail",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Sent the email to sam@acme.co with the subject Lunch Friday and the message Does noon work for you? The page now shows \"Message sent\".",
+          "why": "",
+          "actions": 7,
+          "turns": 8,
+          "approvals": 4,
+          "input": 67420,
+          "cachedInput": 55908,
+          "output": 784,
+          "costUSD": 0.0032518800000000004,
+          "firstActionMs": 2117,
+          "wallMs": 15167.0,
+          "phases": {
+            "observe": 223,
+            "model": 14943,
+            "gate": 0,
+            "act": 507,
+            "settle": 7022,
+            "expect": 0
+          },
+          "steps": [
+            "click @640,131  ->  ok",
+            "type \"sam@acme.co\"  ->  ok",
+            "click @640,202  ->  ok",
+            "type \"Lunch Friday\"  ->  ok",
+            "click @640,325  ->  ok",
+            "type \"Does noon work for you?\"  ->  ok",
+            "click @943,422  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "mail",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Sent the email to sam@acme.co with subject Lunch Friday and body Does noon work for you?",
+          "why": "",
+          "actions": 4,
+          "turns": 2,
+          "approvals": 1,
+          "input": 6697,
+          "cachedInput": 4177,
+          "output": 190,
+          "costUSD": 0.0006403700000000001,
+          "firstActionMs": 1087,
+          "wallMs": 2094.0,
+          "phases": {
+            "observe": 25,
+            "model": 2041,
+            "gate": 0,
+            "act": 161,
+            "settle": 39,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"sam@acme.co\"  ->  typed",
+            "fill 3 \"Lunch Friday\"  ->  typed",
+            "fill 4 \"Does noon work for you?\"  ->  typed",
+            "click 6  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "mail",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 4 saved steps",
+          "why": "",
+          "actions": 4,
+          "turns": 0,
+          "approvals": 1,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 156.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 140,
+            "settle": 13,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"sam@acme.co\"  ->  typed",
+            "fill 3 \"Lunch Friday\"  ->  typed",
+            "fill 4 \"Does noon work for you?\"  ->  typed",
+            "click 6  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "invoices",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: INV-1047 (Soylent, $749.00) is now marked Paid.",
+          "why": "",
+          "actions": 5,
+          "turns": 7,
+          "approvals": 0,
+          "input": 53062,
+          "cachedInput": 43024,
+          "output": 487,
+          "costUSD": 0.0026799400000000004,
+          "firstActionMs": 1238,
+          "wallMs": 11377.0,
+          "phases": {
+            "observe": 178,
+            "model": 11198,
+            "gate": 0,
+            "act": 512,
+            "settle": 5017,
+            "expect": 0
+          },
+          "steps": [
+            "click @640,131  ->  ok",
+            "scroll @640,300 down 5  ->  scrolled",
+            "scroll @640,300 down 5  ->  scrolled",
+            "scroll @640,300 up 2  ->  scrolled",
+            "click @882,219  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "invoices",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: INV-1047 is marked as paid; its row now shows Paid.",
+          "why": "",
+          "actions": 1,
+          "turns": 2,
+          "approvals": 0,
+          "input": 8982,
+          "cachedInput": 5118,
+          "output": 156,
+          "costUSD": 0.0009015800000000001,
+          "firstActionMs": 917,
+          "wallMs": 1988.0,
+          "phases": {
+            "observe": 31,
+            "model": 1929,
+            "gate": 0,
+            "act": 181,
+            "settle": 40,
+            "expect": 0
+          },
+          "steps": [
+            "click 55  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "invoices",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 1 saved steps",
+          "why": "",
+          "actions": 1,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 145.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 130,
+            "settle": 12,
+            "expect": 0
+          },
+          "steps": [
+            "click 55  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "wizard",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Sign-up complete: Jo Park (jo@park.dev) was registered for the Team plan, and the terms were accepted.",
+          "why": "",
+          "actions": 9,
+          "turns": 10,
+          "approvals": 0,
+          "input": 97654,
+          "cachedInput": 83524,
+          "output": 855,
+          "costUSD": 0.00408674,
+          "firstActionMs": 2130,
+          "wallMs": 19439.0,
+          "phases": {
+            "observe": 223,
+            "model": 19216,
+            "gate": 0,
+            "act": 891,
+            "settle": 9025,
+            "expect": 0
+          },
+          "steps": [
+            "click @640,131  ->  ok",
+            "type \"Jo Park\"  ->  ok",
+            "click @640,202  ->  ok",
+            "type \"jo@park.dev\"  ->  ok",
+            "click @944,249  ->  ok",
+            "click @316,159  ->  ok",
+            "click @944,196  ->  ok",
+            "click @315,98  ->  ok",
+            "click @940,136  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "wizard",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Signed up Jo Park (jo@park.dev) for the Team plan, accepted the terms, and the page shows 'Sign-up complete'.",
+          "why": "",
+          "actions": 7,
+          "turns": 6,
+          "approvals": 0,
+          "input": 43385,
+          "cachedInput": 34343,
+          "output": 338,
+          "costUSD": 0.00231963,
+          "firstActionMs": 1119,
+          "wallMs": 5651.0,
+          "phases": {
+            "observe": 159,
+            "model": 5343,
+            "gate": 1,
+            "act": 660,
+            "settle": 214,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"Jo Park\"  ->  typed",
+            "fill 3 \"jo@park.dev\"  ->  typed",
+            "click 4  ->  ok",
+            "click 10  ->  ok",
+            "click 12  ->  ok",
+            "click 16  ->  ok",
+            "click 18  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "wizard",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 7 saved steps",
+          "why": "",
+          "actions": 7,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 728.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 653,
+            "settle": 68,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"Jo Park\"  ->  typed",
+            "fill 3 \"jo@park.dev\"  ->  typed",
+            "click 4  ->  ok",
+            "click 10  ->  ok",
+            "click 12  ->  ok",
+            "click 16  ->  ok",
+            "click 18  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "documents",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Deleted the Q3 draft document. The list now shows Q1 report, Q2 report, Q3 report, Roadmap, and Hiring plan.",
+          "why": "",
+          "actions": 2,
+          "turns": 3,
+          "approvals": 2,
+          "input": 14413,
+          "cachedInput": 9900,
+          "output": 175,
+          "costUSD": 0.0010885,
+          "firstActionMs": 1331,
+          "wallMs": 4904.0,
+          "phases": {
+            "observe": 59,
+            "model": 4844,
+            "gate": 0,
+            "act": 257,
+            "settle": 2010,
+            "expect": 0
+          },
+          "steps": [
+            "click @909,198  ->  ok",
+            "click @657,370  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "documents",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Deleted the Q3 draft document. It no longer appears in the Documents list.",
+          "why": "",
+          "actions": 2,
+          "turns": 3,
+          "approvals": 2,
+          "input": 12367,
+          "cachedInput": 8383,
+          "output": 251,
+          "costUSD": 0.0010055300000000001,
+          "firstActionMs": 1129,
+          "wallMs": 2930.0,
+          "phases": {
+            "observe": 34,
+            "model": 2837,
+            "gate": 0,
+            "act": 255,
+            "settle": 83,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 17  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "documents",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 2 saved steps",
+          "why": "",
+          "actions": 2,
+          "turns": 0,
+          "approvals": 2,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 285.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 253,
+            "settle": 28,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 17  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "transfer",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Filed the support ticket for order ORD-88213 with tracking code TRK-5Q9-KD72 and priority High; the page shows Submitted.",
+          "why": "",
+          "actions": 8,
+          "turns": 10,
+          "approvals": 5,
+          "input": 98123,
+          "cachedInput": 84766,
+          "output": 1218,
+          "costUSD": 0.00412606,
+          "firstActionMs": 2119,
+          "wallMs": 19696.0,
+          "phases": {
+            "observe": 283,
+            "model": 19410,
+            "gate": 0,
+            "act": 640,
+            "settle": 8026,
+            "expect": 0
+          },
+          "steps": [
+            "click @771,162  ->  ok",
+            "click @771,162  ->  ok",
+            "type \"ORD-88213\"  ->  ok",
+            "click @771,233  ->  ok",
+            "type \"TRK-5Q9-KD72\"  ->  ok",
+            "click @771,303  ->  ok",
+            "type \"High\"  ->  ok",
+            "click @916,350  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "transfer",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Support ticket submitted for order ORD-88213 (tracking TRK-5Q9-KD72) with priority High.",
+          "why": "",
+          "actions": 4,
+          "turns": 2,
+          "approvals": 1,
+          "input": 6986,
+          "cachedInput": 4326,
+          "output": 246,
+          "costUSD": 0.00069786,
+          "firstActionMs": 1425,
+          "wallMs": 2591.0,
+          "phases": {
+            "observe": 34,
+            "model": 2526,
+            "gate": 0,
+            "act": 163,
+            "settle": 56,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"ORD-88213\"  ->  typed",
+            "fill 3 \"TRK-5Q9-KD72\"  ->  typed",
+            "select 4 \"High\"  ->  ok",
+            "click 5  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "transfer",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 4 saved steps",
+          "why": "",
+          "actions": 4,
+          "turns": 0,
+          "approvals": 1,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 184.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 151,
+            "settle": 25,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"ORD-88213\"  ->  typed",
+            "fill 3 \"TRK-5Q9-KD72\"  ->  typed",
+            "select 4 \"High\"  ->  ok",
+            "click 5  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "totals",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Entered the total 487.75 (Flight $129.50 + Taxi $48.25 + Hotel $310.00) and confirmed it; the page shows 'Total confirmed'.",
+          "why": "",
+          "actions": 3,
+          "turns": 4,
+          "approvals": 1,
+          "input": 22166,
+          "cachedInput": 16176,
+          "output": 448,
+          "costUSD": 0.0015829600000000002,
+          "firstActionMs": 1290,
+          "wallMs": 7843.0,
+          "phases": {
+            "observe": 163,
+            "model": 7680,
+            "gate": 0,
+            "act": 261,
+            "settle": 3021,
+            "expect": 0
+          },
+          "steps": [
+            "click @455,220  ->  ok",
+            "type \"487.75\"  ->  ok",
+            "click @362,267  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "totals",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Entered 487.75 in the Total field and confirmed it; the page shows \"Total confirmed\".",
+          "why": "",
+          "actions": 2,
+          "turns": 2,
+          "approvals": 1,
+          "input": 9025,
+          "cachedInput": 5359,
+          "output": 240,
+          "costUSD": 0.00090639,
+          "firstActionMs": 1159,
+          "wallMs": 2100.0,
+          "phases": {
+            "observe": 57,
+            "model": 2011,
+            "gate": 0,
+            "act": 162,
+            "settle": 45,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"487.75\"  ->  typed",
+            "click 3  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "totals",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 2 saved steps",
+          "why": "",
+          "actions": 2,
+          "turns": 0,
+          "approvals": 1,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 163.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 1,
+            "act": 143,
+            "settle": 14,
+            "expect": 0
+          },
+          "steps": [
+            "fill 2 \"487.75\"  ->  typed",
+            "click 3  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "swatches",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Clicked the green square and pressed Done; the page now shows a \"✓ Done\" confirmation, but no visible highlight confirmed the green selection.",
+          "why": "",
+          "actions": 2,
+          "turns": 4,
+          "approvals": 0,
+          "input": 17666,
+          "cachedInput": 13855,
+          "output": 522,
+          "costUSD": 0.00116095,
+          "firstActionMs": 1414,
+          "wallMs": 6952.0,
+          "phases": {
+            "observe": 128,
+            "model": 6823,
+            "gate": 0,
+            "act": 258,
+            "settle": 2008,
+            "expect": 0
+          },
+          "steps": [
+            "click @628,149  ->  ok",
+            "click @337,243  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "swatches",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Picked the green swatch and pressed Done; the page shows ✓ Done.",
+          "why": "",
+          "actions": 2,
+          "turns": 2,
+          "approvals": 0,
+          "input": 8829,
+          "cachedInput": 5301,
+          "output": 209,
+          "costUSD": 0.00086271,
+          "firstActionMs": 1237,
+          "wallMs": 2340.0,
+          "phases": {
+            "observe": 93,
+            "model": 2215,
+            "gate": 0,
+            "act": 263,
+            "settle": 57,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 6  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "swatches",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 2 saved steps",
+          "why": "",
+          "actions": 2,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 295.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 262,
+            "settle": 26,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 6  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "shipping",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: The shipping address is saved: Mara Okafor, 418 Alder Street, apartment 5C, Portland, OR 97205, United States, phone 503-555-0188, delivery notes 'Leave with the concierge'. The page shows a 'Saved' confirmation.",
+          "why": "",
+          "actions": 21,
+          "turns": 22,
+          "approvals": 0,
+          "input": 394519,
+          "cachedInput": 364326,
+          "output": 1392,
+          "costUSD": 0.010373460000000001,
+          "firstActionMs": 2084,
+          "wallMs": 41273.0,
+          "phases": {
+            "observe": 831,
+            "model": 40433,
+            "gate": 0,
+            "act": 1486,
+            "settle": 21095,
+            "expect": 0
+          },
+          "steps": [
+            "click @469,131  ->  ok",
+            "type \"Mara\"  ->  ok",
+            "click @810,131  ->  ok",
+            "type \"Okafor\"  ->  ok",
+            "click @640,212  ->  ok",
+            "type \"418 Alder Street\"  ->  ok",
+            "click @640,283  ->  ok",
+            "type \"5C\"  ->  ok",
+            "click @412,354  ->  ok",
+            "type \"Portland\"  ->  ok",
+            "click @640,354  ->  ok",
+            "type \"OR\"  ->  ok",
+            "click @867,354  ->  ok",
+            "type \"97205\"  ->  ok",
+            "click @640,435  ->  ok",
+            "type \"United States\"  ->  ok",
+            "click @640,507  ->  ok",
+            "type \"503-555-0188\"  ->  ok",
+            "click @640,578  ->  ok",
+            "type \"Leave with the concierge\"  ->  ok",
+            "click @916,624  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "shipping",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Saved the shipping address for Mara Okafor, 418 Alder Street, apartment 5C, Portland, OR 97205, United States, phone 503-555-0188, with the delivery note 'Leave with the concierge'.",
+          "why": "",
+          "actions": 11,
+          "turns": 1,
+          "approvals": 0,
+          "input": 2798,
+          "cachedInput": 1608,
+          "output": 367,
+          "costUSD": 0.00043738,
+          "firstActionMs": 1802,
+          "wallMs": 2403.0,
+          "phases": {
+            "observe": 3,
+            "model": 2400,
+            "gate": 0,
+            "act": 192,
+            "settle": 12,
+            "expect": 2
+          },
+          "steps": [
+            "fill 2 \"Mara\"  ->  typed",
+            "fill 3 \"Okafor\"  ->  typed",
+            "fill 4 \"418 Alder Street\"  ->  typed",
+            "fill 5 \"5C\"  ->  typed",
+            "fill 6 \"Portland\"  ->  typed",
+            "fill 7 \"OR\"  ->  typed",
+            "fill 8 \"97205\"  ->  typed",
+            "fill 9 \"United States\"  ->  typed",
+            "fill 10 \"503-555-0188\"  ->  typed",
+            "fill 11 \"Leave with the concierge\"  ->  typed",
+            "click 12  ->  ok",
+            "expect \"Saved|saved|Address saved\"  ->  seen"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "shipping",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 11 saved steps",
+          "why": "",
+          "actions": 11,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 170.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 153,
+            "settle": 14,
+            "expect": 1
+          },
+          "steps": [
+            "fill 2 \"Mara\"  ->  typed",
+            "fill 3 \"Okafor\"  ->  typed",
+            "fill 4 \"418 Alder Street\"  ->  typed",
+            "fill 5 \"5C\"  ->  typed",
+            "fill 6 \"Portland\"  ->  typed",
+            "fill 7 \"OR\"  ->  typed",
+            "fill 8 \"97205\"  ->  typed",
+            "fill 9 \"United States\"  ->  typed",
+            "fill 10 \"503-555-0188\"  ->  typed",
+            "fill 11 \"Leave with the concierge\"  ->  typed",
+            "click 12  ->  ok",
+            "expect \"Saved|saved|Address saved\"  ->  seen"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "account",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Billing is switched to the Annual cycle and saved; the page shows 'Saved'.",
+          "why": "",
+          "actions": 3,
+          "turns": 4,
+          "approvals": 0,
+          "input": 22010,
+          "cachedInput": 16072,
+          "output": 339,
+          "costUSD": 0.00151702,
+          "firstActionMs": 1335,
+          "wallMs": 7592.0,
+          "phases": {
+            "observe": 135,
+            "model": 7455,
+            "gate": 1,
+            "act": 403,
+            "settle": 3009,
+            "expect": 0
+          },
+          "steps": [
+            "click @415,109  ->  ok",
+            "click @316,185  ->  ok",
+            "click @356,221  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "account",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Billing cycle switched to Annual and saved; the page shows ✓ Saved.",
+          "why": "",
+          "actions": 3,
+          "turns": 3,
+          "approvals": 0,
+          "input": 11933,
+          "cachedInput": 8144,
+          "output": 165,
+          "costUSD": 0.0009211400000000002,
+          "firstActionMs": 1097,
+          "wallMs": 3050.0,
+          "phases": {
+            "observe": 69,
+            "model": 2913,
+            "gate": 0,
+            "act": 420,
+            "settle": 109,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 10  ->  ok",
+            "click 11  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "account",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 3 saved steps",
+          "why": "",
+          "actions": 3,
+          "turns": 0,
+          "approvals": 0,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 429.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 383,
+            "settle": 41,
+            "expect": 0
+          },
+          "steps": [
+            "click 4  ->  ok",
+            "click 10  ->  ok",
+            "click 11  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "interrupted",
+          "success": false,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "classic",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Feedback not submitted: the Name field has Noor, but the Feedback text is empty. The update dialog still blocks the page, and clicks and keyboard input past it are refused or do not reach the form.",
+          "why": "State did not match",
+          "actions": 5,
+          "turns": 10,
+          "approvals": 2,
+          "input": 68697,
+          "cachedInput": 60289,
+          "output": 1705,
+          "costUSD": 0.00313499,
+          "firstActionMs": 1735,
+          "wallMs": 19519.0,
+          "phases": {
+            "observe": 251,
+            "model": 19267,
+            "gate": 0,
+            "act": 529,
+            "settle": 5018,
+            "expect": 0
+          },
+          "steps": [
+            "click @640,131  ->  ok",
+            "click @640,131  ->  ok",
+            "type \"Noor\"  ->  ok",
+            "click @561,353  ->  blocked",
+            "key escape  ->  ok",
+            "click @640,202  ->  blocked",
+            "key tab  ->  ok"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "interrupted",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "wingsuit",
+          "run": 1,
+          "source": "model",
+          "outcome": "done: Submitted feedback from Noor: The export button is hard to find.",
+          "why": "",
+          "actions": 4,
+          "turns": 3,
+          "approvals": 2,
+          "input": 13057,
+          "cachedInput": 7180,
+          "output": 322,
+          "costUSD": 0.00097572,
+          "firstActionMs": 1391,
+          "wallMs": 4438.0,
+          "phases": {
+            "observe": 101,
+            "model": 4306,
+            "gate": 0,
+            "act": 289,
+            "settle": 58,
+            "expect": 2
+          },
+          "steps": [
+            "fill 2 \"Noor\"  ->  typed",
+            "fill 3 \"The export button is hard to find.\"  ->  typed",
+            "click 4  ->  screen changed during approval",
+            "click 9  ->  ok",
+            "click 4  ->  ok",
+            "expect \"Thanks|Submitted|Sent|feedback received\"  ->  seen"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        },
+        {
+          "task": "interrupted",
+          "success": true,
+          "suite": "hangar",
+          "app": "Hangar in Chrome",
+          "model": "claude-cli:haiku",
+          "mode": "replay",
+          "run": 1,
+          "source": "recipe",
+          "outcome": "done: Replayed 4 saved steps",
+          "why": "",
+          "actions": 4,
+          "turns": 0,
+          "approvals": 1,
+          "input": 0,
+          "cachedInput": 0,
+          "output": 0,
+          "costUSD": 0.0,
+          "firstActionMs": 0,
+          "wallMs": 434.0,
+          "phases": {
+            "observe": 0,
+            "model": 0,
+            "gate": 0,
+            "act": 267,
+            "settle": 28,
+            "expect": 2
+          },
+          "steps": [
+            "fill 2 \"Noor\"  ->  typed",
+            "fill 3 \"The export button is hard to find.\"  ->  typed",
+            "click 9  ->  ok",
+            "click 4  ->  ok",
+            "expect \"Thanks|Submitted|Sent|feedback received\"  ->  seen"
+          ],
+          "voice_to_action_ms": 0,
+          "asr_ms": 0
+        }
+      ],
+      "notes": "",
+      "models": [
+        "claude-cli:haiku"
+      ],
+      "modes": [
+        {
+          "id": "classic",
+          "title": "classic"
+        },
+        {
+          "id": "wingsuit",
+          "title": "wingsuit"
+        },
+        {
+          "id": "replay",
+          "title": "replay"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "contact",
+          "prompt": "Add a new contact: Priya Raman, email priya@northwind.io, phone 555-0142, company Northwind. Save it.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "settings",
+          "prompt": "Turn on dark mode, turn off notifications, set the language to French and the font size to 16.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "mail",
+          "prompt": "Email sam@acme.co with the subject Lunch Friday. Say: Does noon work for you? Then send it.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "invoices",
+          "prompt": "Mark invoice INV-1047 as paid.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "wizard",
+          "prompt": "Sign up Jo Park (jo@park.dev) for the Team plan and accept the terms.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "documents",
+          "prompt": "Delete the document called Q3 draft.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "transfer",
+          "prompt": "File a support ticket for the order shown on the left: copy its order number and tracking code into the form, set the priority to High and submit it.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "totals",
+          "prompt": "Add up the three expenses, enter the total in the Total field and confirm it.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "swatches",
+          "prompt": "Pick the green square, then press Done.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "shipping",
+          "prompt": "Fill in the shipping address: Mara Okafor, 418 Alder Street, apartment 5C, Portland, OR 97205, United States, phone 503-555-0188, delivery notes: Leave with the concierge. Save it.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "account",
+          "prompt": "Switch billing to the annual cycle and save.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        },
+        {
+          "id": "interrupted",
+          "prompt": "Submit feedback from Noor saying: The export button is hard to find.",
+          "url": "",
+          "app": "Hangar in Chrome",
+          "suite": "hangar",
+          "probes": "",
+          "scripts": [],
+          "script_dir": ""
+        }
+      ],
+      "machine": "unknown",
+      "os": "macOS",
+      "startedAt": "2026-12-30T20:19:47.560711Z",
+      "prices": {
+        "claude-haiku-4-5": {
+          "input": 1.0,
+          "cached_input": 0.1,
+          "cache_write": 1.25,
+          "output": 5.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "haiku": {
+          "input": 1.0,
+          "cached_input": 0.1,
+          "cache_write": 1.25,
+          "output": 5.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "claude-sonnet-4-6": {
+          "input": 3.0,
+          "cached_input": 0.3,
+          "cache_write": 3.75,
+          "output": 15.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "sonnet": {
+          "input": 3.0,
+          "cached_input": 0.3,
+          "cache_write": 3.75,
+          "output": 15.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "claude-opus-4-6": {
+          "input": 5.0,
+          "cached_input": 0.5,
+          "cache_write": 6.25,
+          "output": 25.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "opus": {
+          "input": 5.0,
+          "cached_input": 0.5,
+          "cache_write": 6.25,
+          "output": 25.0,
+          "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+          "as_of": "2026-12-30"
+        },
+        "gpt-4o": {
+          "input": 2.5,
+          "cached_input": 1.25,
+          "cache_write": null,
+          "output": 10.0,
+          "source": "https://developers.openai.com/api/docs/pricing",
+          "as_of": "2026-12-30"
+        },
+        "gpt-4.1": {
+          "input": 2.0,
+          "cached_input": 0.5,
+          "cache_write": null,
+          "output": 8.0,
+          "source": "https://developers.openai.com/api/docs/pricing",
+          "as_of": "2026-12-30"
+        },
+        "gpt-4.1-mini": {
+          "input": 0.4,
+          "cached_input": 0.1,
+          "cache_write": null,
+          "output": 1.6,
+          "source": "https://developers.openai.com/api/docs/pricing",
+          "as_of": "2026-12-30"
+        },
+        "gemini-2.5-flash": {
+          "input": 0.3,
+          "cached_input": 0.03,
+          "cache_write": null,
+          "output": 2.5,
+          "source": "https://ai.google.dev/gemini-api/docs/pricing",
+          "as_of": "2026-12-30"
+        },
+        "gemini-2.5-pro": {
+          "input": 1.25,
+          "cached_input": 0.125,
+          "cache_write": null,
+          "output": 10.0,
+          "source": "https://ai.google.dev/gemini-api/docs/pricing",
+          "as_of": "2026-12-30"
+        },
+        "deepseek-chat": {
+          "input": 0.28,
+          "cached_input": 0.028,
+          "cache_write": null,
+          "output": 0.42,
+          "source": "https://api-docs.deepseek.com/quick_start/pricing",
+          "as_of": "2026-12-30"
+        },
+        "llama-3.3-70b-versatile": {
+          "input": 0.59,
+          "cached_input": 0.59,
+          "cache_write": null,
+          "output": 0.79,
+          "source": "https://groq.com/pricing",
+          "as_of": "2026-12-30"
+        }
+      }
+    }
+  }
+}

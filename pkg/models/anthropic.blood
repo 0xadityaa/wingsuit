@@ -32,7 +32,9 @@ pub fn build_anthropic_body(
         if wrote_block { out.push(",") }
         out.push("{\"type\":\"text\",\"text\":")
         out.push(std.json.encode(m.text))
-        if is_last {
+        // The system prompt, the first message (the full screen tree) and the newest message are the
+        // three cache breakpoints, of the four Anthropic allows. A lone message is both of the last two.
+        if is_last || i == 0u64 {
             out.push(",\"cache_control\":{\"type\":\"ephemeral\"}")
         }
         out.push("}]}")

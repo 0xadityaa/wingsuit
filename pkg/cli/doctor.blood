@@ -11,6 +11,12 @@ pub struct Findings {
     /// Programs found on PATH, with their paths.
     pub programs: Vec<(str, Option<str>)> = [],
     pub keys: Vec<(str, bool)> = [],
+    /// Where `whisper-cli` is, for `listen --asr whisper-cli`.
+    pub whisper_cli: Option<str> = .None,
+    /// Model servers looked for on this computer; empty when nothing was looked for.
+    pub servers: Vec<models.LocalServerInfo> = [],
+    /// The saved configuration: `.None` when there is none, or what is wrong with it.
+    pub config: Option<Result<str, core.WingsuitError>> = .None,
     pub planner: str = "",
     pub decider: str = "",
     /// What `--save-frame` saved, or why it could not; `.None` when it was not asked for.
@@ -81,8 +87,19 @@ pub fn inspect_setup(host: HostOs) -> Findings needs { std.sys.Env, std.sys.Fs }
         let is_set = std.sys.Env.var_non_empty(name) is .Some(_)
         found.keys.push((name.clone(), is_set))
     }
-    found.planner = hide_keys(match try resolve_planner("") { .Ok(spec) => spec.name(), .Err(e) => "none: ${e.message}" })
-    found.decider = hide_keys(match try resolve_decider("") {
+    found.whisper_cli = find_program("whisper-cli")
+    let config = UserConfig {}
+    if (try DataDir.from_env()) is .Ok(data) {
+        let path = data.config_path()
+        if (try std.sys.Fs.exists(path)) is .Ok(true) {
+            match try load_config(path) {
+                .Ok(saved) => { config = saved.clone(); found.config = .Some(.Ok(path)) },
+                .Err(e) => found.config = .Some(.Err(core.WingsuitError.new(hide_keys(e.message)))),
+            }
+        }
+    }
+    found.planner = hide_keys(match try resolve_planner("", saved_route(config)) { .Ok(spec) => spec.name(), .Err(e) => "none: ${e.message}" })
+    found.decider = hide_keys(match try resolve_decider("", config.decider) {
         .Ok(spec) => match spec {
             .RulesOnly => "none; unclear actions ask you",
             .Heuristic => "heuristic",
@@ -91,6 +108,73 @@ pub fn inspect_setup(host: HostOs) -> Findings needs { std.sys.Env, std.sys.Fs }
         .Err(e) => "none: ${e.message}",
     })
     found
+}
+
+/// `word` in `text` replaced by `by` where it stands on its own.
+priv fn replace_word(text: str, word: str, by: str) -> str {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let .Ok(at) = try rest.find(word) else { break }
+        let end = at + word.len()
+        let joined = (at > 0u64 && is_word_byte(rest.byte(at - 1u64))) || (end < rest.len() && is_word_byte(rest.byte(end)))
+        out.push(rest[0u64..at])
+        out.push(if joined { word } else { by })
+        rest = rest[end..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv fn is_word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 0x80u8 }
+
+/// Also hide home paths from tools installed under a different account.
+priv fn hide_home_paths(text: str, prefix: str) -> str {
+    let out = ""
+    let start = 0u64
+    loop {
+        let .Ok(at) = try text.find_from(prefix, start) else { break }
+        out.push(text[start..at])
+        out.push("~")
+        start = at + prefix.len()
+        while start < text.len() {
+            let b = text.byte(start)
+            if b <= 32u8 || b == '/' || b == ':' || b == '"' || b == 39u8 { break }
+            start += 1u64
+        }
+    }
+    out.push(text[start..text.len()])
+    out
+}
+
+/// `text` without credentials, the home folder or the user's name.
+priv fn anonymous(text: str) -> str needs { std.sys.Env } {
+    let out = hide_keys(text)
+    let home = std.sys.Env.var("HOME") ?? ""
+    while home.len() > 1u64 && home.ends_with("/") { home = home[0u64..home.len() - 1u64].clone() }
+    if home.len() > 1u64 { out = out.replace(home, "~") }
+    out = hide_home_paths(hide_home_paths(out, "/Users/"), "/home/")
+    let names: Vec<str> = [std.sys.Env.var("USER") ?? "", std.sys.Env.var("LOGNAME") ?? ""]
+    // The folder is usually named after the person, also when the variables are not set.
+    let parts = home.split("/")
+    if !parts.is_empty() { names.push(parts[parts.len() - 1u64].clone()) }
+    for name in names { if !name.trim().is_empty() { out = replace_word(out, name.trim(), "<user>") } }
+    out
+}
+
+/// The report made safe to post in public. Names and statuses stay, because programs read them.
+pub fn shareable_report(report: DoctorReport) -> DoctorReport needs { std.sys.Env } {
+    let checks: Vec<DoctorCheck> = []
+    for c in report.checks {
+        checks.push(DoctorCheck { name: c.name.clone(), status: c.status.clone(), text: anonymous(c.text), fix: anonymous(c.fix) })
+    }
+    DoctorReport { healthy: report.healthy, checks }
+}
+
+priv fn describe_server(s: models.LocalServerInfo) -> str {
+    if !s.reachable { return "not running at ${s.url}" }
+    let shown = if s.models.len() > 5u64 { "${std.text.join(s.models.view_of()[0u64..5u64].to_vec(), ", ")} and ${s.models.len() - 5u64} more" } else { std.text.join(s.models, ", ") }
+    printable("running at ${s.url}, ${if s.models.is_empty() { "with no models" } else { "models: $shown" }}")
 }
 
 /// Look at this computer. Prompts for macOS permissions only when `request` is set.
@@ -126,6 +210,9 @@ pub fn describe_findings(f: Findings) -> str {
     out.push("  planner: ${f.planner}")
     out.push("  safety model: ${f.decider}")
     for (program, path) in f.programs { out.push("  $program CLI: ${path ?? "not found"}") }
+    out.push("  whisper-cli: ${f.whisper_cli ?? "not found"}")
+    for s in f.servers { out.push("  ${s.id} server: ${describe_server(s)}") }
+    if f.config is .Some(saved) { out.push(match saved { .Ok(path) => "  configuration: $path", .Err(e) => "  configuration: ${e.message}" }) }
     out.push("")
     out.push("Keys (values are never shown)")
     for (name, is_set) in f.keys { out.push("  $name: ${if is_set { "set" } else { "not set" }}") }
@@ -188,6 +275,22 @@ pub fn doctor_report(f: Findings) -> DoctorReport {
         checks.push(match path {
             .Some(at) => DoctorCheck { name: "cli.$program", status: "ok", text: at.clone() },
             .None => DoctorCheck { name: "cli.$program", status: "missing", text: "not found on PATH", fix: "Install it to use the $program-cli models." },
+        })
+    }
+    checks.push(match f.whisper_cli {
+        .Some(at) => DoctorCheck { name: "tool.whisper-cli", status: "ok", text: at.clone() },
+        .None => DoctorCheck { name: "tool.whisper-cli", status: "missing", text: "not found on PATH", fix: "Install whisper.cpp to use `--asr whisper-cli`." },
+    })
+    for s in f.servers {
+        checks.push(DoctorCheck {
+            name: "server.${s.id}", status: if s.reachable { "ok" } else { "missing" }, text: describe_server(s),
+            fix: if s.reachable { "" } else { "Start it to use models that run on this computer." },
+        })
+    }
+    if f.config is .Some(saved) {
+        checks.push(match saved {
+            .Ok(path) => DoctorCheck { name: "config", status: "ok", text: path.clone() },
+            .Err(e) => DoctorCheck { name: "config", status: "fail", text: e.message.clone(), fix: "Correct the file, or run `wingsuit config reset`." },
         })
     }
     for (name, is_set) in f.keys {

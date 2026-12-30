@@ -4,6 +4,19 @@ namespace platform_mac
 
 /// Every function takes its own locks, so this can be called from worker tasks.
 pub shareable extern service MacShim {
+    fn list_windows(@ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_list_windows"
+    fn clipboard_read(@ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_clipboard_read"
+    fn tts_speak(@ptr text: [u8]) = "ws_mac_tts_speak"
+    fn tts_is_speaking() -> i32 = "ws_mac_tts_is_speaking"
+    fn tts_stop() = "ws_mac_tts_stop"
+    fn overlay_spotlight(x: f64, y: f64, w: f64, h: f64, @ptr label: [u8], duration_ms: i32) = "ws_mac_overlay_spotlight"
+    fn screen_start_display(max_long_edge: i32, display_index: i32) -> i32 = "ws_mac_screen_start_display"
+    fn screen_origin(mut x: f64, mut y: f64) = "ws_mac_screen_origin"
+    fn ax_snapshot_window(pid: i32, window_id: i32, @ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_ax_snapshot_window"
+    fn window_capture_id_rgba(
+        window_id: i32, mut x: f64, mut y: f64, mut w: f64, mut h: f64, max_long_edge: i32,
+        @ptr mut out: [u8], cap: i32, mut px_w: i32, mut px_h: i32,
+    ) -> i32 = "ws_mac_window_capture_id_rgba"
     fn ping() -> i32 = "ws_mac_ping"
     fn permissions_check() -> i32 = "ws_mac_permissions_check"
     fn permissions_request() -> i32 = "ws_mac_permissions_request"
@@ -152,3 +165,44 @@ pub fn text_from(buf: [u8], len: i32) -> str fails { core.WingsuitError } {
 pub fn to_c_int(n: u64) -> i32 {
     if n > 2_147_483_647u64 { 2_147_483_647i32 } else { n.to_i32() }
 }
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct WindowInfo {
+    pub app: str,
+    pub bundle_id: str,
+    pub pid: i32,
+    pub window_id: i32,
+    pub title: str,
+    pub display: i32,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub frontmost: bool,
+}
+
+pub fn parse_windows_json(json: str) -> Vec<WindowInfo> {
+    let rows: Option<Vec<WindowInfo>> = try std.json.decode<Vec<WindowInfo>>(json)
+    rows ?? []
+}
+
+pub fn list_windows() -> Vec<WindowInfo> needs { MacShim } {
+    let buf = Vec.filled(SNAPSHOT_BYTES, 0u8)
+    let n = MacShim.list_windows(mut buf, to_c_int(SNAPSHOT_BYTES))
+    let .Ok(raw) = try text_from(buf, n) else { return [] }
+    parse_windows_json(raw)
+}
+
+pub fn read_clipboard() -> str needs { MacShim } {
+    let buf = Vec.filled(SNAPSHOT_BYTES, 0u8)
+    let n = MacShim.clipboard_read(mut buf, to_c_int(SNAPSHOT_BYTES))
+    let value: Option<str> = try text_from(buf, n)
+    value ?? ""
+}
+
+pub fn tts_speak(text: str) needs { MacShim } {
+    if (try c_text(text)) is .Ok(bytes) { MacShim.tts_speak(bytes) }
+}
+
+pub fn tts_is_speaking() -> bool needs { MacShim } { MacShim.tts_is_speaking() != 0i32 }
+pub fn tts_stop() needs { MacShim } { MacShim.tts_stop() }

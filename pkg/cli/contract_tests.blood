@@ -64,6 +64,25 @@ priv fn vector_screen(app: str, window: str, rows: [VectorElement]) -> core.Obse
 /// What the code answers, in the words the vectors use.
 priv fn answer_to(v: Vector, contract: Contract) -> str {
     match v.kind {
+        "input" => match core.parse_action(v.input) { .Some(action) => "${action.sends_input()}", .None => "invalid" },
+        "var" => core.parse_template_var(v.input) ?? "",
+        "workflow" => {
+            let wf = core.Workflow { name: "check", app: "Notes", steps: [core.RecipeStep { line: r#"expect "{{x}}""# }] }
+            if (try fill_workflow(wf, [("x", v.input.clone())])) is .Ok(_) { "accept" } else { "reject" }
+        },
+        "rule" => {
+            let obs = vector_screen("Slack", "", [VectorElement { id: 1u64, role: "button", label: v.input.clone() }])
+            let cfg = core.GateConfig { custom_rules: [core.SafetyRule { app: "Slack", action: "click", effect: v.app.clone() }] }
+            let .Some(action) = core.parse_action("click 1") else { return "invalid" }
+            let verdict = provide { core.NoDecider } { core.review_action(cfg, action, obs, "x", .None) }
+            match verdict { .Allow => "allow", .Block(_) => "block", .Confirm(_) => "confirm" }
+        },
+        "event" => core.PilotEvent.Result(v.input.clone()).to_json(4u64, "r1", 120u64),
+        "catalog" | "readonly" => {
+            let .Ok(tools) = try mcp_tools(v.kind == "readonly") else { return "invalid catalog" }
+            for tool in tools { if tool.name == v.input { return "true" } }
+            "false"
+        },
         "action" => match core.parse_action(v.input) { .Some(action) => action.line(), .None => "" },
         "newline" => match core.normalize_action(.Type(v.input.clone())) { .Type(text) => text.clone(), _ => "not typing" },
         "combo" => core.normalize_combo(v.input),
@@ -128,7 +147,7 @@ test "the live code gives every golden answer" {
     provide { std.sys.SystemFs } {
         let contract = load_contract()?
         assert contract.format == 1u64
-        assert contract.vectors.len() >= 200u64
+        assert contract.vectors.len() >= 340u64
         let wrong: Vec<str> = []
         for v in contract.vectors {
             if v.kind == "mcp" { continue }

@@ -376,3 +376,31 @@ test "headless DOM dispatch validates identity, swatches, hover and delayed tabs
         }
     }
 }
+
+test "tab selection filters workers, prefers IDs and activates the selected page" {
+    let raw = "[{\"type\":\"worker\",\"id\":\"w\"},{\"type\":\"page\",\"id\":\"A\"},{\"type\":\"page\",\"id\":\"B\"}]"
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/json"},200u16,raw))
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/json/activate/B"},200u16,"Target activated"))
+        .with_route(http.StubRoute.text(.Put,.Exact {path:"/json/new"},200u16,"{\"type\":\"page\",\"id\":\"C\"}"))
+    provide { http.Client.Stub(move stub) } {
+        let tabs = list_tabs(9222u16)?
+        assert tabs.len() == 2u64
+        assert select_tab(tabs,"1")?.id == "A"
+        assert select_tab(tabs,"B")?.id == "B"
+        assert (try select_tab(tabs,"0")) is .Err(_)
+        assert (try select_tab(tabs,"w")) is .Err(_)
+        assert switch_tab(9222u16,"2")?.id == "B"
+        assert open_new_tab(9222u16,"about:blank")?.id == "C"
+    }
+}
+
+test "remote snapshot retains truncation and marks offscreen controls without relabeling" {
+    let obs = core.Observation { truncated:true, viewport:.Some(core.ViewportInfo { viewport_w:100.0, viewport_h:100.0 }),
+        elements:[core.UIElement { label:"Save", frame:core.Rect.new(0.0,100.0,20.0,10.0) }] }
+    let wire = wire_observation(obs)
+    assert wire.elements[0].offscreen
+    let read = parse_snapshot(std.json.encode(wire))?
+    assert read.truncated && read.elements[0].label == "Save"
+    assert snapshot_js().contains("offscreen:!visible")
+}

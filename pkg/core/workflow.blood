@@ -1,0 +1,161 @@
+/// Workflows: saved recipes with `{{variables}}`, which can be shared between people.
+///
+/// A variable is always a whole value, never part of one, and it is put into the parsed action and not
+/// into the text of the line. So whatever a value contains, the line stays the one action it was.
+namespace core
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct Workflow {
+    pub name: str,
+    pub version: u64 = 1u64,
+    pub app: str,
+    pub vars: Vec<str> = [],
+    pub steps: Vec<RecipeStep> = [],
+    pub created_ms: u64 = 0u64,
+}
+
+priv fn is_var_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !is_letter(b) && !is_digit(b) && b != '_' { return false }
+    }
+    !name.is_empty()
+}
+
+/// The name in `{{name}}`, when that is the whole value.
+pub fn parse_template_var(value: str) -> Option<str> {
+    if value.len() < 5u64 || !value.starts_with("{{") || !value.ends_with("}}") { return .None }
+    let name = value[2..value.len() - 2u64].clone()
+    if is_var_name(name) { .Some(name) } else { .None }
+}
+
+/// The value a variable can stand for, in the actions that have one.
+priv fn payload(action: Action) -> Option<str> {
+    match action {
+        .Fill { text, .. } => .Some(text.clone()),
+        .Select { option, .. } => .Some(option.clone()),
+        .Type(text) | .Expect(text) | .Url(text) => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+priv fn with_payload(action: Action, value: str) -> Action {
+    match action {
+        .Fill { id, .. } => .Fill { id, text: value.clone() },
+        .Select { id, .. } => .Select { id, option: value.clone() },
+        .Type(_) => .Type(value.clone()),
+        .Expect(_) => .Expect(value.clone()),
+        .Url(_) => .Url(value.clone()),
+        other => other.clone(),
+    }
+}
+
+/// The variable an action takes, if it takes one.
+priv fn var_of(action: Action) -> Option<str> {
+    match payload(action) { .Some(value) => parse_template_var(value), .None => .None }
+}
+
+/// Variables the steps use, each once, in the order they are first needed.
+pub fn extract_workflow_vars(steps: [RecipeStep]) -> Vec<str> {
+    let out: Vec<str> = []
+    for step in steps {
+        let .Some(action) = parse_action(step.line) else { continue }
+        if var_of(action) is .Some(name) { if !out.contains(name) { out.push(name) } }
+    }
+    out
+}
+
+/// Turn a recipe into a workflow. `bindings` are `(variable, value)`: every step value that is exactly
+/// one of the values becomes its variable. A binding without a usable name or value is left out.
+pub fn workflow_from_recipe(name: str, r: Recipe, bindings: [(str, str)], now_ms: u64) -> Workflow {
+    let steps: Vec<RecipeStep> = []
+    for step in r.steps {
+        let next = step.clone()
+        if parse_action(step.line) is .Some(action) {
+            if payload(action) is .Some(value) {
+                for pair in bindings {
+                    let (var, literal) = pair
+                    if !is_var_name(var) || literal.is_empty() || literal != value { continue }
+                    next.line = with_payload(action, "{{$var}}").line()
+                    break
+                }
+            }
+        }
+        steps.push(next)
+    }
+    Workflow { name: name.clone(), app: r.app.clone(), vars: extract_workflow_vars(steps), steps, created_ms: now_ms }
+}
+
+priv fn step_error(n: u64, why: str) -> WingsuitError { WingsuitError.new("step $n $why") }
+
+priv fn has_control_byte(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 32u8 { return true } }
+    false
+}
+
+priv fn is_point(t: Target) -> bool { t is .Point { .. } }
+
+/// Check a workflow that came from somewhere else, and return it with every line written out again
+/// from its parsed action and `vars` made to say what the steps use.
+pub fn validate_workflow_import(wf: Workflow) -> Workflow fails { WingsuitError } {
+    if wf.version != 1u64 { fail WingsuitError.new("workflow version ${wf.version} is not supported; this Wingsuit reads version 1") }
+    if wf.steps.is_empty() { fail WingsuitError.new("the workflow has no steps") }
+    for name in wf.vars {
+        if !is_var_name(name) { fail WingsuitError.new("${std.json.encode(name)} is not a variable name; use letters, digits, and _") }
+    }
+    let steps: Vec<RecipeStep> = []
+    for i in 0..wf.steps.len() {
+        let n = i + 1u64
+        let step = wf.steps[i].clone()
+        if has_control_byte(step.line) { fail step_error(n, "is more than one line") }
+        let .Some(action) = parse_action(step.line) else { fail step_error(n, "is not an action") }
+        if action is .Drag { .. } { fail step_error(n, "drags, which cannot be replayed on another screen") }
+        if action_target(action) is .Some(t) {
+            if is_point(t) { fail step_error(n, "uses screen coordinates, which mean nothing on another screen") }
+        }
+        let line = action.line()
+        if std.text.ascii_lower_str(line).contains("[redacted]") || line.contains(REDACTED) {
+            fail step_error(n, "holds a redacted value; use a variable for it")
+        }
+        if line.contains("{{") && var_of(action) is .None {
+            fail step_error(n, "has a variable that is not a whole value, or whose name is not letters, digits, and _")
+        }
+        if action.element_id() is .Some(_) && (step.key ?? "").is_empty() { fail step_error(n, "does not say which element it means") }
+        if parse_action(line) != .Some(action) { fail step_error(n, "cannot be written as an action") }
+        step.line = line
+        steps.push(step)
+    }
+    Workflow { vars: extract_workflow_vars(steps), steps, ..wf.clone() }
+}
+
+/// The steps with every variable filled in. Everything is checked before the first step is made, so a
+/// workflow never stops halfway because of a value.
+pub fn instantiate_workflow(wf: Workflow, values: Map<str, str>) -> Vec<RecipeStep> fails { WingsuitError } {
+    let names = extract_workflow_vars(wf.steps)
+    for name in wf.vars { if !names.contains(name) { names.push(name.clone()) } }
+    for name in names {
+        let .Some(value) = values.get_view(name) else { fail WingsuitError.new("no value for {{$name}}") }
+        if value.trim().is_empty() { fail WingsuitError.new("the value for {{$name}} is empty") }
+    }
+    for given in values.keys_view() {
+        if !names.contains(given) { fail WingsuitError.new("this workflow has no variable {{$given}}") }
+    }
+    let out: Vec<RecipeStep> = []
+    for i in 0..wf.steps.len() {
+        let n = i + 1u64
+        let step = wf.steps[i].clone()
+        let .Some(action) = parse_action(step.line) else { fail step_error(n, "is not an action") }
+        if var_of(action) is .Some(name) {
+            let value = values.get_cloned(name) ?? ""
+            // In `expect`, "|" separates alternatives and a leading "!" turns the check around.
+            if action is .Expect(_) && (value.contains("|") || value.trim().starts_with("!")) {
+                fail WingsuitError.new("the value for {{$name}} is checked with `expect`, so it cannot contain \"|\" or start with \"!\"")
+            }
+            let filled = with_payload(action, value)
+            step.line = filled.line()
+            if parse_action(step.line) != .Some(filled) { fail step_error(n, "cannot take the value for {{$name}}") }
+        }
+        out.push(step)
+    }
+    out
+}

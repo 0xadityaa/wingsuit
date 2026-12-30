@@ -40,6 +40,18 @@ priv struct RigState {
     calls: Vec<str> = [],
     /// The newest message each model call was given.
     prompts: Vec<str> = [],
+    /// Every message of each model call, with its first picture byte: `text` or `text<image 7>`.
+    sent: Vec<Vec<str>> = [],
+    /// The system prompt of each model call.
+    systems: Vec<str> = [],
+    /// Calls to `perform`, refused ones too, and to `confirm`.
+    perform_calls: u64 = 0u64,
+    confirm_calls: u64 = 0u64,
+    /// Every event, as NDJSON.
+    events: Vec<str> = [],
+    /// What a zoom returns, and what the model reports it used.
+    zoomed: Option<Vec<u8>> = .None,
+    usage: Option<Usage> = .None,
     /// Everything written to the audit sink or shown on the overlay.
     logged: str = "",
 }
@@ -65,6 +77,7 @@ priv layer RigEnv: Environment needs { Rig } {
     }
     fn perform(action: Action, _obs: Observation) -> str fails { WingsuitError } {
         let st = Rig.read()
+        st.perform_calls += 1u64
         // A refused action never reached the app, so it does not count as performed.
         if st.fail_on.contains(action.line()) {
             let message = st.fail_message.clone()
@@ -80,7 +93,7 @@ priv layer RigEnv: Environment needs { Rig } {
     }
     fn settle(_timeout_ms: u64, _quick: bool) -> SettleResult { SettleResult { changed: Rig.read().settles_changed } }
     fn meaning(_action: Action) -> Option<str> { Rig.read().meaning.clone() }
-    fn zoom(_target: Target, _obs: Observation) -> Option<Vec<u8>> { .None }
+    fn zoom(_target: Target, _obs: Observation) -> Option<Vec<u8>> { Rig.read().zoomed.clone() }
 }
 
 priv layer RigPlanner: Planner needs { Rig } {
@@ -90,9 +103,14 @@ priv layer RigPlanner: Planner needs { Rig } {
         st.calls.push("warm")
         Rig.write(move st)
     }
-    fn stream(_system: str, messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
+    fn stream(system: str, messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
         let st = Rig.read()
         st.prompts.push(messages[messages.len() - 1u64].text.clone())
+        let all: Vec<str> = []
+        for m in messages { all.push(match m.image_jpeg { .Some(b) => "${m.text}<image ${b[0]}>", .None => m.text.clone() }) }
+        st.sent.push(all)
+        st.systems.push(system.clone())
+        let usage = st.usage
         if st.turn >= st.replies.len() { fail WingsuitError.new("script exhausted") }
         let reply = st.replies[st.turn].clone()
         st.calls.push("stream")
@@ -102,6 +120,7 @@ priv layer RigPlanner: Planner needs { Rig } {
         if st.human { st.human_now = true }
         if st.stop_on_stream { st.stopped = true }
         Rig.write(move st)
+        if usage is .Some(u) { let _ = on_chunk(.Usage(u)) }
         let _ = on_chunk(.Text(reply))
     }
 }
@@ -115,6 +134,9 @@ priv layer RigInterrupt: InterruptSvc needs { Rig } {
 
 priv layer RigOverlay: OverlaySvc needs { Rig } {
     fn emit(event: PilotEvent) {
+        let noted = Rig.read()
+        noted.events.push(event.to_json(noted.events.len(), "rig", noted.clock_ms))
+        Rig.write(move noted)
         let shown: str = match event {
             .ActionLine(line) | .Result(line) | .Said(line) => line.clone(),
             .Confirm { line, reason } | .Blocked { line, reason } => "$line $reason",
@@ -126,6 +148,7 @@ priv layer RigOverlay: OverlaySvc needs { Rig } {
     }
     fn confirm(action: Action, reason: str) -> bool {
         let st = Rig.read()
+        st.confirm_calls += 1u64
         st.logged.push("${action.line()} $reason\n")
         if st.after_confirm is .Some(next) { st.screen = next.clone() }
         if st.stop_on_confirm { st.stopped = true }

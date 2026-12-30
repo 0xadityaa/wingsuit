@@ -1,7 +1,15 @@
 #define _POSIX_C_SOURCE 200809L
 #include "wingsuit_linux.h"
 
+#ifndef WINGSUIT_HAS_X11
 #ifdef __linux__
+#define WINGSUIT_HAS_X11 1
+#else
+#define WINGSUIT_HAS_X11 0
+#endif
+#endif
+
+#if WINGSUIT_HAS_X11
 int32_t ws_linux_ping(void) { return 1; }
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -208,7 +216,13 @@ static void describe(Window win, Json *j, int masks) {
     const char *app = cls.res_class ? cls.res_class : (cls.res_name ? cls.res_name : "");
     int secret = vault(app) || vault(cls.res_name) || vault(title) || vault(proc);
     if (!masks) {
-        append(j, "{\"pid\":%lu,\"wm_class\":", pid);
+        if (j->n > 1)
+            append(j, ",");
+        if (j->n > 0)
+            append(j, "{\"window_id\":%lu,", win);
+        else
+            append(j, "{");
+        append(j, "\"pid\":%lu,\"wm_class\":", pid);
         quote(j, app);
         append(j, ",\"title\":");
         quote(j, secret ? "[redacted]" : (title ? title : ""));
@@ -241,6 +255,20 @@ int32_t ws_linux_active_window(char *out, int32_t cap) {
     if (!j.n)
         append(&j, "{}");
     return !xerr && j.n > 0 ? j.n : 0;
+}
+int32_t ws_linux_list_windows(char *out, int32_t cap) {
+    if (!d || !out || cap <= 0)
+        return 0;
+    Json j = {out, cap, 0};
+    xerr = 0;
+    unsigned long n;
+    Window *wins = (Window *)property(root, "_NET_CLIENT_LIST", XA_WINDOW, 32, &n);
+    append(&j, "[");
+    for (unsigned long i = 0; i < n && j.n > 0; ++i)
+        describe(wins[i], &j, 0);
+    XFree(wins);
+    append(&j, "]");
+    return j.n > 0 ? j.n : 0;
 }
 int32_t ws_linux_list_vault_rects(char *out, int32_t cap) {
     if (!d || !out || cap <= 0)
@@ -541,6 +569,14 @@ int32_t ws_linux_active_window(char *out, int32_t cap) {
     (void)out;
     (void)cap;
     return 0;
+}
+int32_t ws_linux_list_windows(char *out, int32_t cap) {
+    if (!out || cap < 3)
+        return 0;
+    out[0] = '[';
+    out[1] = ']';
+    out[2] = 0;
+    return 2;
 }
 int32_t ws_linux_list_vault_rects(char *out, int32_t cap) {
     (void)out;

@@ -96,6 +96,24 @@ pub fn build_asr_prompt(app_name: str, labels: [str]) -> str {
     prompt
 }
 
+/// `build_asr_prompt` for what is on screen. The result may go to a hosted speech engine, so only the
+/// names of controls are used: never values, page text, or anything that looks like a secret field.
+pub fn voice_hints_from_obs(obs: core.Observation) -> str {
+    let labels: Vec<str> = []
+    for e in obs.elements {
+        let content = e.role == "text" || e.role == "heading" || e.role == "image" || e.role == "cell"
+        if content || is_secret_field(e) { continue }
+        labels.push(e.label.clone())
+    }
+    build_asr_prompt(obs.app, labels.view_of())
+}
+
+priv fn is_secret_field(e: core.UIElement) -> bool {
+    let role = std.text.ascii_lower_str(e.role)
+    let kind = std.text.ascii_lower_str(e.input_type ?? "")
+    e.secure || role.contains("password") || role.contains("secure") || kind == "password" || core.is_secret_label(e.label)
+}
+
 pub fn WhisperHttpConfig.set_vocabulary(mut cfg: WhisperHttpConfig, app_name: str, labels: [str]) {
     cfg.prompt = build_asr_prompt(app_name, labels)
 }
@@ -314,8 +332,20 @@ pub struct WhisperCliConfig {
     pub program: str = "whisper-cli",
     /// Language code, or empty to detect it.
     pub language: str = "en",
+    /// Words the engine should expect, such as app names.
+    pub prompt: str = "",
     /// Existing directory that briefly holds each recording.
     pub temp_dir: str = "/tmp",
+}
+
+/// `whisper_cli_args` for `cfg`, with its prompt when it has one.
+pub fn WhisperCliConfig.args(cfg: WhisperCliConfig, wav_path: str) -> Vec<str> {
+    let args = whisper_cli_args(cfg.model_path, wav_path, cfg.language)
+    if !cfg.prompt.is_empty() {
+        args.push("--prompt")
+        args.push(cfg.prompt.clone())
+    }
+    args
 }
 
 /// Local `whisper-cli` from whisper.cpp. Loads the model on every call, so a warm
@@ -336,7 +366,7 @@ pub layer WhisperCliAsr(move cfg: WhisperCliConfig): Asr needs { std.sys.Process
         }
         let cmd = std.sys.Command {
             program: cfg.program.clone(),
-            args: whisper_cli_args(cfg.model_path, path, cfg.language),
+            args: cfg.args(path),
             cwd: "",
             stdout: .Capture,
             stderr: .Capture,

@@ -9,6 +9,7 @@
 - [Approvals and stopping](#approvals-and-stopping)
 - [Secrets](#secrets)
 - [Body server](#body-server)
+- [Daemon](#daemon)
 - [Linux](#linux)
 - [Audit log](#audit-log)
 - [Pre-alpha TLS and toolchain](#pre-alpha-tls-and-toolchain)
@@ -62,11 +63,18 @@ A decision model can never overrule a block or remove the prompt from a risky ac
 
 **Always asks:** send, delete, pay and similar labels; Return in mail, chat and terminal apps; private, loopback and cloud-metadata addresses; and URLs with a query longer than 512 bytes.
 
+**Wave 9 policy controls:**
+
+- **Custom safety rules** (`~/.wingsuit/config.json` `rules`): `block` and `confirm` rules tighten any verdict; `allow` requires an exact label match and only relaxes `.Unsure` to `.Allow`, never `.Risky` or `.Deny`.
+- **`--strict-safety`:** escalates mutating `.Safe` actions to the decision model and asks even when no decider is configured.
+- **MCP scoping:** `--read-only` exposes only the 7 read-only tools and rejects mutating calls; `--allow-app` restricts actions to listed apps.
+- **Zero-input previews:** `--dry-run` and `--guide` enforce no input in `step_line` (covering `hover`, `wait`, instant commands, and saved recipes) and never invoke `Environment.perform` or save recipes.
+
 ### Unicode folding
 
 Labels are normalised before matching, so accents, full-width letters, zero-width characters, direction marks and punctuation do not hide a risky word. Where a zero-width character could join or split words, both readings are checked. Chinese, Japanese and Korean terms are matched as substrings.
 
-Cyrillic and Greek lookalike letters are **not** mapped to Latin ones.
+Common Cyrillic and Greek lookalike letters (homoglyphs drawn like Latin letters) are mapped to Latin during safety checks, while distinct lowercase letters (such as Cyrillic `в`, `н`, `т`) stay intact so ordinary Russian and Greek text is preserved.
 
 ### Newline normalisation
 
@@ -95,6 +103,8 @@ How to stop a run on each platform is covered in [docs/safety-and-verification.m
 - **Pixels.** Their rectangles are blacked out before a screenshot is encoded, and edges round outward.
 - **Unknown focus.** Text typed when the focused field is unknown is treated as secret in logs.
 - **Browsers.** Detection uses the input type, `autocomplete`, and names or labels such as PIN, CVV, OTP, token and API key.
+- **Config and custom URLs.** `~/.wingsuit/config.json` (`0600`) rejects unknown keys and refuses API-key-like field names or values. `--base-url` and `--asr-url` refuse sending saved provider keys to non-matching hosts or plain-HTTP non-loopback URLs unless you explicitly pass `--api-key-env`.
+- **Diagnostics and privacy purges.** `wingsuit doctor --report` strips API keys, `$HOME`, `$USER`, and `/Users/<name>` / `/home/<name>` prefixes even under a custom `HOME`. `wingsuit privacy purge --audit --yes` replaces the log with a fresh hash-chain genesis entry recording `"audit_purged"` so `wingsuit audit verify` stays valid.
 
 Detection depends on how an app describes its fields. A secret shown as ordinary text, or a password box that identifies itself as plain text, can be missed.
 
@@ -118,6 +128,18 @@ Before you expose it, know that:
 - **Without a token, any local process can use it.**
 
 The DevTools connection itself is limited to loopback addresses.
+
+## Daemon
+
+`wingsuit daemon` serves the local HTTP + SSE control API for desktop shells and uses stricter defaults than `body-server`:
+
+| Protection | Behaviour |
+|---|---|
+| Bind address | Always `127.0.0.1` (`SocketAddr.localhost`), never `0.0.0.0` |
+| Auth token | Always required; when `--token` is omitted, generates 32 random hex bytes stored mode `0600` in `~/.wingsuit/daemon.token` (never logged) |
+| Cross-origin & Host | Always rejects any `Origin` header (`403`) and enforces loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) even when the token is valid (`403`) |
+| Request limits | `POST` bodies require `application/json` (`415`) and are capped at `1 MiB` (`413`); `Cache-Control: no-store` |
+| Concurrency | Per-connection handling so an open `/v1/events` SSE stream never blocks `/v1/runs/<id>/stop` or `/v1/approvals/<id>` |
 
 ## Linux
 

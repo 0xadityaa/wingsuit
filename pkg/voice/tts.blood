@@ -1,0 +1,62 @@
+/// Spoken replies, and keeping Wingsuit from acting on the sound of its own voice.
+namespace voice
+
+/// Speaks replies aloud. `speak` returns at once; `is_speaking` stays true until playback ends.
+pub service TtsSvc {
+    fn speak(text: str)
+    fn is_speaking() -> bool
+    fn stop()
+}
+
+/// Says nothing. For tests and for people who do not want spoken replies.
+pub layer SilentTts: TtsSvc {
+    fn speak(_text: str) {}
+    fn is_speaking() -> bool { false }
+    fn stop() {}
+}
+
+/// The latest spoken reply and when it played, in `core.ClockSvc` time.
+@derive(std.Eq, std.Show)
+pub struct ReplyEchoState {
+    pub last_reply: str = "",
+    pub started_ms: u64 = 0u64,
+    pub ended_ms: u64 = 0u64,
+    pub speaking: bool = false,
+}
+
+/// Call just before `TtsSvc.speak`.
+pub fn ReplyEchoState.begin(mut s: ReplyEchoState, reply: str, now_ms: u64) {
+    s = ReplyEchoState { last_reply: reply.clone(), started_ms: now_ms, ended_ms: now_ms, speaking: true }
+}
+
+/// Call once playback ends or is stopped. Does nothing when no reply is playing, so a second call
+/// cannot make the echo window longer.
+pub fn ReplyEchoState.end(mut s: ReplyEchoState, now_ms: u64) {
+    if !s.speaking { return }
+    s.speaking = false
+    s.ended_ms = now_ms
+}
+
+/// Whether to ignore `transcript`. While a reply plays, everything but "stop", "yes" and "no" is
+/// ignored. After it, words that repeat the reply are ignored for `VoiceConfig.echo_tail_ms`.
+/// `now_ms` is when the words were captured, not when they were recognised.
+pub fn filter_spoken_input(transcript: str, now_ms: u64, state: ReplyEchoState) -> bool {
+    heard_own_reply(VoiceConfig {
+        last_reply: state.last_reply.clone(),
+        reply_started_ms: state.started_ms,
+        reply_ended_ms: state.ended_ms,
+        speaking_now: state.speaking,
+    }, transcript, now_ms)
+}
+
+/// The rule behind `filter_spoken_input`, for a turn that is configured by `VoiceConfig`.
+priv fn heard_own_reply(cfg: VoiceConfig, heard: str, captured_ms: u64) -> bool {
+    if cfg.speaking_now { return !is_barge_in(heard) }
+    reply_echo(cfg, heard, captured_ms)
+}
+
+/// The only words accepted over a playing reply. Fillers and punctuation do not matter.
+priv fn is_barge_in(heard: str) -> bool {
+    let word = core.fold_text(clean_transcript(heard))
+    word == "stop" || word == "yes" || word == "no"
+}

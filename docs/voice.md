@@ -1,9 +1,9 @@
 # Voice
 
-`wingsuit listen` turns speech into tasks on macOS. It starts work during your first short pause, before it is certain that you have finished.
+`wingsuit listen` turns speech into tasks on macOS, and [`wingsuit live`](#live-sessions) holds a realtime conversation. It starts work during your first short pause, before it is certain that you have finished.
 
 > [!IMPORTANT]
-> **The latency figures here come from an offline simulation.** The total stays under 300 ms only when speech recognition takes less than about 90 ms. We have not benchmarked a live microphone or a hosted speech service end to end.
+> **The latency figures here come from an offline simulation.** The total stays under 300 ms only when speech recognition takes less than about 90 ms. We have not benchmarked a live microphone or a hosted speech service end to end. Spoken replies and `live` have been tested offline only.
 
 ## Use it
 
@@ -11,9 +11,13 @@
 wingsuit doctor --request                 # opens the macOS permission prompts
 
 wingsuit listen --app Safari              # hold Right Option while you speak
-wingsuit listen --app Safari --live       # hands-free
+wingsuit listen --app Safari --hands-free # keep listening
+wingsuit listen --hands-free --speak      # and say each outcome aloud
+wingsuit listen --lang de                 # the language you speak, or auto
 wingsuit transcribe recording.wav         # check your speech engine
 ```
+
+`--hands-free` used to be called `--live`. `listen --live` still works as a deprecated alias and prints a note. Do not confuse it with the `wingsuit live` command.
 
 `listen` needs macOS and Microphone permission. `transcribe` works on Linux too. Choose an engine with `--asr`; see [Speech engines](providers.md#speech-engines).
 
@@ -55,10 +59,48 @@ flowchart LR
 
 Wingsuit listens for a spoken stop between steps, once the words are recognised. **Esc twice is faster.** If the microphone or recognition fails while it listens for a stop, the run stops too.
 
-### In the library, not yet in `listen`
+## Spoken replies
 
-- **Echo filtering** ignores a phrase that repeats Wingsuit's own spoken reply. No command speaks replies yet, so nothing turns it on.
-- **Vocabulary hints** give Whisper the app name and visible control labels, up to 256 bytes. They are opt-in, and no command sets them. With a hosted engine they would send those labels to its provider.
+With `--speak`, macOS reads each outcome aloud with its own voice (`AVSpeechSynthesizer`), so the text does not leave your computer.
+
+- **Replies are short,** at most 240 characters. If one seems to hold a secret, Wingsuit says that the answer is on your screen instead.
+- **It does not act on its own voice.** During a hands-free reply, only "stop", "yes" and "no" are heard. For 400 ms afterwards, words that repeat the reply are ignored.
+- **You can interrupt.** Say one of those words, or press Right Option in push-to-talk, and the reply stops.
+- **Questions work.** If Wingsuit asks you something, the model gets the question along with your answer.
+
+## Screen vocabulary
+
+`listen` gives the speech engine the app's name and the names of controls on screen, up to 256 bytes, so that it spells them correctly. Values, page text, and password or other secret fields are left out.
+
+**With Groq or OpenAI, those names leave your computer.** Deepgram does not take them, and whisper.cpp keeps them local.
+
+## Live sessions
+
+`wingsuit live` streams your microphone and screen to one realtime model, which talks with you and acts through the same safety gate:
+
+```sh
+wingsuit live --cdp 9222 --provider openai --speak
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--provider` | `gemini` | `gemini` needs `GEMINI_API_KEY`; `openai` needs `OPENAI_API_KEY` |
+| `--model NAME` | The provider's audio model | Just the name, without `provider:` |
+| `--text-only` | off | Print replies |
+| `--speak` | off | Print replies and say them with the macOS voice |
+| `--idle-timeout` | 60 s | End after this long without speech |
+
+- **The model acts through one tool, `act(lines)`.** Each call runs once, even if the provider reports it twice, and risky steps still ask you.
+- **A screenshot is sent only when the screen has changed,** at most once a second.
+- **When the provider reports an interruption,** waiting actions are cancelled and the spoken reply stops.
+
+**Know its limits:**
+
+- **It has not been tested against the live services.** Only its offline tests have run.
+- **It does not play the model's own audio.** Without `--text-only` or `--speak`, actions work but you get no reply.
+- **On Gemini, both options need another model.** The default is an audio model, which our code notes refuses text-only sessions. Choose one that supports text with `--model`.
+- **With `--speak`, the microphone is not sent while the macOS voice is talking.** You cannot talk over it; press Esc twice to stop the session.
+- **An open session may cost money** even when little happens. Close it when you are done.
 
 ## Latency
 
@@ -105,7 +147,7 @@ wingsuit bench --suite speed
 
 ## Limits
 
-- `listen` is not available on Linux.
+- `listen` and `live` are not available on Linux.
+- There is no wake phrase.
 - Recognition requests time out after 20 s.
-- Background speech can start a turn in `--live` mode. Use push-to-talk in shared rooms.
-- The realtime clients in [`pkg/models/realtime.blood`](../pkg/models/realtime.blood) are not connected to any command.
+- Background speech can start a turn in `--hands-free` mode. Use push-to-talk in shared rooms.

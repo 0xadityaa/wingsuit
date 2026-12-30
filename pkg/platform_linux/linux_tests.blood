@@ -118,7 +118,7 @@ priv fn exercise() needs { core.Environment } fails { core.WingsuitError } {
 
 test "Linux environment masks and dispatches through injected X11" {
     let cfg = LinuxEnvConfig { elements: [core.UIElement { id: 7u64, secure: true, frame: core.Rect.new(48.0, 48.0, 32.0, 32.0) }] }
-    provide { TestClock, FakeX11("Editor"), LinuxEnvironment(cfg) } {
+    provide { std.sys.SystemProcess, TestClock, FakeX11("Editor"), LinuxEnvironment(cfg) } {
         assert (try exercise()) is .Ok(_)
     }
 }
@@ -142,9 +142,36 @@ test "interrupt combines signal stop reset and sampled activity" {
 }
 
 test "Linux refuses keyboard input when focus moves to a vault" {
-    provide { TestClock, FakeX11("PinEntry"), LinuxEnvironment(LinuxEnvConfig {}) } {
+    provide { std.sys.SystemProcess, TestClock, FakeX11("PinEntry"), LinuxEnvironment(LinuxEnvConfig {}) } {
         let obs = core.Observation { app:"Editor" }
         assert (try core.Environment.perform(.Type("hi"), obs)) is .Err(_)
         assert (try core.Environment.perform(.Key("Control+A"), obs)) is .Err(_)
     }
+}
+
+test "X11 window listing retains geometry and escaped titles" {
+    let rows = parse_linux_windows_json("[{\"window_id\":21,\"wm_class\":\"Editor\",\"title\":\"a\\\"界\",\"frame\":{\"x\":-40,\"y\":8,\"w\":64,\"h\":32}}]")
+    assert rows.len() == 1u64 && rows[0].window_id == 21u64
+    assert rows[0].title == "a\"界" && rows[0].frame.x == -40.0
+    assert parse_linux_windows_json("[").is_empty()
+}
+
+test "X11 open validation rejects unsafe arguments before launch" {
+    assert valid_open("https://example.org/a?a=1&b=2", true)
+    assert valid_open("http://localhost", true)
+    assert valid_open("Text Editor", false)
+    for bad in ["http://", "ftp://host", "https:///path", "http://a b", "https://a\t", "https://a\u{2003}b"] {
+        assert !valid_open(bad, true)
+    }
+    for bad in ["", " ", "-help", "a\n", "a\u{007f}", "file:///tmp"] { assert !valid_open(bad, false) }
+}
+
+test "X11 resizing uses the actual rounded width for point mapping" {
+    let (img, scale) = resized_frame(image.Image { w: 17u32, h: 2000u32, pixels: Vec.filled(136000u64, 50u8) })?
+    assert img.w == 11u32 && img.h == 1280u32
+    let obs = core.Observation { image_scale: scale }
+    let (x,y) = point(.Point { x: 5.5, y: 11.0 }, obs)?
+    assert x == 8.5 && y == 17.0
+    let (wide, ratio) = resized_frame(image.Image { w: 2560u32, h: 2u32, pixels: Vec.filled(20480u64, 0u8) })?
+    assert ratio == 2.0 && wide.w == 1280u32 && wide.h == 1u32
 }

@@ -51,6 +51,11 @@ pub struct VoiceConfig {
     pub reply_started_ms: u64 = 0u64,
     pub reply_ended_ms: u64 = 0u64,
     pub echo_tail_ms: u64 = 400u64,
+    /// A reply is being spoken right now, so only "stop", "yes" and "no" are heard.
+    pub speaking_now: bool = false,
+    /// Words the speech engine should expect, from `voice_hints_from_obs`. The engine is a layer
+    /// built outside the turn, so the caller copies this into its `prompt` setting.
+    pub prompt_hint: str = "",
 }
 
 /// Loudness of one block, measured around its mean so a DC offset is not signal.

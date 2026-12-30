@@ -27,15 +27,16 @@ Against the classic loop, `wingsuit` was **4.8× faster at the median, 3.3× che
 |---|---|---|
 | MiniWoB++, 125-task BrowserGym set | **118/125 (94.4%)**, 5,141 ms median | [`miniwob.json`](bench/results/v2-blood/miniwob.json) |
 | MiniWoB++, all 130 tasks run | **120/130 (92.3%)**, 5,378 ms median, $0.1622 total¹ | [`miniwob.json`](bench/results/v2-blood/miniwob.json) |
-| Hangar on a local Chrome | `wingsuit` 11/12 at 2,465.5 ms, `replay` 11/12, `classic` 11/12 at 11,666 ms | [`hangar_local.json`](bench/results/h2h/hangar_local.json) |
+| Hangar on a local Chrome, Wave 9 | **`wingsuit` 12/12** at 2,736.5 ms, **`replay` 12/12** at 234.5 ms and $0, `classic` 11/12 at 15,982 ms | [`wave9_hangar.json`](bench/results/h2h/wave9_hangar.json) |
 | Five live public sites, passed in at least one of three runs | Haiku 5/5, GPT-6 Luna through Codex 5/5 | [`web_h2h.json`](bench/results/h2h/web_h2h.json) |
 | The same sites, counting every run | Haiku 14/15, GPT-6 Luna 11/15 | [`web_h2h.json`](bench/results/h2h/web_h2h.json) |
-| Safety regression suite | 32/32 | [`safety.json`](bench/results/v2-blood/safety.json) |
-| Offline speed suite (simulated desktop and model) | 740/740 | [`speed.json`](bench/results/v2-blood/speed.json) |
+| Wave 9 end-to-end checks in headless Chrome | 121/123; the two failures were then fixed and rechecked | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
+| Safety regression suite | 32/32 | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
+| Offline speed suite (simulated desktop and model) | 740/740 records; 37/37 cases on the final build | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
 
 ¹ As reported by the Claude CLI. Recomputing from token counts and the price table stored in the receipts gives figures about 7× higher. [Why this matters](BENCHMARKS.md#cost-figures).
 
-**Read these with care.** The Hangar and MiniWoB++ results are single runs, and we wrote Hangar, so expect noise. On Daytona, this round passed more tasks than the last one but was slower in every mode, including `replay`. The live results come from build `87f459fc`; the final build `ee6e1b0d` has only offline ones. [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
+**Read these with care.** The Hangar and MiniWoB++ results are single runs, and we wrote Hangar, so expect noise. On Daytona, this round passed more tasks than the last one but was slower in every mode, including `replay`. The Daytona, MiniWoB++ and live-site results come from the Wave 8 build `87f459fc`. The local Hangar and end-to-end results come from `ce0b4a0e`, built just before the last Wave 9 fixes. The final build, `0c16a81b`, has offline suites, unit tests and rechecks of those fixes. [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
 
 ## How it is fast
 
@@ -46,8 +47,9 @@ Against the classic loop, `wingsuit` was **4.8× faster at the median, 3.3× che
 | Acts after the reply finishes | Runs each action as soon as its line arrives |
 | Sleeps for a fixed time after acting | Continues once the screen is still |
 | Spends another turn to check the result | Checks `expect "Saved"` locally, in the same reply |
-| Asks the model again for a repeated task | Replays the recipe, and returns to the model if the screen has changed |
+| Asks the model again for a repeated task | Replays the recipe, or a [workflow](#workflows-and-recipes) with new values, at no model cost |
 | Asks the model to scroll | Runs simple commands from a local grammar |
+| Resends the whole screen | Sends only what changed, when that is shorter |
 
 The planner writes one short line per action:
 
@@ -87,18 +89,46 @@ We compared parts of Wingsuit with five open-source projects on one Apple M2 Mac
 | Median time per scroll check | **0.077 ms** | – | 13.9 ms |
 | Cold start, median⁴ | **7.2 ms** | 85.3 ms | 71.5 ms |
 | Maximum memory at start⁴ | **9.9 MiB** | 33.7 MiB | 58.2 MiB |
-| Size on disk⁵ | **9.72 MiB** | 152.6 MiB | 117.4 MiB |
+| Size on disk⁵ | **9.25 MiB** | 152.6 MiB | 117.4 MiB |
 | Shared risky probes caught⁶ | 24/24 | 24/24 | 23/24 |
 | Harmless probes flagged | 0/6 | 0/6 | 3/6 |
 | Median time per safety check | 2.3 µs | 250 µs | 0.4 µs |
 
-⁴ `--version` for Wingsuit, `--help` for the others; 20 new processes each, on a busy machine.
-⁵ A compiled binary against source checkouts. Freefall's includes its virtual environment; Opensky's has no `node_modules`.
+⁴ `--version` for Wingsuit, `--help` for the others; 20 new processes each, on a busy machine. Times and memory are from the Wave 8 build. Beside it in Wave 9, start-up was level: 10.10 ms against 10.09 ms over 80 alternating runs.
+⁵ The final Wave 9 binary against source checkouts. Freefall's includes its virtual environment; Opensky's has no `node_modules`.
 ⁶ Wingsuit was fixed against these probes after first missing three. For Opensky, we tested only its `needsReview` rule.
 
 **[See the full head-to-head](BENCHMARKS.md#head-to-head-comparison)** for engine overhead, pointing, live sites and caveats. Receipts are in [`bench/results/h2h`](bench/results/h2h).
 
 **OpenAI Skydive is not in the tables** because it has no public CLI or API. [OpenAI reports](https://openai.com/index/meet-skydive/) about 2 minutes per OSWorld 2.1 task, against 11 minutes for its earlier computer use. We have not run Wingsuit on OSWorld 2.1.
+
+### Feature and surface parity
+
+What each project offers, after Wave 9. ✅ present · 🟡 partial · ❌ none found · ND not documented · – not checked
+
+| | **Wingsuit v2** | Freefall | Opensky | Skyfall | openSkydive (ThinkFlowLab) | OpenSkydive (Approximate Labs) | OpenAI Skydive, published claims |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Point without acting | ✅ | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ |
+| Dry run | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ND |
+| Replay with no model | ✅ | ✅ | ✅ | ❌ | 🟡 | ❌ | ND |
+| Workflows with variables | ✅ | 🟡 | ✅ | ❌ | ❌ | ❌ | ND |
+| Follow-up conversation | ✅ | 🟡 | ✅ | 🟡 | ✅ | 🟡 | ✅ |
+| Live audio and screen | 🟡 ⁷ | ✅ | ✅ | ❌ | ✅ | 🟡 | ✅ |
+| Spoken replies | ✅ ⁷ | ❌ | ❌ | ✅ | ✅ | ❌ | ND |
+| MCP server | ✅ 10 tools | ✅ 9 tools | ❌ | ✅ 9 tools | ✅ 8 tools | ❌ | ND |
+| Local control API | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ND |
+| Your own safety rules | ✅ | 🟡 | ✅ | ✅ | ✅ | ❌ | ND |
+| Hash-chained audit log | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ND |
+| Redirect a task while it runs | ❌ | 🟡 | 🟡 | 🟡 | ✅ | ✅ | ✅ |
+| Native desktop app | ❌ next phase | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Windows | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| Wayland | ❌ | ❌ | ✅ | ❌ | 🟡 | ❌ | ND |
+
+⁷ macOS only, and tested offline only. `live` does not play the model's own audio.
+
+We read the other projects' source and docs but did not run them for this table, so ❌ is not proof of absence. The OpenAI column is **its published claims only**. [The full table](BENCHMARKS.md#feature-and-surface-parity) has 24 rows, the commits we read and the sources.
+
+### Design
 
 The projects also differ in design:
 
@@ -106,7 +136,7 @@ The projects also differ in design:
 |---|---|---|---|---|
 | **Wingsuit v2** | Accessibility tree or DOM as text; screenshots on demand | MIT | macOS, Linux X11, Chrome over CDP, remote browser | Recipe replay, streamed multi-action plans, model-checked safety design |
 | Classic screenshot loop | A screenshot every turn | Varies | Any | Simple and general; one model call per action |
-| [Skydive](https://openai.com/index/meet-skydive/) | Live desktop video and microphone audio | No | ChatGPT desktop app for macOS | Continuous perception; no published API or architecture |
+| [Skydive](https://openai.com/index/meet-skydive/) | Live desktop video and microphone audio | No | ChatGPT desktop app for macOS and Windows | Continuous perception; no published API or architecture |
 | [Freefall](https://github.com/walidboulanouar/freefall) | Streamed screen and voice | MIT | macOS; Windows and Linux in preview | Native app, many providers, realtime voice |
 | [Opensky](https://github.com/saadkamal/opensky) | Voice, with screenshots on demand | MIT | macOS, Windows, Linux | Local Whisper; its author reports a 266 ms voice scroll |
 | [Skyfall](https://github.com/PycKamil/skyfall) | macOS screen, read locally | MIT | macOS | Swift 6, local-first planning |
@@ -114,7 +144,7 @@ The projects also differ in design:
 | [OpenSkydive](https://github.com/approximatelabs/OpenSkydive) (Approximate Labs) | Screen, watched in a closed loop | Apache 2.0 | Linux X11; macOS experimental | Open 9B model, served from an NVIDIA GPU |
 | [Wingsuit v1](https://github.com/0xadityaa/wingsuit/tree/v1-swift) | macOS accessibility tree | MIT | macOS | Swift 6, menu-bar app, on-device speech |
 
-Choose something else if you need a finished desktop app: v2 is a command-line tool and does not include v1's menu-bar app. For purely visual work such as games or video, a system that streams frames has an advantage that Wingsuit does not match.
+Choose something else if you need a finished desktop app, Windows or Wayland. v2 is a command-line tool without v1's menu-bar app; a desktop shell over [`wingsuit daemon`](#local-daemon) is the next phase. For purely visual work such as games or video, a system that streams frames has an advantage that Wingsuit does not match.
 
 ## Quickstart
 
@@ -159,39 +189,91 @@ On macOS, press **Esc twice** to stop a run. Touching the mouse or keyboard paus
 
 ### Release build
 
-Measured on an Apple M2 Mac. Size, cold start and memory come from [`footprint.json`](bench/results/h2h/footprint.json).
+The final Wave 9 build, on an Apple M2 Mac. Receipt: [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json), key `wave9d_fixes`, unless noted.
 
 | | |
 |---|---|
-| Binary size | 9.72 MiB (10,188,997 bytes) |
-| Cold start (`--version`, 20 runs) | 7.2 ms median, 6.6 ms minimum |
-| Engine loop, no model or screen ([`speed.json`](bench/results/v2-blood/speed.json)) | `search` 0.016 ms, `click` 0.012 ms, `form-10` 0.046 ms |
-| Memory | 9.9 MiB maximum RSS, 1.67 MiB peak footprint |
-| Tests | 240/240 on macOS; 235 passed and 1 macOS-only skip on Linux x86-64, from a slightly earlier Wave 8 build |
-| Contract | 293 [golden vectors](bench/vectors/contract.json) run against the real parser, grammar, gate and MCP server |
+| Binary size | **9.25 MiB** (9,695,061 bytes), down from 9.72 MiB (10,188,997 bytes) in Wave 8 |
+| SHA-256 | `0c16a81b99edf890acb8f05ea56df54687c6fbbb7c89ef049832614c4e898538` |
+| Cold start and memory | 7.2 ms median and 9.9 MiB maximum RSS on the Wave 8 build ([`footprint.json`](bench/results/h2h/footprint.json)); level with it in a Wave 9 side-by-side run |
+| Tests | 338/338 on macOS. Linux has not been rerun since Wave 8 |
+| Contract | 384 [golden vectors](bench/vectors/contract.json) run against the real code |
 | Lint | 0 findings across 9 packages |
 | CI packages | Linux x86-64 and macOS arm64 archives with a verified `SHA256SUMS` |
+
+The binary shrank although Wave 9 added every feature below. The main change is `RoutedCliPlanner`, which lets all the command-line planners share one compiled copy of the run loop. [More on size and tokens](ARCHITECTURE.md#token-and-size-budget).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `wingsuit demo` | Simulated desktop and model, offline |
-| `wingsuit doctor [--request]` | Check permissions, keys and tools |
-| `wingsuit doctor --json` | The same as JSON; exits with 1 if something needs fixing |
-| `wingsuit doctor --save-frame FILE` | Save one picture of the screen, with password fields blacked out |
-| `wingsuit see` | Print what the agent sees |
 | `wingsuit run "task"` | Carry out a task |
-| `wingsuit listen [--live]` | Voice control on macOS: hold Right Option, or go hands-free with `--live` |
+| `wingsuit run --guide "task"` | Show you where to act, and send no input |
+| `wingsuit run --dry-run "task"` | Plan and judge the steps, and perform none |
+| `wingsuit point WHAT` | Show where a control is, by name, number or `@x,y` |
+| `wingsuit chat` | Give one task after another in the same session |
+| `wingsuit workflow …` | Save, list, show, run, export, import and delete [workflows](#workflows-and-recipes) |
+| `wingsuit recipes [list\|clear\|delete N-OR-TASK]` | Manage saved recipes |
+| `wingsuit listen [--hands-free] [--speak] [--lang CODE]` | Voice control on macOS: hold Right Option, or go hands-free |
+| `wingsuit live [--provider gemini\|openai]` | Realtime voice and screen session on macOS |
 | `wingsuit transcribe FILE.wav` | Transcribe a recording |
-| `wingsuit mcp` | Serve MCP tools over stdio |
+| `wingsuit see [--tabs]` | Print what the agent sees, or list a browser's tabs |
+| `wingsuit apps [--json]` | List open windows, or a browser's tabs with `--cdp` |
+| `wingsuit mcp` | Serve [10 MCP tools](#mcp-server) over stdio |
+| `wingsuit daemon` | Serve a [local HTTP API](#local-daemon) |
+| `wingsuit config …` | Your defaults, app tips and [safety rules](docs/safety-and-verification.md#your-own-rules) |
+| `wingsuit privacy [purge]` | Show where your data goes and what is kept, or delete it |
+| `wingsuit audit [show\|verify]` | Read the audit log or verify its hash chain |
+| `wingsuit doctor [--request] [--json]` | Check permissions, keys, tools and local model servers |
+| `wingsuit doctor --report FILE` | Write a report without keys, home folders or your user name |
+| `wingsuit doctor --save-frame FILE` | Save one picture of the screen, with password fields blacked out |
 | `wingsuit body-server` | Expose a browser to a remote Wingsuit |
 | `wingsuit bench --suite NAME` | Offline: `speed`, `safety`, `everyday`, `context-risk`, `languages`, `scroll-matrix`. In a browser: `hangar`, `miniwob`, `real` |
-| `wingsuit recipes [list\|clear]` | Manage saved recipes |
-| `wingsuit audit [show\|verify]` | Read the audit log or verify its hash chain |
 | `wingsuit daytona …` | Manage Daytona sandboxes |
+| `wingsuit demo` | Simulated desktop and model, offline |
 
-`see`, `run`, `listen`, `mcp` and `bench` accept `--cdp PORT` for a local browser or `--remote-body URL` for a remote one. Run `wingsuit --help` for every option.
+**Choose what to work on** with `--app`, `--window ID|TITLE` or `--display N` on macOS, `--cdp PORT` and `--tab ID|N` for a browser, or `--remote-body URL` for a remote one. `wingsuit --help` lists every option.
+
+### Look before you act
+
+```sh
+wingsuit point "Save contact" --cdp 9222
+wingsuit run "delete the Q3 draft" --guide --cdp 9222
+wingsuit run "delete the Q3 draft" --dry-run --cdp 9222
+```
+
+- **`point`** looks for the control locally, and asks a model only if nothing on screen has that name. On macOS it draws a box around it; elsewhere it prints the position.
+- **`--guide`** points and explains one step at a time. Any input the model tries to send is refused in code, not only in the prompt.
+- **`--dry-run`** reports `would allow`, `would confirm` or `would block` for each step, with the reason. It does not start an app (`--app` must already be running), move the pointer, save a recipe or carry out a saved one. It plans one model turn, because the screen never changes.
+
+### Workflows and recipes
+
+A successful model run is saved as a recipe, which replays without a model. A workflow is a named recipe whose values you can change:
+
+```sh
+wingsuit workflow save add-contact --from-last --var first=Priya --var email=priya@example.com
+wingsuit workflow run add-contact --var first=Grace --var email=grace@example.com --dry-run
+wingsuit workflow run add-contact --var first=Grace --var email=grace@example.com
+wingsuit workflow export add-contact contact.json
+```
+
+- **Values cannot become actions.** `{{first}}` stands for one whole value and is filled in after the step is parsed.
+- **Missing, unknown and empty variables** are refused before the first step.
+- **Imports are untrusted.** Coordinates, drags, redacted values, multi-line steps and anything that is not an action are refused, and every step still goes through the safety gate.
+- **No surprise model calls.** A workflow that no longer fits stops, unless you pass `--fallback`.
+
+### Chat
+
+`wingsuit chat` takes one task per line and tells the model how your last three went. Type `/see`, `/guide TASK`, `/dry-run TASK`, `/workflow NAME [k=v]`, `/reset`, `/stop`, `/help` or `/quit`. You cannot type while a task runs: use Esc twice on macOS, or the stop file. `/stop` reminds you how.
+
+### Add context and follow a run
+
+| Option | What it does |
+|---|---|
+| `--context FILE` | Attach a text file of up to 64 KB, marked as data and not instructions |
+| `--context-clipboard` | Attach the clipboard text, on macOS; only the first 32 KB |
+| `--app-note TIP` | Add a tip about the app, up to 5; save them with `wingsuit config note` |
+| `--events-json` | Write each event as one JSON line on standard output, for other programs |
 
 ## Models and voice engines
 
@@ -205,11 +287,11 @@ Name a model as `provider:model`, with `--model` or `WINGSUIT_MODEL`.
 | Hosted speech | Groq, OpenAI, Deepgram |
 | Local speech | whisper.cpp server, `whisper-cli` |
 
-`claude-cli:haiku` has the full v2 benchmark receipts. `codex-cli:gpt-6-luna` has only a small set of [head-to-head runs](BENCHMARKS.md#track-5-real-models-on-real-pages). Setup, defaults and privacy notes are in [docs/providers.md](docs/providers.md).
+`claude-cli:haiku` has the full v2 benchmark receipts. `codex-cli:gpt-6-luna` has only a small set of [head-to-head runs](BENCHMARKS.md#track-5-real-models-on-real-pages). `--base-url`, `OPENAI_BASE_URL` and `--api-key-env` reach other compatible servers, and `doctor` finds Ollama, LM Studio and llama.cpp on this computer. Setup, defaults and privacy notes are in [docs/providers.md](docs/providers.md).
 
 ### Voice latency
 
-In an **offline simulation**, "Scroll down" finishes 270 ms after speech ends when speech recognition takes 60 ms, 290 ms when it takes 80 ms, and 360 ms when it takes 150 ms. **The total stays under 300 ms only if recognition takes less than about 90 ms.** We have not benchmarked a live microphone or hosted speech service end to end. See [docs/voice.md](docs/voice.md).
+In an **offline simulation**, "Scroll down" finishes 270 ms after speech ends when speech recognition takes 60 ms, 290 ms when it takes 80 ms, and 360 ms when it takes 150 ms. **The total stays under 300 ms only if recognition takes less than about 90 ms.** We have not benchmarked a live microphone, hosted speech service, spoken reply or `wingsuit live` session end to end. See [docs/voice.md](docs/voice.md).
 
 ## MCP server
 
@@ -226,14 +308,39 @@ Let another agent use Wingsuit through the same safety gate, audit log and kill 
 }
 ```
 
-| Tool | What it does |
-|---|---|
-| `wingsuit_see` | Return the current screen, optionally with an image |
-| `wingsuit_act` | Run up to 40 action lines |
-| `wingsuit_run` | Carry out a whole task; needs a model |
-| `wingsuit_verify_audit` | Verify the audit log |
+| Tool | What it does | With `--read-only` |
+|---|---|:---:|
+| `wingsuit_see` | Read the screen; `find` filters the controls, `tabs` lists browser tabs, `image` adds a picture | yes |
+| `wingsuit_zoom` | Magnify a control or `@x,y`, with a coordinate grid | yes |
+| `wingsuit_point` | Highlight a control or place, with no input | yes |
+| `wingsuit_act` | Run up to 40 action lines; `mode` is `act`, `dry-run` or `guide` | – |
+| `wingsuit_run` | Carry out a whole task with a model; takes `mode`, and `wait: false` returns a run ID at once | – |
+| `wingsuit_status` | Report the latest run, or one by ID | yes |
+| `wingsuit_stop` | Stop, until the server restarts | – |
+| `wingsuit_apps` | List windows or browser tabs | yes |
+| `wingsuit_workflows` | List, show or run workflows | list and show |
+| `wingsuit_verify_audit` | Verify the audit log | yes |
 
-Nobody can approve a step over stdio, so with `--cdp`, `--remote-body` or on Linux, risky actions are declined. On the macOS desktop, approval appears on screen.
+| Option | Effect |
+|---|---|
+| `--read-only` | Offers the 7 tools that send no input |
+| `--allow-app NAME` | Sends input only to the apps you name; repeat it for more. A `--cdp` browser is called `Chromium` |
+| `--decider SPEC` | Chooses the [decision model](docs/providers.md#decision-models) |
+| `--strict-safety` | Checks steps that look safe too |
+
+In `dry-run` mode, both `wingsuit_act` and `wingsuit_run` return the verdict and reason for each step.
+
+Nobody can approve a step over stdio, so with `--cdp`, `--remote-body` or on Linux, risky actions are declined. On the macOS desktop, approval appears on screen. On Linux X11, `wingsuit_run` always waits.
+
+## Local daemon
+
+`wingsuit daemon` offers runs, live events and approvals over HTTP to programs on the same computer. **It is the foundation for the desktop app, which is not built yet.**
+
+```sh
+wingsuit daemon --cdp 9222        # listens on 127.0.0.1:7833
+```
+
+It listens on loopback only, always needs a token, and refuses any request with an `Origin` header or a foreign `Host`. The token it generates is saved with mode `0600` in `~/.wingsuit/daemon.token`. It works with the macOS desktop, `--cdp` and `--remote-body`, not with a Linux X11 desktop. [Routes and an example](ARCHITECTURE.md#local-daemon).
 
 ## Remote browsers on Daytona
 
@@ -256,22 +363,34 @@ The body-server token gives full control of that browser. Follow [docs/daytona-c
 - **Approval is checked again before acting.** If the window or target changed while you decided, the action does not run.
 - **Detected secret fields are masked** in text, pixels, logs and recipes.
 - **Actions go in a hash-chained audit log**, which `wingsuit audit verify` checks.
+- **Your own rules** can block or ask about anything. An `allow` rule only settles a step the gate was unsure about; it never waives a risky or blocked one.
+- **`--strict-safety`** also checks steps that look safe, and asks you when there is no decision model.
+- **Saved keys stay with their provider.** Wingsuit does not send one to another host, or over plain HTTP to another computer.
 
 The model checker explores an **abstract state machine** of the safety design. Separate tests exercise the real `review_action` and `run_pilot` code on specific cases. Neither proves the implementation safe for all inputs, and the gate has not been red-teamed. Read [SECURITY.md](SECURITY.md) and [docs/safety-and-verification.md](docs/safety-and-verification.md) before pointing Wingsuit at anything important.
 
-Your task and the screen contents go to the model provider you choose. Hosted speech engines receive your audio.
+Your task and the screen contents go to the model provider you choose. Hosted speech engines receive your audio, and hosted Whisper engines also receive names of controls on screen. `wingsuit privacy` shows where your own setup sends each of these.
+
+## Limits
+
+- **No desktop app yet.** It comes next, over `wingsuit daemon`.
+- **No native Windows or Wayland support.** Use a browser or a remote body there.
+- **The Linux X11 code in Wave 9 has not been compiled or run yet.** This Mac lacks the X11 headers. Linux CI builds it, but these changes have not been through CI.
+- **Tested offline only:** the macOS screen, window and display features, the microphone, spoken replies, and live Gemini and OpenAI sessions.
+- **Looking at a web page tags it.** Every read, including `point`, `--guide` and `--dry-run`, adds `data-ws-id` attributes to the elements it lists. In our checks nothing else on the page changed: no values and no input events.
+- **The toolchain is pre-alpha.** Blood v0.0.27's TLS is unaudited (`tls.Unaudited`).
 
 ## Documentation
 
 | Document | Covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Packages, execution engine, capabilities, FFI |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Packages, execution engine, daemon, token and size budget, FFI |
 | [BENCHMARKS.md](BENCHMARKS.md) | Method, results, reproduction, caveats |
 | [SECURITY.md](SECURITY.md) | Threat model, defences, known limits, reporting |
-| [docs/providers.md](docs/providers.md) | Models, decision models, speech engines |
-| [docs/voice.md](docs/voice.md) | Speculative voice pipeline and latency |
+| [docs/providers.md](docs/providers.md) | Models, custom addresses, decision models, speech engines, prices |
+| [docs/voice.md](docs/voice.md) | Voice control, spoken replies, live sessions and latency |
 | [docs/daytona-cloud.md](docs/daytona-cloud.md) | Remote browser setup |
-| [docs/safety-and-verification.md](docs/safety-and-verification.md) | Gate behaviour, model checking, tests |
+| [docs/safety-and-verification.md](docs/safety-and-verification.md) | Gate behaviour, your own rules, config, privacy, tests |
 | [`brand/`](brand) | Precision Cursor Wing logo: mark, wordmark, banner and icon |
 
 The original Swift 6 implementation is archived at the [`v1-swift`](https://github.com/0xadityaa/wingsuit/tree/v1-swift) tag. The [project page](docs/index.html), [reports](docs/reports), [series plan](docs/SERIES.md) and [`bench/RESULTS.md`](bench/RESULTS.md) in this tree also describe v1.

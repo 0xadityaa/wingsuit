@@ -284,6 +284,30 @@ pub fn resolve_named_control(query: str, obs: Observation) -> Option<UIElement> 
     .None
 }
 
+/// The one element a request to point means, by label or ID, with no model involved. Pointing presses
+/// nothing, so unlike `resolve_named_control` this also finds greyed-out controls, and a bare "7" is
+/// element 7 when nothing is labelled "7".
+pub fn find_point_target(query: str, obs: Observation) -> Option<UIElement> {
+    let wanted = query.trim()
+    if wanted.len() >= 2u64 && wanted.starts_with("\"") && wanted.ends_with("\"") { wanted = wanted[1..wanted.len() - 1u64].trim() }
+    if wanted.is_empty() { return .None }
+    let digits = if wanted.starts_with("#") { wanted[1..wanted.len()].clone() } else { wanted.clone() }
+    let id: Option<u64> = try std.num.parse_u64(digits)
+    if wanted.starts_with("#") { return match id { .Some(n) => obs.find_element(n), .None => .None } }
+    let controls: Vec<UIElement> = []
+    let others: Vec<UIElement> = []
+    for e in obs.elements {
+        if !std.text.eq_ignore_ascii_case(e.label.trim(), wanted) { continue }
+        if is_static_role(e.role) && !e.pressable { others.push(e.clone()) } else { controls.push(e.clone()) }
+    }
+    if controls.len() == 1u64 { return .Some(controls[0].clone()) }
+    if controls.len() > 1u64 { return .None }
+    if others.len() == 1u64 { return .Some(others[0].clone()) }
+    if others.len() > 1u64 { return .None }
+    if id is .Some(n) { return obs.find_element(n) }
+    resolve_named_control(wanted, obs)
+}
+
 /// Roles that show something and usually do nothing. "statictext" is what some AX trees call text.
 priv fn is_static_role(role: str) -> bool { role == "text" || role == "statictext" || role == "heading" || role == "image" }
 

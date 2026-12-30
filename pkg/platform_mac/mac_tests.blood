@@ -364,3 +364,25 @@ test "scroll verification respects window origin and stream scale" {
     }
     assert scroll_result(a,b,180.0,320.0,true)=="scrolled"
 }
+
+test "window JSON and AX retain signed display origins and truncation" {
+    let rows = parse_windows_json("[{\"app\":\"Édit\",\"bundle_id\":\"org.edit\",\"pid\":10,\"window_id\":42,\"title\":\"A\\\"B\",\"display\":1,\"x\":-900,\"y\":-60,\"w\":800,\"h\":500,\"frontmost\":true}]")
+    assert rows.len() == 1u64 && rows[0].title == "A\"B" && rows[0].frontmost
+    assert rows[0].window_id == 42i32 && rows[0].display == 1i32
+    assert parse_windows_json("[").is_empty()
+    let snap = parse_ax_json("{\"pid\":10,\"app\":\"Édit\",\"truncated\":true,\"window_frame\":{\"x\":-900,\"y\":-60,\"w\":800,\"h\":500}}")?
+    let registry = core.IdRegistry.new()
+    let reading = reading_from_ax(snap, mut registry, 0u64)
+    assert reading.observation.truncated
+    let (x,y) = target_point(.Point { x: 10.0, y: 5.0 }, reading.observation)?
+    assert x == -890.0 && y == -55.0
+    assert image_scale_for(MacEnvConfig { target_window_id:42i32 }, 2.0, reading.window_frame) == 1.0
+}
+
+test "UTF-8 captions clip at a boundary while approval keeps the complete action" {
+    let prefix = ""
+    for _ in 0..53u64 { prefix.push("界") }
+    let text = "${prefix}🪽tail"
+    assert caption_for(.ActionLine(text.clone())) == .Some("${prefix}…")
+    assert approval_caption(.Type(text), "review").contains("🪽tail")
+}

@@ -52,6 +52,8 @@ pub enum Action {
     Scroll { target: Option<Target>, dir: ScrollDir, amount: u64 },
     Drag { from: Target, to: Target },
     Zoom(Target),
+    /// Show the person a place on screen. Sends no input.
+    Point { target: Target, label: str },
     Open(str),
     Url(str),
     Wait(f64),
@@ -71,6 +73,7 @@ pub fn Action.element_id(a: Action) -> Option<u64> {
         .Select { id, .. } => .Some(id),
         .Scroll { target: .Some(.Element(id)), .. } => .Some(id),
         .Zoom(.Element(id)) => .Some(id),
+        .Point { target: .Element(id), .. } => .Some(id),
         _ => .None,
     }
 }
@@ -84,7 +87,28 @@ pub fn Action.ends_run(a: Action) -> bool {
 }
 
 pub fn Action.is_mutating(a: Action) -> bool {
-    !(a is .Wait(_) | .Look | .Zoom(_) | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Expect(_) | .Hover(_))
+    !(a is .Wait(_) | .Look | .Zoom(_) | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Expect(_) | .Hover(_) | .Point { .. })
+}
+
+/// Whether performing this moves the pointer, presses anything, or opens something. Unlike
+/// `is_mutating` this counts `hover`: it changes nothing, but it still takes over the mouse.
+pub fn Action.sends_input(a: Action) -> bool {
+    match a {
+        .Click { .. } | .Hover(_) | .Fill { .. } | .Select { .. } | .Type(_) | .Key(_) | .Menu(_) | .Scroll { .. } | .Drag { .. }
+        | .Open(_) | .Url(_) => true,
+        .Wait(_) | .Look | .Zoom(_) | .Point { .. } | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Expect(_) => false,
+    }
+}
+
+/// The place on screen this is about, if it names one. A drag is about where it starts.
+priv fn action_target(a: Action) -> Option<Target> {
+    match a {
+        .Click { target, .. } | .Hover(target) | .Zoom(target) | .Point { target, .. } => .Some(target),
+        .Drag { from, .. } => .Some(from),
+        .Scroll { target, .. } => target,
+        .Fill { id, .. } | .Select { id, .. } => .Some(.Element(id)),
+        _ => .None,
+    }
 }
 
 pub fn Action.retargeted(a: Action, new_id: u64) -> Action {
@@ -95,6 +119,7 @@ pub fn Action.retargeted(a: Action, new_id: u64) -> Action {
         .Select { option, .. } => .Select { id: new_id, option: option.clone() },
         .Scroll { target: .Some(.Element(_)), dir, amount } => .Scroll { target: .Some(.Element(new_id)), dir, amount },
         .Zoom(.Element(_)) => .Zoom(.Element(new_id)),
+        .Point { target: .Element(_), label } => .Point { target: .Element(new_id), label: label.clone() },
         other => other.clone(),
     }
 }
@@ -145,6 +170,9 @@ pub fn Action.line(a: Action) -> str {
         },
         .Drag { from, to } => "drag ${fmt_target(from)} to ${fmt_target(to)}",
         .Zoom(target) => "zoom ${fmt_target(target)}",
+        .Point { target, label } => {
+            if label.is_empty() { "point ${fmt_target(target)}" } else { "point ${fmt_target(target)} ${quote_dsl(label)}" }
+        },
         .Open(app) => "open ${quote_dsl(app)}",
         .Url(u) => "url ${quote_dsl(u)}",
         .Wait(secs) => "wait $secs",
@@ -315,6 +343,11 @@ pub fn parse_action(raw: str) -> Option<Action> {
             if args.is_empty() { return .None }
             let .Some(target) = parse_target(args[0]) else { return .None }
             .Some(.Zoom(target))
+        },
+        "point" => {
+            if args.is_empty() { return .None }
+            let .Some(target) = parse_target(args[0]) else { return .None }
+            .Some(.Point { target, label: join_args(args, 1u64) ?? "" })
         },
         "open" => join_args(args, 0u64).map { move a => Action.Open(a) },
         "url" => join_args(args, 0u64).map { move u => Action.Url(u) },

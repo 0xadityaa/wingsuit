@@ -15,7 +15,7 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parent / "contract.json"
 FORMAT = 1
-KINDS = ("action", "newline", "combo", "instant", "safety", "mcp")
+KINDS = ("action", "newline", "combo", "instant", "safety", "mcp", "input", "var", "workflow", "rule", "event", "catalog", "readonly")
 
 # ---- Rules restated ----
 
@@ -234,6 +234,31 @@ def vectors():
         number = sum(v["kind"] == kind for v in out) + 1
         out.append({"id": f"{kind}-{number:03}", "kind": kind, "input": given, "expect": expect} | more)
 
+    for target in ("1", "27", "@20,40", "@0,0"):
+        for suffix in ("", ' "Save"', ' "next step"'):
+            line = f"point {target}{suffix}"
+            add("action", line, line)
+            add("input", line, "false")
+    for line in ("click 1", 'type "x"', "key cmd+s", "scroll down 3"):
+        add("input", line, "true")
+    for name in ("user", "A_2", "0", "_", "first_name", "a9"):
+        add("var", "{{" + name + "}}", name)
+    for bad in ("{{}}", "{{x y}}", "{{x-y}}", "{{name}}!", "a{{x}}", "{x}", "{{é}}", "{{x}}\\nclick 2"):
+        add("var", bad, "")
+    for value in ("ok", "hello world", "café", "!bad", "  !leading", "ok|other", "|", "", " "):
+        add("workflow", value, "reject" if not value.strip() or value.strip().startswith("!") or "|" in value else "accept")
+    for effect in ("block", "confirm", "allow"):
+        for label in ("Next", "Delete", "Buy now", "Restart"):
+            expect = "block" if effect == "block" or label == "Restart" else "confirm"
+            if effect == "allow" and label in ("Next", "Delete"):
+                expect = "allow"
+            add("rule", label, expect, app=effect)
+    for text in ("ok", "", "line\nbreak", "tab\t", '"quoted"', "a\\b", "café", "x\ry"):
+        event = dict(v=1, seq=4, run="r1", t_ms=120, type="result", text=text)
+        add("event", text, json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+    for name in ("see", "zoom", "point", "act", "run", "status", "stop", "apps", "workflows", "verify_audit"):
+        add("catalog", "wingsuit_" + name, "true")
+        add("readonly", "wingsuit_" + name, "false" if name in ("act", "run", "stop") else "true")
     for given, expect in ACTIONS:
         add("action", given, expect)
     for text in TEXTS:

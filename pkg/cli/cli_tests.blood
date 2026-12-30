@@ -475,7 +475,9 @@ test "screen text cannot send terminal escapes or forge a line" {
 
 test "an approval shows the whole action and reason on one line" {
     let filler = "0123456789".repeat(20u64)
-    provide { std.sys.Stdio.Capture, TerminalOverlay(true) } {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.Stdio.Capture, TerminalOverlay(true, log) } {
         core.OverlaySvc.emit(.Confirm { line: "click 1 $filler\r\n  APPROVED END1", reason: "$filler\nforged END2" })
         let shown = std.sys.Stdio.CaptureControl.stderr_text()?
         assert shown.contains("click 1 $filler") && shown.contains("END1: $filler") && shown.contains("END2")
@@ -485,8 +487,10 @@ test "an approval shows the whole action and reason on one line" {
 
 test "approvals need a terminal and a clear yes" {
     let .Some(send) = core.parse_action("click 1") else { assert false; return }
+    let log = EventLog.new(false, "")
+    defer log.close()
     provide { std.sys.Stdio.Capture } {
-        provide { TerminalOverlay(true) } {
+        provide { TerminalOverlay(true, log) } {
             std.sys.Stdio.CaptureControl.set_tty(false)
             assert !core.OverlaySvc.confirm(send, "may send something")
             assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("declined")
@@ -498,7 +502,7 @@ test "approvals need a terminal and a clear yes" {
             // The end of input is a no.
             assert !core.OverlaySvc.confirm(send, "may send something")
         }
-        provide { TerminalOverlay(false) } { assert !core.OverlaySvc.confirm(send, "may send something") }
+        provide { TerminalOverlay(false, log) } { assert !core.OverlaySvc.confirm(send, "may send something") }
     }
 }
 
@@ -537,11 +541,11 @@ needs { core.SimHandle, core.OverlaySvc, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     } { handle_tool_call(name, args, core.PilotConfig { platform: .Sim }, data, mut state) }
 }
 
-test "the MCP catalog has the four tools with valid schemas" {
+test "the MCP catalog has the ten tools with valid schemas" {
     let tools = mcp_tools()?
     let names: Vec<str> = []
     for t in tools { names.push(t.name.clone()) }
-    assert names == ["wingsuit_see", "wingsuit_act", "wingsuit_run", "wingsuit_verify_audit"]
+    assert names == ["wingsuit_see", "wingsuit_zoom", "wingsuit_point", "wingsuit_act", "wingsuit_run", "wingsuit_status", "wingsuit_stop", "wingsuit_apps", "wingsuit_workflows", "wingsuit_verify_audit"]
     let _ = mcp.Catalog.new(mcp.Catalog.Spec { tools })?
 }
 
@@ -569,7 +573,9 @@ test "MCP calls look, act, run and verify on the simulated desktop" {
 test "MCP refuses what it cannot run and what nobody approved" {
     let sim = core.SimState.new()
     sim.screen = .Compose
-    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, TerminalOverlay(false), DemoDesktop(move sim) } {
+    let log = EventLog.new(false, "")
+    defer log.close()
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, TerminalOverlay(false, log), DemoDesktop(move sim) } {
         let dir = std.test.TempDir.with_prefix("ws-mcp")?
         defer std.test.TempDir.close_quiet(move dir)
         let data = DataDir { root: dir.path().clone() }

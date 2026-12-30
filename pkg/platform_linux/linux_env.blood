@@ -91,7 +91,9 @@ priv fn masked_frame(obs: core.Observation, win: ActiveWindow) -> image.Image ne
     if is_password_manager(win.wm_class, win.title, win.proc_name) {
         vision.mask_rects_rgba(mut img, [win.frame], 1.0, 0.0, 0.0)
     }
-    vision.mask_secure_elements(mut img, obs)
+    for e in obs.elements {
+        if e.secure { vision.mask_rects_rgba(mut img, [e.frame], 1.0, 0.0, 0.0) }
+    }
     img
 }
 
@@ -126,7 +128,7 @@ priv fn do_scroll(target: Option<core.Target>, dir: core.ScrollDir, amount: u64,
     "scroll unknown"
 }
 
-pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11Backend, core.ClockSvc } {
+pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11Backend, core.ClockSvc, std.sys.Process } {
     fn observe(policy: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
         let win = X11Backend.active()?
         let vault = is_password_manager(win.wm_class, win.title, win.proc_name)
@@ -137,7 +139,9 @@ pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11
             captured_at_ms: core.ClockSvc.now_ms(),
         }
         if policy != .Never {
-            let img = masked_frame(obs, win)?
+            let raw = masked_frame(obs, win)?
+            let (img, scale) = resized_frame(move raw)?
+            obs.image_scale = scale
             obs.image_width = img.w.to_u64()
             obs.image_height = img.h.to_u64()
             if som { vision.annotate_som(mut img, obs, 120u64) }
@@ -171,6 +175,8 @@ pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11
             .Type(text) => X11Backend.type_text(text),
             .Key(combo) => X11Backend.key_combo(normalize_linux_combo(combo)),
             .Scroll { target, dir, amount } => return do_scroll(target, dir, amount, obs)?,
+            .Url(url) => open_linux(url, true)?,
+            .Open(app) => open_linux(app, false)?,
             .Wait(seconds) => {
                 if seconds > 0.0 { core.ClockSvc.sleep_ms((seconds * 1000.0).to_u64()) }
                 true
@@ -214,4 +220,34 @@ pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11
         }
         .None
     }
+}
+
+priv fn resized_frame(move img: image.Image) -> (image.Image, f64) fails { core.WingsuitError } {
+    let edge = std.num.max(img.w, img.h).to_u64()
+    if edge <= 1280u64 { return (move img, 1.0) }
+    let w = std.num.max(1u64, (img.w.to_u64() * 1280u64 + edge / 2u64) / edge)
+    let h = std.num.max(1u64, (img.h.to_u64() * 1280u64 + edge / 2u64) / edge)
+    let .Ok(small) = try image.resize(img, w.to_u32(), h.to_u32()) else { fail core.WingsuitError.new("X11 resize failed") }
+    let scale = img.w.to_f64() / small.w.to_f64()
+    (small, scale)
+}
+
+priv fn valid_open(value: str, url: bool) -> bool {
+    if value.trim().is_empty() || value.starts_with("-") { return false }
+    for c in value.chars() {
+        let u: u32 = c
+        if u < 32u32 || (u >= 127u32 && u <= 159u32) || (url && std.text.is_whitespace(c)) { return false }
+    }
+    if !url { return !value.contains(":") }
+    let start = if value.starts_with("https://") { 8u64 } else if value.starts_with("http://") { 7u64 } else { return false }
+    if value.len() <= start { return false }
+    let first = value.byte(start)
+    first != 47u8 && first != 63u8 && first != 35u8
+}
+
+priv fn open_linux(value: str, url: bool) -> bool needs { std.sys.Process } fails { core.WingsuitError } {
+    if !valid_open(value, url) { fail core.WingsuitError.new("Invalid X11 open target") }
+    let cmd = std.sys.Command { program:"xdg-open", args:[value.clone()], cwd:"", timeout_ns:30000000000u64, stdout:.Null, stderr:.Null }
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result is .Some(_)
 }

@@ -9,7 +9,12 @@ Wingsuit v2 is a nine-package [Blood](https://github.com/anomalyco/blood) worksp
 - [Acting on the right control](#acting-on-the-right-control)
 - [Vision kernels](#vision-kernels)
 - [Persistent Claude planner](#persistent-claude-planner)
+- [Token and size budget](#token-and-size-budget)
 - [Voice pipeline](#voice-pipeline)
+- [Live sessions](#live-sessions)
+- [MCP server](#mcp-server)
+- [Local daemon](#local-daemon)
+- [Local files](#local-files)
 - [Platforms and FFI](#platforms-and-ffi)
 - [Contracts, diagnostics and packages](#contracts-diagnostics-and-packages)
 
@@ -19,7 +24,7 @@ Arrows point from a package to what it depends on. `cli` depends on every packag
 
 ```mermaid
 flowchart LR
-    cli["cli<br/>commands, MCP, wiring"]
+    cli["cli<br/>commands, MCP, daemon, wiring"]
     bench["bench<br/>suites, graders, Daytona"]
     mac["platform_mac<br/>AX, ScreenCaptureKit"]
     linux["platform_linux<br/>X11, XTest"]
@@ -50,18 +55,18 @@ flowchart LR
 
 | Package | Responsibility | Tests |
 |---|---|---:|
-| [`core`](pkg/core) | Action language, pilot loop, instant grammar, safety gate, recipes, audit chain | 66 |
-| [`cli`](pkg/cli) | Commands, MCP server, platform selection, diagnostics | 35 |
-| [`voice`](pkg/voice) | Speech detection, speculative turns, spoken stop, recognition engines | 33 |
-| [`platform_mac`](pkg/platform_mac) | Accessibility, capture, input and overlay on macOS | 24 |
-| [`browser`](pkg/browser) | DOM snapshots and input over CDP; remote body protocol | 23 |
-| [`models`](pkg/models) | Streaming planners and decision models | 21 |
+| [`core`](pkg/core) | Action language, pilot loop, instant grammar, safety gate, recipes, workflows, events, audit chain | 96 |
+| [`cli`](pkg/cli) | Commands, chat, live, MCP server, daemon, configuration, privacy, diagnostics | 80 |
+| [`voice`](pkg/voice) | Speech detection, speculative turns, spoken stop, echo filter, recognition engines | 40 |
+| [`platform_mac`](pkg/platform_mac) | Accessibility, capture, input, overlay and speech on macOS | 26 |
+| [`browser`](pkg/browser) | DOM snapshots, tabs and input over CDP; remote body protocol | 25 |
+| [`models`](pkg/models) | Streaming planners, realtime models, decision models, local server discovery | 30 |
 | [`vision`](pkg/vision) | Frame comparison, scroll checks, secret masking, numbered marks | 17 |
 | [`bench`](pkg/bench) | Benchmark suites, graders, Daytona commands | 14 |
-| [`platform_linux`](pkg/platform_linux) | X11 capture and input on Linux | 7 |
-| **Total** | | **240** |
+| [`platform_linux`](pkg/platform_linux) | X11 capture and input on Linux | 10 |
+| **Total** | | **338** |
 
-All 240 pass on macOS. The last Linux x86-64 run, on a slightly earlier Wave 8 build, had 235 passes and 1 macOS-only skip.
+All 338 pass on macOS. The last Linux x86-64 run was on a Wave 8 build, with 235 passes and 1 macOS-only skip; Wave 9 has not run there yet.
 
 ## Execution engine
 
@@ -87,7 +92,9 @@ flowchart LR
 
 A clean run is saved under its app and normalised task. Replay finds each control again by semantic key, then by a unique role and label, then by a clearly best fuzzy match. If no control fits, the model takes over from the current screen.
 
-Recipes never store screen coordinates, drags or steps that contain secrets. Voice turns do not use recipes.
+Recipes never store screen coordinates, drags or steps that contain secrets. Voice turns, chats and runs with attached text do not use recipes.
+
+**Workflows** ([`workflow.blood`](pkg/core/workflow.blood)) are named recipes with `{{variables}}`. A variable is always a whole `fill`, `select`, `type`, `expect` or `url` value. It is put into the parsed action, never into the line, so quotes or line breaks in a value cannot add an action. All values are checked before the first step. An imported file is parsed and written out again line by line, and refused if any step is unclear. A workflow stops when a step no longer fits, unless you pass `--fallback`.
 
 ### Tier 2: instant grammar
 
@@ -103,11 +110,32 @@ Commands such as "scroll down", common shortcuts and clicks on a named control a
 2. **Stream.** Parse each line as its newline arrives, up to 12 actions per turn by default.
 3. **Gate and act.** Review every action against the current screen, then perform it.
 4. **Settle.** Continue when the screen is still, for at most 1.5 s.
-5. **Check.** `expect "Saved"` looks for new text for up to 1 s. If it appears, the run can finish in the same reply.
+5. **Check.** `expect "Saved"` looks for new text for up to 1 s, and `expect "!Loading"` waits for text to go. If the check passes, the run can finish in the same reply.
 
-A screenshot is added for canvases, sparse trees, visual tasks and stalled runs. Only the newest one stays in the conversation, and older turns are compacted after turn 8. A run stops after 30 turns by default.
+A screenshot is added for canvases, sparse trees, visual tasks and stalled runs. A run stops after 30 turns by default. What stays in the conversation is covered under [Token and size budget](#token-and-size-budget).
 
 The pilot is in [`pkg/core/pilot.blood`](pkg/core/pilot.blood).
+
+### Modes that send no input
+
+`point`, `--guide` and `--dry-run` are fields in `PilotConfig`, checked in the one function that every step passes through. The prompt also explains them, but nothing depends on the model obeying.
+
+| Mode | Behaviour |
+|---|---|
+| Point | Finds the control by name or number, and asks a model only if that fails |
+| Guide | Allows `point`, `say` and `done`. Input is refused, and its target is highlighted instead |
+| Dry run | Runs the gate on each step and reports `allow`, `confirm` or `block`, with the reason |
+
+A dry run needs more than skipping the action. Four other paths could still have an effect:
+
+| Path | What a dry run does |
+|---|---|
+| Starting the app | Looks only at an app that is already running |
+| `hover` | Counts it as input, because it moves the real pointer |
+| Saving a recipe | Never saves one, because nothing happened |
+| Replaying a recipe | Judges each saved step against the current screen, or against its saved label if it is not there yet. It does not hand over to a model |
+
+The CLI prints one line per step. MCP returns the same verdicts from `wingsuit_act` and `wingsuit_run`.
 
 ## Services and capabilities
 
@@ -139,6 +167,8 @@ Capabilities limit Blood code, not native code. A C or Objective-C shim runs wit
 |---|---|
 | [`lexicon.blood`](pkg/core/lexicon.blood) | Word tables in 12 languages, and how they are matched: risky verbs, money, access, admin roles, network exposure, lost backups, and words that refuse or undo an action |
 | [`exfil.blood`](pkg/core/exfil.blood) | Secrets on their way out: card numbers, IBANs, keys and passwords, typed where others can read them or packed into a web address |
+
+Your own rules and the MCP `--allow-app` list are applied in the same place, after the built-in rules.
 
 - **Context counts.** A button that only agrees, such as "Continue" or "OK", is judged by the text around it and the window title.
 - **Refusals are not risks.** "Don't delete" and "Order history" name a risky word without doing it.
@@ -195,6 +225,36 @@ Before Wave 5, `claude-cli` started a new process for every turn. `ClaudeCliPlan
 
 The child process is a linear `IoChild`. A linear value must be consumed exactly once, so the compiler refuses code that forgets to close it.
 
+## Token and size budget
+
+### Tokens
+
+| Technique | What it does |
+|---|---|
+| Diffs by length | A diff is sent only when it is shorter than the whole screen |
+| Ranges | Removed elements take one line: `- [4-9, 12]` |
+| Notes once | Only new memory notes are sent. All of them are repeated after compaction |
+| Compaction in blocks | From turn 8, old turns are rewritten only every 6 turns, first at turn 14, so the cached prefix stays the same in between |
+| At most two screenshots | The first turn's and the newest one. The first goes at the first compaction |
+| No duplicate pictures | An identical screenshot becomes "(screenshot unchanged)", unless the model asked to look |
+| Three Anthropic cache breakpoints | The system prompt, the first message and the newest message |
+| 1280-pixel limit | Linux screenshots are now resized too |
+
+When a macOS or browser snapshot is cut short, its header says "more elements not shown". On Linux X11, the first turn says that there are no element IDs and which actions will not work, so the model does not waste a turn on them.
+
+In four rounds beside a Wave 8 build, input tokens fell by 10.6% and cost by 12.0% on average, which is **not statistically conclusive**. See [the comparison](BENCHMARKS.md#hangar-on-a-local-chrome-wave-9) and [what is only estimated](BENCHMARKS.md#token-use-on-the-anthropic-api).
+
+### Binary size
+
+The compiler emits a separate copy of the run loop for each combination of services it runs with. `RoutedCliPlanner`, in [`providers.blood`](pkg/cli/providers.blood), puts `claude-cli`, `codex-cli`, `opencode-cli`, `agy-cli` and "no planner" behind one layer, so they share a copy.
+
+| Build | Bytes | MiB |
+|---|---:|---:|
+| Wave 8 | 10,188,997 | 9.72 |
+| Wave 9, final | 9,695,061 | 9.25 |
+
+That is 493,936 bytes less, with every Wave 9 feature included. We attribute it mainly to the shared planner; no receipt breaks it down. To keep it that way, a new option should be a field in `RunArgs` or `PilotConfig`, not a new layer.
+
 ## Voice pipeline
 
 Silence has two deadlines, and work starts before either.
@@ -207,6 +267,72 @@ Silence has two deadlines, and work starts before either.
 
 The planner is warmed once the turn has ended. If you start talking again, the speculative work is discarded and nothing is performed. Saying "stop", "cancel" or "abort" by itself stops a run. See [docs/voice.md](docs/voice.md) for latency and its limits.
 
+With `--speak`, macOS reads each outcome aloud. `ReplyEchoState` records what was said and when, so Wingsuit does not act on its own voice.
+
+## Live sessions
+
+`wingsuit live` opens a WebSocket to Gemini Live or OpenAI Realtime and gives the model one tool, `act(lines)`. Those lines run through the same function as `wingsuit_act`, so the gate, approvals, audit log and stop key all apply.
+
+- **No action runs twice.** `RealtimeCallIds` drops a call whose ID was already seen, because OpenAI can report one twice.
+- **Screenshots are sent only when the screen changes,** at most once a second.
+- **An interruption cancels** any calls still waiting.
+- **Silence ends the session** after 60 s, or `--idle-timeout`.
+
+It has been tested offline only. See [docs/voice.md](docs/voice.md#live-sessions) for its limits.
+
+## MCP server
+
+`wingsuit mcp` serves 10 tools over stdio, or 7 with `--read-only`. The [README](README.md#mcp-server) lists them.
+
+One task reads requests while the main thread owns the screen and the planner. `wingsuit_status` and `wingsuit_stop` are therefore answered during a run, and `wait: false` returns a run ID at once. X11 is not safe to use from two threads, so on a Linux desktop calls run one at a time. A stop lasts until the server restarts, so a client cannot undo yours.
+
+## Local daemon
+
+`wingsuit daemon` runs the same engine behind HTTP, server-sent events and an approvals endpoint. **It is the foundation for the desktop app, which comes next.** It has no interface of its own.
+
+| Route | What it does |
+|---|---|
+| `GET /v1/health` | Version, and whether a run is active |
+| `POST /v1/runs` | Start `{"task": "…", "mode": "act"}`; `mode` can also be `guide` or `dry-run`. Returns 202 and a run ID, or 409 if one is active |
+| `GET /v1/runs/ID` | State, turns, actions and outcome |
+| `POST /v1/runs/ID/stop` | Stop it |
+| `GET /v1/events` | Events as they happen; `Last-Event-ID` resumes from the last 256 |
+| `POST /v1/approvals/ID` | Answer an `approval.needed` event with `{"allow": true}` or `false`, once. No answer in 60 s means no |
+
+```sh
+wingsuit daemon --cdp 9222
+
+# In another terminal:
+TOKEN="$(cat ~/.wingsuit/daemon.token)"
+curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"task": "delete the Q3 draft", "mode": "dry-run"}' http://127.0.0.1:7833/v1/runs
+curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7833/v1/events
+```
+
+| Protection | Behaviour |
+|---|---|
+| Address | `127.0.0.1` only. No option changes that |
+| Token | Always required, as a bearer token or `X-Wingsuit-Token`. A generated one is saved with mode `0600` in `~/.wingsuit/daemon.token`; `--token` sets your own |
+| `Origin` header | Refused with 403, so a web page cannot call it |
+| `Host` header | Must be `localhost`, `127.0.0.1` or `[::1]`, which stops DNS rebinding |
+| `POST` | Needs `application/json` and a length; at most 1 MiB |
+| Streams | At most two at a time, so control requests always get through |
+
+Any program that can read the token can use the daemon, including its approvals. It does not run on a Linux X11 desktop; use `--cdp` or `--remote-body` there.
+
+## Local files
+
+Everything is in `~/.wingsuit`, a folder that only you can open (mode `0700`).
+
+| File | Holds |
+|---|---|
+| `config.json` | Defaults, app tips and safety rules; never a key |
+| `recipes.json`, `workflows.json` | Saved steps |
+| `audit.jsonl` | The hash-chained action log |
+| `daemon.token` | The daemon's last generated token |
+| `prices.json` | Your own [token prices](docs/providers.md#token-prices), if you add them |
+| `stop` | Create it to stop a run |
+
 ## Platforms and FFI
 
 One source tree builds for both systems. Each platform package has a Blood interface over a small native shim, and a stub stands in where the native libraries are missing.
@@ -215,23 +341,26 @@ One source tree builds for both systems. Each platform package has a Blood inter
 |---|---|---|---|
 | Screen as text | Accessibility tree | No | DOM snapshot |
 | Screenshots | ScreenCaptureKit | X11 | CDP |
-| Input | Accessibility, then CGEvent | XTest | CDP |
+| Choosing a target | `--app`, `--window`, `--display` | The front window | `--tab` |
+| Input | Accessibility, then CGEvent | XTest; `open` and `url` through `xdg-open` | CDP |
 | Settling | Screen stream | Frame comparison | Page state |
 | Stop | Esc twice, or a file | `SIGUSR1`, or a file | A file |
 
 - On macOS, `ws_mac_*` functions come from an Objective-C shim. Linux links a C stub instead.
 - On Linux, `ws_linux_*` functions come from a C shim. The same file compiles without X11 on macOS.
 - `cli` detects the host when it starts and provides the matching layer.
+- The real X11 code compiles only where the X11 headers are installed. A Mac checks the stub, and Linux CI checks the rest. The Wave 9 changes to it have not been through CI yet.
+- There is no native Windows or Wayland body.
 
 **Remote bodies** split a run in two. `wingsuit body-server` sits next to the browser and performs actions; the controller keeps the planner, gate, approvals and audit log. See [docs/daytona-cloud.md](docs/daytona-cloud.md).
 
-`pkg/models/realtime.blood` contains WebSocket clients for realtime models. It is a library only, and no command uses it yet.
-
 ## Contracts, diagnostics and packages
 
-**Golden vectors.** [`contract.json`](bench/vectors/contract.json) holds 293 inputs and expected answers for the action language, line breaks, key combinations, instant grammar, gate and MCP server. [`contract_tests.blood`](pkg/cli/contract_tests.blood) runs each against the real code. The answers are written in [`generate_vectors.py`](bench/vectors/generate_vectors.py), never copied from what the program printed, and CI fails if the two files disagree.
+**Golden vectors.** [`contract.json`](bench/vectors/contract.json) holds 384 inputs and expected answers for the action language, line breaks, key combinations, instant grammar, gate, safety rules, workflows, events and MCP server. [`contract_tests.blood`](pkg/cli/contract_tests.blood) runs each against the real code. The answers are written in [`generate_vectors.py`](bench/vectors/generate_vectors.py), never copied from what the program printed, and CI fails if the two files disagree.
 
-**Diagnostics.** `wingsuit doctor --json` prints `{healthy, checks}` for other programs and exits with 1 when something needs fixing. It says which keys are set, never their values. `--save-frame FILE` saves one picture with detected password fields blacked out, and sends no input.
+**Diagnostics.** `wingsuit doctor --json` prints `{healthy, checks}` for other programs and exits with 1 when something needs fixing. It says which keys are set, never their values. `--save-frame FILE` saves one picture with detected password fields blacked out, and sends no input. `--report FILE` writes the JSON without key values, your user name or home folders. `doctor` also looks for Ollama, LM Studio and llama.cpp on this computer, and lists their models.
+
+**Events.** `--events-json`, on `run`, `point` and `workflow run`, writes one JSON object per line from `run.started` to `run.finished`. Each has a version, sequence number, run ID and time. Text for people moves to standard error.
 
 **Release packages.** CI builds, tests and packs the Linux x86-64 and macOS arm64 binaries. A final job verifies each archive against the checksum its own platform wrote, then publishes both with one `SHA256SUMS` file as a workflow artifact.
 

@@ -34,6 +34,12 @@ pub struct MacOverlayConfig {
 pub layer MacOverlay(cfg: MacOverlayConfig): core.OverlaySvc needs { MacShim } {
     fn emit(event: core.PilotEvent) {
         if !cfg.visible { return }
+        if event is .Pointed { x, y, w, h, label } {
+            if (try c_text(label)) is .Ok(text) {
+                MacShim.overlay_show()
+                MacShim.overlay_spotlight(x, y, w, h, text, 1600i32)
+            }
+        }
         if caption_for(event) is .Some(text) { show_caption(text) }
     }
     fn confirm(action: core.Action, reason: str) -> bool {
@@ -66,7 +72,7 @@ priv fn show_caption(text: str) needs { MacShim } {
 pub fn caption_for(event: core.PilotEvent) -> Option<str> {
     match event {
         .Turn(_) => .Some("thinking…"),
-        .ActionLine(line) => .Some(core.clip_text(one_line(line), 90u64)),
+        .ActionLine(line) => .Some(core.clip_text(one_line(line), 160u64)),
         .Note(text) => .Some(core.clip_text(one_line(text), 90u64)),
         .Said(text) => .Some(core.clip_text(one_line(text), 120u64)),
         .Blocked { reason, .. } => .Some("blocked: ${core.clip_text(one_line(reason), 90u64)}"),

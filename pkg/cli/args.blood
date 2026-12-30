@@ -14,6 +14,12 @@ pub struct BodyArgs {
     /// Bearer credential for a proxy in front of the remote body.
     pub remote_header: str = "",
     pub linux: bool = false,
+    /// macOS window, by the number `wingsuit apps` shows or by its title.
+    pub window: str = "",
+    /// Index of a macOS display; 0 is the main one.
+    pub display: Option<i32> = .None,
+    /// Browser tab, by its ID or its 1-based place in `wingsuit see --tabs`.
+    pub tab: str = "",
 }
 
 /// Whether the body is this computer's own desktop.
@@ -28,6 +34,8 @@ pub struct SeeArgs {
     pub image_path: str = "",
     pub som: bool = false,
     pub out_image: str = "",
+    /// List the browser's tabs and read none of them.
+    pub tabs: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -43,7 +51,25 @@ pub struct RunArgs {
     pub max_turns: Option<u64> = .None,
     pub use_recipe: bool = true,
     pub trace_path: str = "",
+    /// Show the person where to act instead of acting.
+    pub guide: bool = false,
+    /// Judge every step and perform none.
+    pub dry_run: bool = false,
+    pub strict_safety: bool = false,
+    pub base_url: str = "",
+    /// Name of the environment variable that holds the key for `base_url`.
+    pub api_key_env: str = "",
+    /// Write every event to standard output as one JSON line.
+    pub events_json: bool = false,
+    pub app_notes: Vec<str> = [],
+    pub context_path: str = "",
+    pub context_clipboard: bool = false,
+    /// `wingsuit point`: what to find on screen before a model is asked.
+    pub point: str = "",
 }
+
+/// Whether the run only looks, so it must not open an app or move a window.
+pub fn RunArgs.only_looks(args: RunArgs) -> bool { args.guide || args.dry_run }
 
 @derive(std.Eq, std.Show)
 pub struct AsrArgs {
@@ -52,6 +78,8 @@ pub struct AsrArgs {
     pub url: str = "",
     /// Hosted model name, or a ggml file for `whisper-cli`.
     pub model: str = "",
+    /// Language spoken, such as `en`; `auto` lets the engine detect it, empty keeps its default.
+    pub lang: str = "",
 }
 
 @derive(std.Eq, std.Show)
@@ -62,6 +90,10 @@ pub struct ListenArgs {
     pub asr: AsrArgs = AsrArgs {},
     /// Keep the microphone open and let silence end each command.
     pub hands_free: bool = false,
+    /// `--live`, the old name of `--hands-free`, was used.
+    pub old_live_name: bool = false,
+    /// Say each outcome aloud.
+    pub speak: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -79,12 +111,69 @@ pub struct DoctorArgs {
     pub json: bool = false,
     /// Save one masked picture of the screen here; empty takes none.
     pub save_frame: str = "",
+    /// Write the JSON report here without keys, the home folder or the user name.
+    pub report: str = "",
 }
 
 @derive(std.Eq, std.Show)
 pub struct McpArgs {
+    pub command: str = "mcp",
+    pub read_only: bool = false,
+    pub allowed: Vec<str> = [],
+    pub decider: str = "",
+    pub strict: bool = false,
+    pub base_url: str = "",
+    pub key_env: str = "",
+    pub port: u16 = 7833u16,
+    pub token: str = "",
+    pub provider: str = "gemini",
+    pub text_only: bool = false,
+    pub speak: bool = false,
+    pub idle: u64 = 60u64,
     pub body: BodyArgs = BodyArgs {},
     pub model: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub enum ConfigCommand {
+    List,
+    Get(str),
+    Set { key: str, value: str },
+    Reset,
+    Note { app: str, tip: str },
+    ClearNotes(str),
+    ListRules,
+    AddRule(core.SafetyRule),
+    ClearRules,
+}
+
+@derive(std.Eq, std.Show)
+pub enum WorkflowCommand {
+    /// An empty `recipe` is the one saved last.
+    Save { name: str, recipe: str, vars: Vec<(str, str)> },
+    List,
+    Show(str),
+    /// `fallback` lets a model finish when a step no longer fits.
+    Run { name: str, vars: Vec<(str, str)>, fallback: bool, run: RunArgs },
+    Export { name: str, path: str },
+    Import(str),
+    Delete(str),
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct AppsArgs {
+    pub json: bool = false,
+    /// List this browser's tabs instead of the desktop's windows.
+    pub cdp_port: Option<u16> = .None,
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct PrivacyArgs {
+    pub purge: bool = false,
+    pub recipes: bool = false,
+    pub audit: bool = false,
+    pub workflows: bool = false,
+    pub yes: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -95,11 +184,21 @@ pub enum Invocation {
     Doctor(DoctorArgs),
     See(SeeArgs),
     Run(RunArgs),
+    /// `RunArgs.point` holds what to point at.
+    Point(RunArgs),
+    /// Holds no task: each line the person types is one.
+    Chat(RunArgs),
     Listen(ListenArgs),
     BodyServer(ServeArgs),
     Bench(bench.BenchOptions),
     ListRecipes,
     ClearRecipes,
+    /// By its number in the list or by its task.
+    DeleteRecipe(str),
+    Workflow(WorkflowCommand),
+    Config(ConfigCommand),
+    Apps(AppsArgs),
+    Privacy(PrivacyArgs),
     ShowAudit,
     VerifyAudit,
     Transcribe { path: str, asr: AsrArgs },
@@ -112,7 +211,12 @@ priv struct Options {
     values: Map<str, str> = Map.new(),
     switches: Map<str, bool> = Map.new(),
     operands: Vec<str> = [],
+    /// Values of the options that may be given more than once.
+    repeated: Vec<(str, str)> = [],
 }
+
+/// Options that may be given more than once.
+const REPEATABLE: [str; 3] = ["--app-note", "--var", "--allow-app"]
 
 priv fn usage_error(message: str) -> core.WingsuitError {
     core.WingsuitError.new("$message (see `wingsuit --help`)")
@@ -162,7 +266,7 @@ priv fn scan(command: str, args: [str], valued: [str], switches: [str]) -> Optio
             },
         }
         if value.trim().is_empty() { fail usage_error("$name needs a value") }
-        out.values.insert(name, value)
+        if is_one_of(name, REPEATABLE) { out.repeated.push((name, value)) } else { out.values.insert(name, value) }
     }
     out
 }
@@ -183,6 +287,59 @@ priv fn port_of(o: Options, name: str) -> Option<u16> fails { core.WingsuitError
     let .Some(n) = count_of(o, name)? else { return .None }
     if n > 65_535u64 { fail usage_error("$name needs a port from 1 to 65535, not $n") }
     .Some(n.to_u16())
+}
+
+/// Every value of an option in `REPEATABLE`.
+priv fn all_of(o: Options, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for given in o.repeated { if given.0 == name { out.push(given.1.clone()) } }
+    out
+}
+
+/// `--var name=value` options, in order.
+priv fn vars_of(o: Options) -> Vec<(str, str)> fails { core.WingsuitError } {
+    let out: Vec<(str, str)> = []
+    for raw in all_of(o, "--var") { out.push(parse_var(raw, out)?) }
+    out
+}
+
+/// `name=value`, refusing a name already in `known`.
+priv fn parse_var(raw: str, known: [(str, str)]) -> (str, str) fails { core.WingsuitError } {
+    let .Ok(eq) = try raw.find("=") else { fail usage_error("give a variable as name=value, not \"$raw\"") }
+    let name = raw[0u64..eq].trim()
+    if core.parse_template_var("{{$name}}") is .None { fail usage_error("\"$name\" is not a variable name; use letters, digits and _") }
+    for (other, _) in known { if other == name { fail usage_error("the variable $name was given twice") } }
+    (name, raw[eq + 1u64..raw.len()].clone())
+}
+
+priv fn display_of(o: Options) -> Option<i32> fails { core.WingsuitError } {
+    let .Some(raw) = o.values.get_view("--display") else { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(raw)
+    let n = parsed ?? 64u64
+    if n >= 64u64 { fail usage_error("--display needs a display number, where 0 is the main one, not \"$raw\"") }
+    .Some(n.to_i32())
+}
+
+/// The name of an environment variable. A key pasted here is refused without repeating it.
+priv fn env_name_of(o: Options, name: str) -> str fails { core.WingsuitError } {
+    let value = text_of(o, name)
+    if value.is_empty() { return value }
+    if core.parse_template_var("{{$value}}") is .None || credential_in(value) {
+        fail usage_error("$name needs the name of an environment variable, not the key itself")
+    }
+    value
+}
+
+/// A language code, safe to put into a web address.
+pub fn check_lang(raw: str) -> str fails { core.WingsuitError } {
+    let lang = std.text.ascii_lower_str(raw.trim())
+    let fits = lang.len() <= 16u64
+    for i in 0u64..lang.len() {
+        let b = lang.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { fits = false }
+    }
+    if !fits { fail usage_error("a language is a code such as en, de or auto") }
+    lang
 }
 
 priv fn list_of(o: Options, name: str) -> Vec<str> {
@@ -222,7 +379,7 @@ const REMOTE_OPTIONS: [str; 3] = ["--remote-body", "--remote-token", "--remote-h
 
 /// `own` plus the options that choose a body.
 priv fn with_body_options(own: [str]) -> Vec<str> {
-    let out: Vec<str> = ["--app", "--cdp"]
+    let out: Vec<str> = ["--app", "--cdp", "--window", "--display", "--tab"]
     for name in REMOTE_OPTIONS { out.push(name.clone()) }
     for name in own { out.push(name.clone()) }
     out
@@ -237,11 +394,18 @@ priv fn body_of(o: Options) -> BodyArgs fails { core.WingsuitError } {
         remote_token: text_of(o, "--remote-token"),
         remote_header: bearer_value(text_of(o, "--remote-header")),
         linux: is_on(o, "--linux"),
+        window: text_of(o, "--window").trim(),
+        display: display_of(o)?,
+        tab: text_of(o, "--tab").trim(),
     }
     let remote = !body.remote_url.is_empty()
     if remote && body.cdp_port is .Some(_) { fail usage_error("choose one of --cdp and --remote-body") }
     if !remote && (!body.remote_token.is_empty() || !body.remote_header.is_empty()) {
         fail usage_error("--remote-token and --remote-header need --remote-body")
+    }
+    if !body.tab.is_empty() && body.cdp_port is .None { fail usage_error("--tab needs --cdp") }
+    if !body.is_desktop() && (!body.window.is_empty() || body.display is .Some(_)) {
+        fail usage_error("--window and --display work on this computer; for a browser use --tab")
     }
     if !body.is_desktop() && (body.linux || body.background || !body.app.is_empty()) {
         fail usage_error("--app, --background and --linux work on this computer, not with --cdp or --remote-body")
@@ -255,7 +419,7 @@ priv fn asr_of(o: Options) -> AsrArgs fails { core.WingsuitError } {
     if !engine.is_empty() && !is_one_of(engine, ["groq", "openai", "deepgram", "whisper-cpp", "whisper-cli"]) {
         fail usage_error("--asr must be groq, openai, deepgram, whisper-cpp or whisper-cli, not \"$engine\"")
     }
-    AsrArgs { engine, url: web_url(o, "--asr-url")?, model: text_of(o, "--asr-model") }
+    AsrArgs { engine, url: web_url(o, "--asr-url")?, model: text_of(o, "--asr-model"), lang: check_lang(text_of(o, "--lang"))? }
 }
 
 priv fn image_policy_of(o: Options) -> Option<core.ImagePolicy> fails { core.WingsuitError } {
@@ -269,31 +433,54 @@ priv fn image_policy_of(o: Options) -> Option<core.ImagePolicy> fails { core.Win
 }
 
 priv fn parse_see(args: [str]) -> SeeArgs fails { core.WingsuitError } {
-    let o = scan("see", args, with_body_options(["--image", "--out-image"]), ["--som"])?
+    let o = scan("see", args, with_body_options(["--image", "--out-image"]), ["--som", "--tabs"])?
     no_operands("see", o)?
     let see = SeeArgs {
         body: body_of(o)?,
         image_path: text_of(o, "--image"),
         som: is_on(o, "--som"),
         out_image: text_of(o, "--out-image"),
+        tabs: is_on(o, "--tabs"),
     }
+    if see.tabs && (!see.image_path.is_empty() || see.som || !see.out_image.is_empty() || !see.body.tab.is_empty()) {
+        fail usage_error("--tabs only lists the tabs, so it takes no option but --cdp")
+    }
+    if see.tabs && see.body != (BodyArgs { cdp_port: see.body.cdp_port }) { fail usage_error("--tabs lists a browser's tabs; choose the browser with --cdp") }
     if !see.image_path.is_empty() && see.body != (BodyArgs {}) {
         fail usage_error("--image reads a file, so it cannot be combined with an app or browser")
     }
     see
 }
 
-priv fn parse_run(args: [str]) -> RunArgs fails { core.WingsuitError } {
-    let valued = with_body_options(["--model", "--decider", "--image", "--batch", "--max-turns", "--trace"])
-    let o = scan("run", args, valued, ["--background", "--linux", "--no-recipe", "--som"])?
-    if o.operands.is_empty() { fail usage_error("`run` needs a task, e.g. wingsuit run \"open my inbox\"") }
-    if o.operands.len() > 1u64 { fail usage_error("put the whole task in quotes; \"${o.operands[1]}\" was read as a second one") }
-    if o.operands[0].trim().is_empty() { fail usage_error("the task is empty") }
+/// Options that choose and reach a model.
+const MODEL_OPTIONS: [str; 4] = ["--model", "--decider", "--base-url", "--api-key-env"]
+/// Options with a value that change how a run goes.
+const RUN_OPTIONS: [str; 6] = ["--image", "--batch", "--max-turns", "--trace", "--app-note", "--context"]
+const RUN_SWITCHES: [str; 9] = [
+    "--background", "--linux", "--no-recipe", "--som", "--guide", "--dry-run", "--strict-safety", "--events-json", "--context-clipboard",
+]
+
+/// The options of `command`, which acts like `run`, and any of its own.
+priv fn scan_run(command: str, args: [str], own: [str], own_switches: [str]) -> Options fails { core.WingsuitError } {
+    let valued = with_body_options(own)
+    for name in MODEL_OPTIONS { valued.push(name.clone()) }
+    for name in RUN_OPTIONS { valued.push(name.clone()) }
+    let switches = RUN_SWITCHES.to_vec()
+    for name in own_switches { switches.push(name.clone()) }
+    scan(command, args, valued, switches)?
+}
+
+/// What `run` options mean for `task`.
+priv fn run_of(o: Options, task: str) -> RunArgs fails { core.WingsuitError } {
     let som_default: core.ImagePolicy = if is_on(o, "--som") { .Always } else { .Auto }
     let image = image_policy_of(o)? ?? som_default
     if is_on(o, "--som") && image == .Never { fail usage_error("--som marks screenshots, so it cannot be used with --image never") }
+    if is_on(o, "--guide") && is_on(o, "--dry-run") { fail usage_error("choose one of --guide and --dry-run") }
+    let notes: Vec<str> = []
+    for raw in all_of(o, "--app-note") { notes.push(check_note(raw)?) }
+    if notes.len() > MAX_NOTES_PER_APP { fail usage_error("--app-note can be given at most $MAX_NOTES_PER_APP times") }
     RunArgs {
-        task: o.operands[0].trim().clone(),
+        task: task.trim(),
         body: body_of(o)?,
         model: text_of(o, "--model"),
         decider: text_of(o, "--decider"),
@@ -302,19 +489,174 @@ priv fn parse_run(args: [str]) -> RunArgs fails { core.WingsuitError } {
         max_turns: count_of(o, "--max-turns")?,
         use_recipe: !is_on(o, "--no-recipe"),
         trace_path: text_of(o, "--trace"),
+        guide: is_on(o, "--guide"),
+        dry_run: is_on(o, "--dry-run"),
+        strict_safety: is_on(o, "--strict-safety"),
+        base_url: web_url(o, "--base-url")?,
+        api_key_env: env_name_of(o, "--api-key-env")?,
+        events_json: is_on(o, "--events-json"),
+        app_notes: notes,
+        context_path: text_of(o, "--context"),
+        context_clipboard: is_on(o, "--context-clipboard"),
     }
 }
 
+priv fn parse_run(args: [str]) -> RunArgs fails { core.WingsuitError } {
+    let o = scan_run("run", args, [], [])?
+    if o.operands.is_empty() { fail usage_error("`run` needs a task, e.g. wingsuit run \"open my inbox\"") }
+    if o.operands.len() > 1u64 { fail usage_error("put the whole task in quotes; \"${o.operands[1]}\" was read as a second one") }
+    if o.operands[0].trim().is_empty() { fail usage_error("the task is empty") }
+    run_of(o, o.operands[0])?
+}
+
+/// Pointing is a guided run of one turn, for when nothing on screen has that name.
+priv fn parse_point(args: [str]) -> RunArgs fails { core.WingsuitError } {
+    let valued = with_body_options(["--image"])
+    for name in MODEL_OPTIONS { valued.push(name.clone()) }
+    let o = scan("point", args, valued, ["--linux", "--events-json"])?
+    if o.operands.len() != 1u64 || o.operands[0].trim().is_empty() {
+        fail usage_error("`point` needs one thing to find: a name in quotes, an element number or @x,y")
+    }
+    let query = o.operands[0].trim()
+    RunArgs { point: query.clone(), guide: true, use_recipe: false, max_turns: .Some(1u64), ..run_of(o, "Show me where this is: $query")? }
+}
+
+priv fn parse_chat(args: [str]) -> RunArgs fails { core.WingsuitError } {
+    let o = scan_run("chat", args, [], [])?
+    no_operands("chat", o)?
+    for name in ["--guide", "--dry-run"] {
+        if is_on(o, name) { fail usage_error("in a chat, type /${name[2u64..name.len()]} instead of giving $name") }
+    }
+    for name in ["--events-json", "--no-recipe"] { if is_on(o, name) { fail usage_error("`chat` does not take $name") } }
+    if o.values.contains("--trace") { fail usage_error("`chat` does not take --trace") }
+    run_of(o, "")?
+}
+
+/// The operands after a subcommand, `count` of them; `form` shows how to write it.
+priv fn operands_after(o: Options, count: u64, form: str) -> Vec<str> fails { core.WingsuitError } {
+    if o.operands.len() != count { fail usage_error("write: wingsuit $form") }
+    for word in o.operands { if word.trim().is_empty() { fail usage_error("write: wingsuit $form") } }
+    o.operands.clone()
+}
+
+priv fn parse_config(args: [str]) -> ConfigCommand fails { core.WingsuitError } {
+    if args.is_empty() { return .List }
+    let rest = args[1u64..args.len()]
+    match args[0] {
+        "list" => {
+            no_operands("config list", scan("config list", rest, [], [])?)?
+            .List
+        },
+        "get" => .Get(operands_after(scan("config get", rest, [], [])?, 1u64, "config get KEY")?[0].clone()),
+        "set" => {
+            // An empty value is allowed: it unsets the key.
+            let o = scan("config set", rest, [], [])?
+            if o.operands.len() != 2u64 { fail usage_error("write: wingsuit config set KEY VALUE") }
+            .Set { key: o.operands[0].clone(), value: o.operands[1].clone() }
+        },
+        "reset" => {
+            no_operands("config reset", scan("config reset", rest, [], [])?)?
+            .Reset
+        },
+        "note" => {
+            let o = scan("config note", rest, [], ["--clear"])?
+            if is_on(o, "--clear") { return .ClearNotes(operands_after(o, 1u64, "config note APP --clear")?[0].trim()) }
+            let words = operands_after(o, 2u64, "config note APP \"TIP\"")?
+            .Note { app: words[0].trim(), tip: words[1].trim() }
+        },
+        "rules" => {
+            let o = scan("config rules", rest, ["--app", "--action", "--label", "--effect"], [])?
+            let verb = if o.operands.is_empty() { "list" } else { o.operands[0].clone() }
+            if o.operands.len() > 1u64 || !is_one_of(verb, ["list", "add", "clear"]) { fail usage_error("`config rules` takes one of: list, add, clear") }
+            if verb != "add" && !o.values.is_empty() { fail usage_error("only `config rules add` takes options") }
+            match verb {
+                "add" => .AddRule(check_rule(core.SafetyRule {
+                    app: text_of(o, "--app").trim(), action: std.text.ascii_lower_str(text_of(o, "--action").trim()),
+                    label: text_of(o, "--label").trim(), effect: std.text.ascii_lower_str(text_of(o, "--effect").trim()),
+                })?),
+                "clear" => .ClearRules,
+                _ => .ListRules,
+            }
+        },
+        _ => fail usage_error("`config` takes one of: list, get, set, reset, note, rules"),
+    }
+}
+
+priv fn parse_workflow(args: [str]) -> WorkflowCommand fails { core.WingsuitError } {
+    if args.is_empty() { return .List }
+    let rest = args[1u64..args.len()]
+    match args[0] {
+        "list" => {
+            no_operands("workflow list", scan("workflow list", rest, [], [])?)?
+            .List
+        },
+        "save" => {
+            let o = scan("workflow save", rest, ["--from-recipe", "--var"], ["--from-last"])?
+            let form = "workflow save NAME --from-last | --from-recipe TASK [--var name=value]"
+            let name = operands_after(o, 1u64, form)?[0].trim()
+            if is_on(o, "--from-last") == o.values.contains("--from-recipe") { fail usage_error("write: wingsuit $form") }
+            .Save { name, recipe: text_of(o, "--from-recipe"), vars: vars_of(o)? }
+        },
+        "show" => .Show(operands_after(scan("workflow show", rest, [], [])?, 1u64, "workflow show NAME")?[0].trim()),
+        "run" => {
+            let o = scan_run("workflow run", rest, ["--var"], ["--fallback"])?
+            let name = operands_after(o, 1u64, "workflow run NAME [--var name=value]")?[0].trim()
+            if is_on(o, "--guide") { fail usage_error("a workflow acts by itself, so it cannot be a guide; use --dry-run to check it") }
+            let run = run_of(o, name)?
+            if !is_on(o, "--fallback") {
+                for option in ["--model", "--base-url", "--api-key-env"] {
+                    if o.values.contains(option) { fail usage_error("a workflow uses no model, so $option needs --fallback") }
+                }
+            }
+            .Run { name, vars: vars_of(o)?, fallback: is_on(o, "--fallback"), run }
+        },
+        "export" => {
+            let words = operands_after(scan("workflow export", rest, [], [])?, 2u64, "workflow export NAME FILE")?
+            .Export { name: words[0].trim(), path: words[1].clone() }
+        },
+        "import" => .Import(operands_after(scan("workflow import", rest, [], [])?, 1u64, "workflow import FILE")?[0].clone()),
+        "delete" => .Delete(operands_after(scan("workflow delete", rest, [], [])?, 1u64, "workflow delete NAME")?[0].trim()),
+        _ => fail usage_error("`workflow` takes one of: list, save, show, run, export, import, delete"),
+    }
+}
+
+priv fn parse_recipes(args: [str]) -> Invocation fails { core.WingsuitError } {
+    let o = scan("recipes", args, [], [])?
+    let verb = if o.operands.is_empty() { "list" } else { o.operands[0].clone() }
+    if verb == "delete" { return .DeleteRecipe(operands_after(o, 2u64, "recipes delete NUMBER-OR-TASK")?[1].trim()) }
+    if o.operands.len() > 1u64 || !is_one_of(verb, ["list", "clear"]) { fail usage_error("`recipes` takes one of: list, clear, delete") }
+    if verb == "clear" { .ClearRecipes } else { .ListRecipes }
+}
+
+priv fn parse_privacy(args: [str]) -> PrivacyArgs fails { core.WingsuitError } {
+    let o = scan("privacy", args, [], ["--recipes", "--audit", "--workflows", "--all", "--yes"])?
+    let purge = !o.operands.is_empty()
+    if o.operands.len() > 1u64 || (purge && o.operands[0] != "purge") { fail usage_error("`privacy` takes nothing, or purge") }
+    let all = is_on(o, "--all")
+    let out = PrivacyArgs {
+        purge,
+        recipes: all || is_on(o, "--recipes"),
+        audit: all || is_on(o, "--audit"),
+        workflows: all || is_on(o, "--workflows"),
+        yes: is_on(o, "--yes"),
+    }
+    if !purge && out != (PrivacyArgs {}) { fail usage_error("to delete anything, write: wingsuit privacy purge") }
+    if purge && !out.recipes && !out.audit && !out.workflows { fail usage_error("say what to purge: --recipes, --audit, --workflows or --all") }
+    out
+}
+
 priv fn parse_listen(args: [str]) -> ListenArgs fails { core.WingsuitError } {
-    let valued = with_body_options(["--model", "--decider", "--asr", "--asr-url", "--asr-model"])
-    let o = scan("listen", args, valued, ["--live"])?
+    let valued = with_body_options(["--model", "--decider", "--asr", "--asr-url", "--asr-model", "--lang"])
+    let o = scan("listen", args, valued, ["--hands-free", "--live", "--speak", "--background"])?
     no_operands("listen", o)?
     ListenArgs {
         body: body_of(o)?,
         model: text_of(o, "--model"),
         decider: text_of(o, "--decider"),
         asr: asr_of(o)?,
-        hands_free: is_on(o, "--live"),
+        hands_free: is_on(o, "--hands-free") || is_on(o, "--live"),
+        old_live_name: is_on(o, "--live"),
+        speak: is_on(o, "--speak"),
     }
 }
 
@@ -344,7 +686,8 @@ priv fn parse_bench(args: [str]) -> bench.BenchOptions fails { core.WingsuitErro
         verbose: is_on(o, "--verbose"),
     }
     if body.cdp_port is .Some(port) { opts.cdp_port = port }
-    if o.values.contains("--prices") { opts.prices_path = text_of(o, "--prices") }
+    // Empty lets `bench.choose_prices` pick the table.
+    opts.prices_path = text_of(o, "--prices")
     opts
 }
 
@@ -387,12 +730,17 @@ pub fn parse_args(args: [str]) -> Invocation fails { core.WingsuitError } {
             .Demo
         },
         "doctor" => {
-            let o = scan("doctor", rest, ["--save-frame"], ["--request", "--json"])?
+            let o = scan("doctor", rest, ["--save-frame", "--report"], ["--request", "--json"])?
             no_operands("doctor", o)?
-            .Doctor(DoctorArgs { request: is_on(o, "--request"), json: is_on(o, "--json"), save_frame: text_of(o, "--save-frame") })
+            .Doctor(DoctorArgs {
+                request: is_on(o, "--request"), json: is_on(o, "--json"),
+                save_frame: text_of(o, "--save-frame"), report: text_of(o, "--report"),
+            })
         },
         "see" => .See(parse_see(rest)?),
         "run" => .Run(parse_run(rest)?),
+        "point" => .Point(parse_point(rest)?),
+        "chat" => .Chat(parse_chat(rest)?),
         "listen" => .Listen(parse_listen(rest)?),
         "body-server" => {
             let o = scan("body-server", rest, ["--port", "--token", "--cdp-port"], [])?
@@ -404,17 +752,48 @@ pub fn parse_args(args: [str]) -> Invocation fails { core.WingsuitError } {
             })
         },
         "bench" => .Bench(parse_bench(rest)?),
-        "recipes" => if parse_word("recipes", rest, ["list", "clear"])? == "clear" { .ClearRecipes } else { .ListRecipes },
+        "recipes" => parse_recipes(rest)?,
+        "workflow" => .Workflow(parse_workflow(rest)?),
+        "config" => .Config(parse_config(rest)?),
+        "privacy" => .Privacy(parse_privacy(rest)?),
+        "apps" => {
+            let o = scan("apps", rest, ["--cdp"], ["--json"])?
+            no_operands("apps", o)?
+            .Apps(AppsArgs { json: is_on(o, "--json"), cdp_port: port_of(o, "--cdp")? })
+        },
         "audit" => if parse_word("audit", rest, ["show", "verify"])? == "verify" { .VerifyAudit } else { .ShowAudit },
         "transcribe" => {
-            let o = scan("transcribe", rest, ["--asr", "--asr-url", "--asr-model"], [])?
+            let o = scan("transcribe", rest, ["--asr", "--asr-url", "--asr-model", "--lang"], [])?
             if o.operands.len() != 1u64 { fail usage_error("`transcribe` needs one WAV file") }
             .Transcribe { path: o.operands[0].clone(), asr: asr_of(o)? }
         },
-        "mcp" => {
-            let o = scan("mcp", rest, with_body_options(["--model"]), [])?
-            no_operands("mcp", o)?
-            .Mcp(McpArgs { body: body_of(o)?, model: text_of(o, "--model") })
+        "mcp" | "daemon" | "live" => {
+            let values = with_body_options(["--model", "--decider"])
+            let flags: Vec<str> = ["--background", "--strict-safety", "--linux"]
+            if command == "live" {
+                values.push("--provider")
+                values.push("--idle-timeout")
+                flags.push("--text-only")
+                flags.push("--speak")
+            } else {
+                values.push("--base-url")
+                values.push("--api-key-env")
+                if command == "daemon" { values.push("--port"); values.push("--token") }
+                else { flags.push("--read-only"); values.push("--allow-app") }
+            }
+            let o = scan(command, rest, values, flags)?
+            no_operands(command, o)?
+            let provider = o.values.get_cloned("--provider") ?? "gemini"
+            if provider != "gemini" && provider != "openai" { fail usage_error("--provider must be gemini or openai") }
+            let idle = count_of(o, "--idle-timeout")? ?? 60u64
+            if idle == 0u64 || idle > 18446744073709551u64 { fail usage_error("invalid idle timeout") }
+            .Mcp(McpArgs {
+                command: command.clone(), body: body_of(o)?, model: text_of(o, "--model"), provider, idle,
+                decider: text_of(o, "--decider"), strict: is_on(o, "--strict-safety"), allowed: all_of(o, "--allow-app"),
+                read_only: is_on(o, "--read-only"), base_url: web_url(o, "--base-url")?, key_env: env_name_of(o, "--api-key-env")?,
+                port: port_of(o, "--port")? ?? 7833u16, token: text_of(o, "--token").trim(),
+                text_only: is_on(o, "--text-only"), speak: is_on(o, "--speak"),
+            })
         },
         other => fail usage_error("unknown command \"$other\""),
     }
@@ -427,46 +806,85 @@ pub fn help_text() -> str {
     wingsuit <command>
 
       demo                     Simulated desktop: no permissions, keys or network needed
-      doctor                   What is set up on this computer
+      doctor                   What is set up on this computer, and which model servers run on it
           --request            open the macOS permission prompts
           --json               print {healthy, checks}; exits with 1 when something needs fixing
           --save-frame FILE    save one picture as a JPEG, password fields blacked out; sends no input
+          --report FILE        write the JSON without keys, your home folder or your user name
       see                      Print what the agent perceives
           --image FILE         read a picture instead of the screen
           --som                number the controls in the saved picture
           --out-image FILE     save the picture as a JPEG
+          --tabs               list the browser's tabs instead (--cdp, or port 9222)
+      apps                     List open windows, or a browser's tabs with --cdp
+          --json               print them as JSON
+      point WHAT               Show where a control is: its name, its number or @x,y. Sends no input,
+                               and asks a model only when nothing on screen has that name
       run "task"               Carry out a task
           --app NAME           work on this app, starting it if needed
           --background         leave your keyboard, pointer and focus alone (needs --app)
           --linux              require the Linux X11 desktop
+          --guide              show you where to act, one step at a time, and send no input
+          --dry-run            plan and judge the steps, and perform none
+          --strict-safety      check the steps that look safe too, or ask you when there is no
+                               safety model
           --model SPEC         provider:model, e.g. claude-cli:haiku (or WINGSUIT_MODEL)
+          --base-url URL       address of the model's API (or OPENAI_BASE_URL for openai)
+          --api-key-env VAR    variable that holds the key for that address
           --decider SPEC       safety model: gemini:NAME, jev:NAME, openai:NAME, heuristic, none
+          --app-note TIP       a tip about the app for the model; up to 5
+          --context FILE       attach a text file of up to 64 KB as data
+          --context-clipboard  attach the text on the clipboard (macOS)
           --image MODE         auto, never or always
           --som                send a numbered screenshot every turn
           --batch N            most actions per model reply
           --max-turns N        give up after N model replies
           --no-recipe          ignore saved recipes and do not save one
+          --events-json        write every event to standard output as a JSON line
           --trace FILE         write timings as JSON lines
+      chat                     Give one task after another; type /help there. Takes the run options
       listen                   Hold Right Option, say a task, release (macOS)
-          --live               hands-free: keep listening, and act when you pause
+          --hands-free         keep listening, and act when you pause
+          --speak              say each outcome aloud
+          --lang CODE          language you speak, e.g. en, or auto
           --asr ENGINE         groq, openai, deepgram, whisper-cpp or whisper-cli
           --asr-url URL        address of the speech server
           --asr-model NAME     speech model, or the ggml file for whisper-cli
-          also --model, --decider and --app
-      transcribe FILE.wav      Turn a recording into text; takes the --asr options
+          also --model, --decider, --app and --background
+      transcribe FILE.wav      Turn a recording into text; takes --lang and the --asr options
+      workflow                 Saved steps with variables, which replay with no model
+          save NAME --from-last | --from-recipe TASK [--var name=value]
+          list | show NAME | delete NAME | export NAME FILE | import FILE
+          run NAME [--var name=value]    takes the run options, such as --dry-run
+              --fallback       let the model finish when a step no longer fits
+      recipes [list|clear]     Saved tasks that replay with no model
+          delete N-OR-TASK     delete one, by its number or its task
+      config                   Your defaults, in ~/.wingsuit/config.json; options and variables win
+          list | get KEY | set KEY VALUE | reset
+                               keys: model, decider, base_url, lang, strict_safety
+          note APP TIP         keep a tip about an app for the model; note APP --clear forgets them
+          rules [add|clear]    your safety rules: add --effect block|confirm|allow
+                               with --app, --action or --label
+      privacy                  Where your text, pictures and voice are sent, and what is kept here
+          purge --recipes|--audit|--workflows|--all [--yes]
+      audit [show|verify]      The action log, or check that nobody edited it
+      mcp                      Serve MCP over stdio [--read-only] [--allow-app NAME ...]
+      daemon                   Local authenticated HTTP API [--port 7833] [--token TOKEN]
+      live                     Realtime [--provider gemini|openai] [--text-only] [--speak]
+                               [--idle-timeout 60] [--model NAME]
       body-server              Let another computer drive the browser on this one
           --port N --token TOK --cdp-port N
       bench --suite NAME       offline: speed, safety, everyday, context-risk, languages, scroll-matrix;
                                in a browser: hangar, miniwob, real
           --models A,B --modes A,B --tasks A,B --runs N --fixture-url URL
           --dataset-dir DIR --prices FILE --out FILE --verbose
-      recipes [list|clear]     Saved tasks that replay with no model
-      audit [show|verify]      The action log, or check that nobody edited it
-      mcp                      Serve these abilities to an MCP client over stdio
       daytona ARGS             Manage cloud sandboxes for benchmarks
 
-    see, run, listen, mcp and bench can use another body:
+    see, point, run, chat, listen, live, daemon, mcp and workflow run can choose what to work on:
+          --window ID|TITLE    one window, as `wingsuit apps` lists it (macOS)
+          --display N          a display; 0 is the main one (macOS)
           --cdp PORT           a Chromium started with --remote-debugging-port
+          --tab ID|N           one tab of that browser, as `see --tabs` lists it
           --remote-body URL    a `wingsuit body-server`
           --remote-token TOK   its token
           --remote-header TOK  bearer token for a proxy in front of it

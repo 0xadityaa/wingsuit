@@ -1,0 +1,184 @@
+namespace cli
+
+test "speech keys stay on the provider HTTPS host or loopback" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY","g"), ("OPENAI_API_KEY","o"), ("DEEPGRAM_API_KEY","d")])?) } {
+        for (engine, host) in [("groq", "api.groq.com"), ("openai", "api.openai.com"), ("deepgram", "api.deepgram.com")] {
+            for url in ["http://$host", "https://$host.evil.test", "http://192.168.1.42", "https://other.test"] {
+                assert (try resolve_asr(AsrArgs { engine: engine.clone(), url: url.clone() })) is .Err(_)
+            }
+            for url in ["https://$host/path", "http://127.0.0.1:8080/v1", "http://localhost:8080"] {
+                assert (try resolve_asr(AsrArgs { engine: engine.clone(), url: url.clone() })) is .Ok(_)
+            }
+        }
+    }
+}
+
+test "server flags are scoped and repeated apps retained" {
+    let .Mcp(args) = parsed(["mcp", "--read-only", "--allow-app", "Mail", "--allow-app", "Notes", "--strict-safety", "--decider", "none"])? else { assert false; return }
+    assert args.allowed == ["Mail", "Notes"] && args.read_only && args.strict
+    let .Mcp(daemon) = parsed(["daemon"])? else { assert false; return }
+    assert daemon.port == 7833u16 && daemon.token.is_empty()
+    let .Mcp(live) = parsed(["live", "--provider", "openai", "--text-only", "--speak"])? else { assert false; return }
+    assert live.text_only && live.speak && live.idle == 60u64
+    assert !refusal(["daemon", "--token="]).is_empty()
+    assert !refusal(["live", "--idle-timeout", "0"]).is_empty()
+    assert !refusal(["mcp", "--token", "bad"]).is_empty()
+}
+
+test "daemon rejects non-loopback hosts and compares complete credentials" {
+    for h in ["localhost", "LOCALHOST:7833", "127.0.0.1:1", "[::1]", "[::1]:65535"] { assert valid_host(h) }
+    for h in ["", "localhost:", "localhost:123.evil", "[::1]:-1", "localhost:65536", "127.0.0.1.evil", "0.0.0.0", "evil.com"] { assert !valid_host(h) }
+    assert const_time_eq("abcd", "abcd")
+    assert !const_time_eq("", "abcd") && !const_time_eq("abce", "abcd") && !const_time_eq("abc", "abcd")
+}
+
+priv fn post(mut t: McpRunTracker, path: str, body: str) -> str {
+    let (status, _) = daemon_route(mut t, "POST", path, body, 10u64)
+    status
+}
+
+test "daemon serializes runs, resolves approvals once and latches human stop" {
+    let t = McpRunTracker {}
+    let valid = r#"{"task":"test","mode":"dry-run"}"#
+    assert post(mut t, "/v1/runs", "{}") == "400 Bad Request"
+    assert post(mut t, "/v1/runs", valid) == "202 Accepted"
+    assert post(mut t, "/v1/runs", valid) == "409 Conflict"
+    assert post(mut t, "/v1/approvals/a1", "{}") == "404 Not Found"
+    t.approval = "a1"
+    assert post(mut t, "/v1/approvals/a1", "{}") == "400 Bad Request"
+    assert post(mut t, "/v1/approvals/a1", r#"{"allow":false}"#) == "200 OK"
+    assert post(mut t, "/v1/approvals/a1", r#"{"allow":true}"#) == "409 Conflict"
+    assert t.decision == .Some(false)
+    assert post(mut t, "/v1/runs/r1/stop", "{}") == "200 OK" && t.status.stopped
+    t.status.state = "stopped"
+    t.status.human_stopped = true
+    assert post(mut t, "/v1/runs", valid) == "409 Conflict"
+}
+
+test "read only MCP still points and filters but refuses all forms of input" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-readonly")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState { read_only: true }
+        let seen = call("wingsuit_see", r#"{"find":"NeW MeSsaGE"}"#, data, mut state)
+        assert result_text(seen).contains("New Message")
+        assert !is_error(call("wingsuit_point", r#"{"target":"1"}"#, data, mut state))
+        assert !is_error(call("wingsuit_point", r#"{"target":"@4,5"}"#, data, mut state))
+        assert is_error(call("wingsuit_stop", "{}", data, mut state))
+        assert is_error(call("wingsuit_workflows", r#"{"action":"run","name":"x"}"#, data, mut state))
+        assert !is_error(call("wingsuit_workflows", r#"{"action":"list"}"#, data, mut state))
+        assert is_error(call("wingsuit_run", r#"{"task":"test"}"#, data, mut state))
+        assert is_error(call("wingsuit_act", r#"{"actions":"click 1"}"#, data, mut state))
+    }
+}
+
+test "live session accepts each call only once and cancels outstanding calls" {
+    let s = LiveState {}
+    let event = models.RealtimeEvent.ToolCall { id: "x", name: "act", args_json: r#"{"lines":"click 1"}"# }
+    handle_live_events(mut s, [.Ready, .InputTranscript("click"), .InputTranscript(" it"), event.clone(), event.clone()], 5u64, 60u64)
+    assert s.ready && s.transcript == "click it" && s.pending.len() == 1u64
+    provide { DemoDesktop(core.SimState.new()), core.SimEnv, core.SimClock, core.NoDecider, core.NullAudit, core.NeverInterrupt, core.NullOverlay } {
+        let reply = live_result(.OpenAI, s.pending[0], s.transcript, core.PilotConfig { platform: .Sim })
+        assert reply.contains("function_call_output") && reply.contains("Subject")
+    }
+    handle_live_events(mut s, [.Interrupted, event.clone()], 10u64, 60u64)
+    assert s.pending.is_empty() && s.interrupted
+    handle_live_events(mut s, [event.clone()], 64u64, 60u64)
+    assert !s.closed && s.pending.is_empty()
+    handle_live_events(mut s, [], 65u64, 60u64)
+    assert s.closed
+}
+
+test "live frame gate suppresses unchanged pixels and small noise" {
+    let pixels = Vec.filled(4096u64, 0u8)
+    let changed = pixels.clone()
+    assert live_changed([], pixels, 32u64, 32u64)
+    assert !live_changed(pixels, changed, 32u64, 32u64)
+    changed[0] = 1u8
+    assert !live_changed(pixels, changed, 32u64, 32u64)
+    assert live_changed(pixels, Vec.filled(4096u64, 255u8), 32u64, 32u64)
+}
+
+test "nonblocking MCP returns an id, rejects overlap and never resets human stop" {
+    let cell = std.sync.Shared.new_mutex(McpRunTracker {})
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { std.sys.Clock.Fixed } {
+        let raw = r#"{"task":"test","wait":false}"#
+        assert (try submit_call(cell, "wingsuit_run", raw, false, true)) is .Err(_)
+        let accepted = submit_call(cell, "wingsuit_run", raw, false, false)?
+        assert result_text(accepted).contains("r1")
+        assert is_error(submit_call(cell, "wingsuit_run", raw, false, false)?)
+        assert result_text(submit_call(cell, "wingsuit_status", "{}", false, false)?).contains("running")
+        let _ = submit_call(cell, "wingsuit_stop", "{}", false, false)?
+        assert result_text(submit_call(cell, "wingsuit_status", "{}", false, false)?).contains("\"stopped\":true")
+        provide { std.sys.SystemFs, StopfileInterrupt("/dev/null") } {
+            core.InterruptSvc.stop()
+            provide { TrackedInterrupt(cell, true) } {
+                assert core.InterruptSvc.is_stopped()
+                core.InterruptSvc.reset()
+                assert core.InterruptSvc.is_stopped()
+            }
+            assert core.InterruptSvc.is_stopped()
+        }
+        assert result_text(submit_call(cell, "wingsuit_status", "{}", false, false)?).contains("\"human_stopped\":true")
+    }
+}
+
+test "daemon approvals expire without input and events retain only recent frames" {
+    let cell = std.sync.Shared.new_mutex(McpRunTracker {})
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { DemoDesktop(core.SimState.new()), core.SimClock, core.NeverInterrupt, core.NullOverlay, std.sys.Clock.Fixed } {
+        provide { DaemonOverlay(cell, true) } {
+            assert !core.OverlaySvc.confirm(.Type("draft"), "check")
+        }
+        assert core.ClockSvc.now_ms() >= 60000u64
+    }
+    let (expired, first, count) = std.sync.Shared.with_mutex(cell) { t =>
+        let expired = t.decision == .Some(false) && t.events[0].1.contains("approval.needed")
+        for i in 0..300u64 { record_event(mut t, "$i") }
+        (expired, t.events[0].0, t.events.len())
+    }
+    assert expired && first == 46u64 && count == 256u64
+}
+
+test "MCP point scripts and dry runs leave the simulated inbox untouched" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-point-script")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState {}
+        let point = call("wingsuit_act", r#"{"actions":"point 1"}"#, data, mut state)
+        assert !is_error(point)
+        let _ = call("wingsuit_act", r#"{"actions":"click 1","mode":"dry-run"}"#, data, mut state)
+        assert result_text(call("wingsuit_see", "{}", data, mut state)).contains("New Message")
+    }
+}
+
+priv layer PreviewDesktop: core.Environment needs { core.SimHandle } {
+    fn observe(image: core.ImagePolicy, _som: bool) -> core.Observation fails { core.WingsuitError } {
+        let obs = core.SimHandle.observe(image)
+        obs.elements[1].label = "Delete Q3 draft"
+        obs
+    }
+    fn perform(_action: core.Action, _obs: core.Observation) -> str fails { core.WingsuitError } { assert false; "" }
+    fn settle(timeout_ms: u64, _quick: bool) -> core.SettleResult { core.SimHandle.settle(timeout_ms) }
+    fn meaning(_action: core.Action) -> Option<str> { .None }
+    fn zoom(_target: core.Target, _obs: core.Observation) -> Option<Vec<u8>> { .None }
+}
+
+test "MCP act and run return safe and risky dry-run verdicts" {
+    provide { std.sys.Env.Empty, std.sys.SystemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()), PreviewDesktop, core.SimClock, FixedPlanner("click 1\nclick 2\ndone"), core.NoDecider, core.NeverInterrupt, core.NullAudit } {
+        let dir = std.test.TempDir.with_prefix("ws-preview")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState {}
+        for (name, args) in [("wingsuit_act", r#"{"actions":"click 1\nclick 2","mode":"dry-run"}"#), ("wingsuit_run", r#"{"task":"inspect","mode":"dry-run"}"#)] {
+            let reply = handle_tool_call(name, args, core.PilotConfig { platform: .Sim }, data, mut state)
+            assert !is_error(reply)
+            let text = result_text(reply)
+            assert text.contains("click 1 -> would allow")
+            assert text.contains("click 2 -> would confirm: \"Delete Q3 draft\" may delete something")
+        }
+    }
+}

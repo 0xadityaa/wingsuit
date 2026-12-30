@@ -1,0 +1,121 @@
+/// Offline tests for spoken replies, echo filtering, and screen vocabulary. Nothing is played aloud.
+namespace voice
+
+test "silent TTS never speaks" {
+    provide { SilentTts } {
+        TtsSvc.speak("Done.")
+        assert !TtsSvc.is_speaking()
+        TtsSvc.stop()
+        assert !TtsSvc.is_speaking()
+    }
+}
+
+test "only stop, yes and no are heard over a playing reply" {
+    let echo = ReplyEchoState {}
+    assert !filter_spoken_input("open Safari", 10u64, echo)
+    echo.begin("Done, I opened Safari.", 1000u64)
+    assert echo == ReplyEchoState { last_reply: "Done, I opened Safari.", started_ms: 1000u64, ended_ms: 1000u64, speaking: true }
+    for word in ["stop", "Stop.", "um, stop!", "YES", "Yes.", "no", "No!"] { assert !filter_spoken_input(word, 1500u64, echo) }
+    for other in ["opened Safari", "open Mail", "yes please", "stop the music", "cancel", "know", "um", "", "[BLANK_AUDIO]"] {
+        assert filter_spoken_input(other, 1500u64, echo)
+    }
+}
+
+test "after a reply its own words are ignored for a short time" {
+    let echo = ReplyEchoState {}
+    echo.begin("Done, I opened Safari.", 1000u64)
+    echo.end(3000u64)
+    assert !echo.speaking && echo.started_ms == 1000u64 && echo.ended_ms == 3000u64
+    // A second `end` does not move the window.
+    echo.end(9000u64)
+    assert echo.ended_ms == 3000u64
+
+    assert filter_spoken_input("opened Safari", 3400u64, echo)
+    assert filter_spoken_input("Done, I opened Safari", 2000u64, echo)
+    assert !filter_spoken_input("opened Safari", 3401u64, echo)
+    assert !filter_spoken_input("opened Safari", 999u64, echo)
+    assert !filter_spoken_input("open Mail", 3100u64, echo)
+    assert !filter_spoken_input("stop", 3100u64, echo)
+
+    echo.begin("Sent.", 5000u64)
+    assert echo.speaking && echo.last_reply == "Sent." && echo.started_ms == 5000u64
+}
+
+priv fn turn_hearing(cfg: VoiceConfig, text: str) -> VoiceOutcome needs { std.tasks.Tasks } fails { core.WingsuitError } {
+    simulate_voice_turn(cfg, [.Quiet(400u64), .Speech(700u64), .Quiet(1500u64)], text, 60u64)?.outcome
+}
+
+test "a voice turn drops everything but barge-in words while a reply plays" {
+    provide { std.tasks.PoolTasks } {
+        for speculative in [true, false] {
+            let cfg = VoiceConfig { speaking_now: true, speculative }
+            assert turn_hearing(cfg, "scroll down")? is .NoSpeech
+            assert turn_hearing(cfg, "yes")? is .Ran(_)
+            assert turn_hearing(VoiceConfig { speculative }, "scroll down")? is .Ran(_)
+        }
+        // The words end at 2100 ms, inside the reply's echo window.
+        let after = VoiceConfig { last_reply: "I can scroll down for you", reply_started_ms: 500u64, reply_ended_ms: 2000u64 }
+        assert turn_hearing(after, "scroll down")? is .NoSpeech
+        assert turn_hearing(VoiceConfig { reply_ended_ms: 1000u64, ..after }, "scroll down")? is .Ran(_)
+    }
+}
+
+test "screen hints name controls and never anything secret" {
+    let obs = core.Observation {
+        app: "Mail",
+        elements: [
+            core.UIElement { role: "button", label: "New Message" },
+            core.UIElement { role: "textfield", label: "Subject", value: .Some("private-value") },
+            core.UIElement { role: "textfield", label: "hunter-secure", secure: true },
+            core.UIElement { role: "textfield", label: "hunter-type", input_type: .Some("Password") },
+            core.UIElement { role: "AXSecureTextField", label: "hunter-role" },
+            core.UIElement { role: "passwordfield", label: "hunter-role-2" },
+            core.UIElement { role: "textfield", label: "Password" },
+            core.UIElement { role: "text", label: "Your balance is 10" },
+            core.UIElement { role: "cell", label: "Dana: see you at 6" },
+            core.UIElement { role: "button", label: "new message" },
+            core.UIElement { role: "link", label: "Drafts" },
+        ],
+    }
+    let hint = voice_hints_from_obs(obs)
+    assert hint == "Mail, New Message, Subject, Drafts"
+    assert voice_hints_from_obs(core.Observation {}) == ""
+    // The hint reaches the engine through its own setting.
+    let cfg = WhisperHttpConfig { prompt: VoiceConfig { prompt_hint: hint.clone() }.prompt_hint, ..WhisperHttpConfig.groq("k") }
+    assert std.text.from_utf8_lossy(build_whisper_form(cfg, []).view_of()).contains("name=\"prompt\"\r\n\r\n$hint\r\n")
+}
+
+test "language and prompt reach every speech engine that takes them" {
+    let cfg = WhisperHttpConfig { language: "de", prompt: "Mail, Entwürfe", ..WhisperHttpConfig.whisper_cpp("http://127.0.0.1:8080") }
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, WhisperHttpAsr(move cfg) } {
+        http.ClientStubCtrl.on_post("/inference", 200u16, "{\"text\":\"hallo\"}")
+        assert Asr.transcribe([0.0f32])?.text == "hallo"
+        let .Bytes { data } = http.ClientStubCtrl.requests()[0].body else { assert false; return }
+        let form = std.text.from_utf8_lossy(data.view_of())
+        assert form.contains("name=\"language\"\r\n\r\nde\r\n")
+        assert form.contains("name=\"prompt\"\r\n\r\nMail, Entwürfe\r\n")
+    }
+    let bare = std.text.from_utf8_lossy(build_whisper_form(WhisperHttpConfig.groq("k"), []).view_of())
+    assert !bare.contains("name=\"language\"") && !bare.contains("name=\"prompt\"")
+
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, DeepgramAsr(DeepgramConfig { api_key: "k", language: "multi" }) } {
+        http.ClientStubCtrl.on_post("/v1/listen", 200u16, "{\"results\":{\"channels\":[]}}")
+        let _ = Asr.transcribe([0.0f32])?
+        assert http.ClientStubCtrl.requests()[0].url.ends_with("&language=multi")
+    }
+
+    let cli = WhisperCliConfig { model_path: "m.bin", language: "" }
+    assert cli.args("/a.wav") == ["--model", "m.bin", "--language", "auto", "--no-timestamps", "--no-prints", "--file", "/a.wav"]
+    let hinted = WhisperCliConfig { language: "fr", prompt: "Mail, Drafts", ..cli }
+    assert hinted.args("/a.wav") == ["--model", "m.bin", "--language", "fr", "--no-timestamps", "--no-prints", "--file", "/a.wav", "--prompt", "Mail, Drafts"]
+}
+
+@target(os: "macos")
+test "whisper-cli is run with the configured language and prompt" {
+    // `echo` stands in for whisper-cli, so the transcript is the argument list.
+    let cfg = WhisperCliConfig { model_path: "tiny.bin", program: "echo", language: "fr", prompt: "Mail, Drafts" }
+    provide { std.sys.Host, WhisperCliAsr(move cfg) } {
+        let heard = Asr.transcribe([0.0f32])?.text
+        assert heard.contains("--language fr ") && heard.ends_with("speech.wav --prompt Mail, Drafts")
+    }
+}

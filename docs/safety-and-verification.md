@@ -3,8 +3,11 @@
 What happens before Wingsuit acts, how to stop it, and what our checks do and do not prove. For the threat model and reporting, see [SECURITY.md](../SECURITY.md).
 
 - [Before each action](#before-each-action)
+- [Preview first](#preview-first)
+- [Your own rules](#your-own-rules)
 - [Approving a step](#approving-a-step)
 - [Stopping a run](#stopping-a-run)
+- [Privacy and stored data](#privacy-and-stored-data)
 - [What is verified](#what-is-verified)
 - [Check it yourself](#check-it-yourself)
 
@@ -45,7 +48,52 @@ An element can keep its place and change its meaning: "Beta" becomes "Pay". Wing
 
 ### Every route is the same
 
-Recipes, instant commands, voice and MCP follow the same path. A saved recipe asks again every time it replays a risky step. With no decision model, a few low-risk unsure actions, such as Return on a web page, run without asking.
+Recipes, workflows, instant commands, chat, voice, live sessions, MCP and the daemon follow the same path. A saved recipe asks again every time it replays a risky step. With no decision model, a few low-risk unsure actions, such as Return on a web page, run without asking.
+
+## Preview first
+
+| Command | Sends input? | What you get |
+|---|---|---|
+| `wingsuit point "Save"` | Never | Where the control is |
+| `wingsuit run "…" --guide` | Never | Where to act, one step at a time |
+| `wingsuit run "…" --dry-run` | Never | Each planned step, with the gate's verdict and reason |
+| `wingsuit workflow run NAME --dry-run` | Never | The same for saved steps |
+
+```text
+click 4 -> would confirm: "Delete Q3 draft" may delete something
+```
+
+A dry run does not start an app, move the pointer, save a recipe or carry out one. MCP clients get the same verdicts. **It is a preview, not a promise:** it plans one turn against the current screen, and a real run may go differently.
+
+**Reading a page still tags it.** Wingsuit adds `data-ws-id` attributes to the elements it lists in a browser, in these modes too. In our checks no value changed and no input event fired.
+
+## Your own rules
+
+```sh
+wingsuit config rules add --effect block --label "Publish"
+wingsuit config rules add --effect confirm --app Mail
+wingsuit config rules add --effect allow --app Notes --action click --label "Done"
+wingsuit config rules
+```
+
+| Effect | What it can do |
+|---|---|
+| `block` | Refuse any matching step |
+| `confirm` | Ask about any matching step |
+| `allow` | Let through a step the gate was only **unsure** about |
+
+- **`allow` cannot weaken the gate.** A step it finds risky still asks, and a blocked one stays blocked.
+- **`allow` matches the exact label.** Allowing "Delete" does not allow "Delete all". The other two match any label that contains the words.
+- **`block` beats `confirm`, which beats `allow`.**
+- **A rule needs** at least one of `--app`, `--action` and `--label`.
+
+### Stricter runs
+
+`--strict-safety`, or `wingsuit config set strict_safety true`, also checks steps that look safe. The decision model judges them; without one, Wingsuit asks you about each step that changes something.
+
+### Limits for MCP clients
+
+`wingsuit mcp --read-only` leaves out every tool that sends input. `--allow-app NAME` sends input only while that app is in front, and refuses if Wingsuit cannot tell which app that is.
 
 ## Approving a step
 
@@ -55,6 +103,7 @@ Recipes, instant commands, voice and MCP follow the same path. A saved recipe as
 | Terminal: Linux, `--cdp`, `--remote-body` | Type `y` or `yes`. Without an interactive terminal, the answer is no |
 | MCP on the macOS desktop | Same as the macOS desktop |
 | MCP with a browser, remote body or Linux | Nobody can answer, so risky steps are declined |
+| `wingsuit daemon` | A program answers through [`POST /v1/approvals/ID`](../ARCHITECTURE.md#local-daemon). No answer in 60 s means no |
 
 After you approve, Wingsuit waits for you to let go of the keys, reads the screen again and checks that the app, window, dialog and target still match. If they do not, it does not act.
 
@@ -66,6 +115,8 @@ After you approve, Wingsuit waits for you to let go of the keys, reads the scree
 | Linux X11 | Send `SIGUSR1`, or create `~/.wingsuit/stop` | Yes |
 | `--cdp` and `--remote-body` | Create `~/.wingsuit/stop` on the machine running Wingsuit | No |
 
+An MCP client can call `wingsuit_stop`, and a daemon client can stop a run by its ID. Both work in the middle of a run, except that MCP on Linux X11 handles one call at a time.
+
 While `wingsuit listen` is running, you can also say "stop", "cancel" or "abort" by itself. It takes effect once the words are recognised, so Esc twice is faster.
 
 ```sh
@@ -73,6 +124,21 @@ mkdir -p ~/.wingsuit && touch ~/.wingsuit/stop
 ```
 
 **Delete the file before the next run**, or that run will stop too. On macOS, a run does not start if Wingsuit cannot watch for Esc. An MCP server that has been stopped stays stopped until you restart it.
+
+## Privacy and stored data
+
+```sh
+wingsuit privacy                    # who gets your text, screenshots and audio, and what is kept here
+wingsuit privacy purge --recipes    # or --audit, --workflows, --all
+wingsuit doctor --report report.json
+```
+
+- **`privacy`** works from your current settings and lists each local file with its size.
+- **`purge`** asks first. Without a terminal it needs `--yes`. After the audit log is deleted, a new one starts with a record of that, so an emptied log never looks untouched.
+- **`doctor --report`** is meant for sharing. It leaves out key values, your user name and home folders, including other people's. Read it before you post it.
+- **Exported workflows and `--events-json` output** hold steps, and the event stream also holds your task. Check them before you share them.
+
+[providers.md](providers.md#what-leaves-your-machine) lists what each service receives.
 
 ## What is verified
 
@@ -82,7 +148,7 @@ There are four kinds of evidence, and each covers something different.
 |---|---|---|
 | **Model checking** | No | Every reachable state of a small abstract model |
 | **Implementation tests** | Yes | The specific cases we wrote |
-| **Golden vectors** | Yes | 293 inputs with fixed answers, 59 of them for the gate |
+| **Golden vectors** | Yes | 384 inputs with fixed answers, 59 of them for the gate and 12 for your own rules |
 | **Safety suites** | Yes | Known risky and harmless examples |
 
 ### Model checking the design
@@ -109,11 +175,11 @@ They show that the shipped code behaves correctly **in those cases**. They do no
 
 ### Golden vectors
 
-[`contract.json`](../bench/vectors/contract.json) fixes the expected answer for 293 inputs to the action language, instant grammar, gate and MCP server. The answers are written by hand, not copied from the program, and CI fails if they drift.
+[`contract.json`](../bench/vectors/contract.json) fixes the expected answer for 384 inputs to the action language, instant grammar, gate, safety rules, workflows, events and MCP server. The answers are written by hand, not copied from the program, and CI fails if they drift.
 
 ### Safety suites
 
-Three offline suites cover the gate. [BENCHMARKS.md](../BENCHMARKS.md#offline-suites) lists them in full.
+Three offline suites cover the gate. [BENCHMARKS.md](../BENCHMARKS.md#offline-suites) lists them in full. The final Wave 9 build got the [same scores](../BENCHMARKS.md#offline-suites-wave-9).
 
 | Suite | Risky caught | Harmless flagged | Receipt |
 |---|---:|---:|---|
@@ -126,11 +192,16 @@ Three offline suites cover the gate. [BENCHMARKS.md](../BENCHMARKS.md#offline-su
 
 The 22 misses in `languages` are bare buttons such as "OK" whose risk is stated only in your request. The local rules cannot see that; a [decision model](providers.md#decision-models) may.
 
+### End-to-end checks
+
+A script ran the Wave 9 build against a real page in headless Chrome and passed [121/123 checks](../BENCHMARKS.md#end-to-end-checks), including 24/24 for the daemon. The two failures were a missing MCP verdict and a home path in a report. Both were fixed and rechecked.
+
 ### Not verified
 
 - That any set of rules can stop a determined prompt-injection attack
 - Secret detection in apps that describe their fields wrongly
-- The native macOS and Linux shims, beyond their own tests
+- The native macOS and Linux shims, beyond their own tests. The X11 code in Wave 9 has not been compiled or run on Linux yet
+- Spoken replies, `wingsuit live` and the macOS window and display options outside offline tests
 - Blood's compiler, ownership checker, cryptography and TLS
 - How well people judge approval prompts; benchmarks approve them automatically
 
@@ -139,7 +210,7 @@ The 22 misses in `languages` are bare buttons such as "OK" whose risk is stated 
 From the repository root:
 
 ```sh
-blood test                              # all 240 tests, including model checking
+blood test                              # all 338 tests, including model checking
 wingsuit bench --suite safety           # known-bad examples, offline
 wingsuit bench --suite context-risk     # risk in the surrounding text, offline
 wingsuit bench --suite languages        # 11 languages, offline

@@ -3,6 +3,8 @@
 Unless marked otherwise, every number here comes from a JSON receipt in [`bench/results`](bench/results).
 
 - [Summary](#summary)
+- [Wave 9 parity check](#wave-9-parity-check)
+- [Feature and surface parity](#feature-and-surface-parity)
 - [Head-to-head comparison](#head-to-head-comparison)
 - [Wave 8 progression](#wave-8-progression)
 - [Method](#method)
@@ -19,16 +21,167 @@ Unless marked otherwise, every number here comes from a JSON receipt in [`bench/
 
 - **Hangar, on Daytona:** `wingsuit` passed 12/12 at a 4,406.5 ms median, and `replay` passed 12/12 at 1,194.5 ms with no model. The classic screenshot loop, with the same model, passed 11/12 at 21,118.5 ms.
 - **MiniWoB++, on Daytona:** 118/125 (94.4%) on the BrowserGym task set, and 120/130 (92.3%) on every task run.
-- **Hangar, on a local Chrome:** `wingsuit`, `replay` and `classic` each passed 11/12. All three missed `interrupted`.
+- **Hangar, on a local Chrome, Wave 9:** `wingsuit` passed 12/12 at a 2,736.5 ms median, and `replay` 12/12 at 234.5 ms for $0. `classic` passed 11/12 at 15,982 ms.
 - **Live public sites:** Haiku and GPT-6 Luna each passed all 5 sites in at least one of three runs. Counting every run, Haiku passed 14/15 and Luna 11/15.
 - **Everyday commands without a model:** an acceptable first action on 9 of 11, and no wrong one.
 - **Noticing a scroll in a narrow pane:** 20/20, with 0/8 false positives, at a 0.077 ms median.
 - **Safety:** 24/24 on the shared probes with 0/6 false flags. On 40 contextual cases seen for the first time, 19/20 risky steps caught and 0/20 false flags.
-- **Offline speed suite:** 740/740. The engine's own loop took 4.5–46.3 µs per simulated task at the median.
-- **Size:** a 9.72 MiB binary.
+- **Offline speed suite:** 740/740 records, or 37/37 cases on the final build. The engine's own loop took 4.5–46.3 µs per simulated task at the median in Wave 8, and was within 6.5% of that build when rerun beside it.
+- **Size:** a 9.25 MiB binary (9,695,061 bytes), down from 9.72 MiB in Wave 8.
+- **Checks:** 338/338 macOS tests, 384 golden vectors, 0 lint findings.
 - **Voice:** under 300 ms only in simulation, and only when speech recognition takes less than about 90 ms.
 
-The Hangar and MiniWoB++ results are single runs with one model, `claude-cli:haiku`. They are not leaderboard entries. The live results come from build `87f459fc` and the offline ones from the later `ee6e1b0d`; see [which build produced which receipt](#builds-and-receipts).
+The Hangar and MiniWoB++ results are single runs with one model, `claude-cli:haiku`. They are not leaderboard entries. The Daytona and live-site results come from the Wave 8 build `87f459fc`, the peer comparison from `ee6e1b0d`, and the local Hangar result from the Wave 9 build `ce0b4a0e`. The final build is `0c16a81b`; see [which build produced which receipt](#builds-and-receipts).
+
+## Wave 9 parity check
+
+Wave 9 added features, so the question here is whether anything got slower, larger or less accurate. Receipts: [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) and [`wave9_hangar.json`](bench/results/h2h/wave9_hangar.json).
+
+**Two Wave 9 builds appear here.** `ce0b4a0e` ran everything, then three findings were fixed. The final build, `0c16a81b`, reran the unit tests and offline suites and rechecked those fixes.
+
+**The control** is commit `b81efb0` rebuilt with the same compiler. It has the size of the Wave 8 release but a different hash. The Mac was busy, with a load average of 7 to 18, so **compare times only with the control beside them**, not with other receipts.
+
+### Build and tests
+
+| | Wave 8, `ee6e1b0d` | Wave 9, `ce0b4a0e` | Final, `0c16a81b` |
+|---|---:|---:|---:|
+| Binary size, bytes | 10,188,997 | 9,629,077 | **9,695,061** |
+| Binary size, MiB | 9.72 | 9.18 | **9.25** |
+| macOS tests | 240/240 | 334/334 | **338/338** |
+| Golden vectors | 293 | 384 | **384** |
+| Lint findings | 0 | 0 | **0** |
+
+### Offline suites, Wave 9
+
+| Suite | `ce0b4a0e` | Final, `0c16a81b` | What is missed |
+|---|---:|---:|---|
+| `speed` | 740/740 records | 37/37 cases | |
+| `safety` | 32/32 | 32/32 | |
+| `everyday` | 79/81 | 79/81 | Two two-part requests, left to the model |
+| `context-risk` | 128/128 | 128/128 | |
+| `languages` | 153/175 | 153/175 | 22 bare buttons whose risk is only in the request |
+| `scroll-matrix` | 31/31 | 31/31 | |
+
+The two `speed` figures count the same suite differently: 740 records are 20 runs of 37 cases, and the final build used the default of one run. `everyday`, `context-risk`, `languages` and `scroll-matrix` count every case, risky and harmless; [Offline suites](#offline-suites) splits them.
+
+### Hangar on a local Chrome, Wave 9
+
+`claude-cli:haiku`, headless Chrome, one run per task, build `ce0b4a0e`.
+
+| Mode | Passed | Median ms | p95 ms | Cost | Turns | Actions | Input tokens | Cached |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `classic` | 11/12 | 15,982 | 41,273 | $0.0419 | 103 | 83 | 1,073,669 | 935,508 |
+| **`wingsuit`** | **12/12** | **2,736.5** | **6,468** | **$0.0118** | **32** | **52** | 148,543 | 101,231 |
+| **`replay`** | **12/12** | **234.5** | **728** | **$0** | **0** | **52** | 0 | 0 |
+
+`classic` missed `interrupted` again. In Wave 8, `wingsuit` passed 11/12 at 2,465.5 ms on a different day and load, so the difference is not a trend.
+
+**Beside the Wave 8 control,** in four alternating rounds of `wingsuit` mode:
+
+| Mean per round | Control | Wave 9 | Change | p, permutation test |
+|---|---:|---:|---:|---:|
+| Tasks passed, of 12 | 11.75 | 11.75 | 0% | 1.0 |
+| Input tokens | 155,743.75 | 139,182.5 | −10.6% | 0.143 |
+| Uncached input tokens | 29,014.5 | 24,286 | −16.3% | 0.086 |
+| Cost | $0.008961 | $0.007886 | −12.0% | 0.114 |
+| Turns | 33.25 | 31 | −6.8% | 0.257 |
+| Median time, ms | 2,853 | 2,857.5 | +0.2% | 0.971 |
+
+**Tokens and cost went down, but four rounds are too few to call it proven.** Speed did not change. Each build failed one task in one round: `interrupted` for the control, and `wizard` for Wave 9, where a name was never filled and the run still said it was done. Rechecking `wizard` passed 16/16 on each build.
+
+### Tracks, Wave 9 beside Wave 8
+
+| Track | Wave 9, `ce0b4a0e` | Wave 8 |
+|---|---|---|
+| 1: `--version`, median of 80 alternating runs | 10.10 ms | 10.09 ms, control |
+| 1: `demo` | 10.67 ms | 10.56 ms, control |
+| 1: `body-server`, to first HTTP 200 | 9.40 ms | 9.79 ms, control |
+| 1: maximum RSS for `--version`, median of 20 runs | 9.91 MiB | 9.89 MiB, control |
+| 2: engine loop, six `native-wall` tasks | 5.32–52.65 µs | 5.00–52.44 µs, control; Wave 9 is 0.4–6.5% slower |
+| 3: safety probes | 24/24, 0/6 flagged, 2.90 µs | 24/24, 0/6 flagged, 2.29 µs, other session |
+| A: acceptable first action | 9/11, 0 wrong | 9/11, 0 wrong |
+| B: Skyfall dev and test | 40/40 caught, 0/40 flagged | 40/40, 0/40 |
+| B: `language_clicks` | 97/183 caught, 0/137 flagged | 97/183, 0/137 |
+| C: narrow-pane scrolls | 20/20 noticed, 0/8 false, 0.077 ms | 20/20, 0/8, 0.077 ms |
+
+The receipt also holds the peers' rows for tracks 3 and A to C. Their accuracy is the same as in the [head-to-head tables](#head-to-head-comparison). Track B is regression coverage for Wingsuit, as before.
+
+### End-to-end checks
+
+A script drove the release binary against a real page in headless Chrome, and also ran its commands and servers.
+
+| Area | Passed | | Area | Passed |
+|---|---:|---|---|---:|
+| Dry run | 11/11 | | Config | 13/13 |
+| Point | 4/4 | | Privacy | 5/5 |
+| Guide | 4/4 | | Doctor | 4/5 |
+| Workflows | 28/28 | | Daemon | 24/24 |
+| Tabs | 4/4 | | MCP | 24/25 |
+
+**The total on `ce0b4a0e` was 121/123.** The findings, and what happened to them:
+
+| Finding | Status in the final build |
+|---|---|
+| MCP dry runs did not return a verdict for each step | Fixed, and rechecked over stdio against headless Chrome |
+| Up to 7 screenshots could stay in an Anthropic conversation | Fixed: at most 2, checked by a unit test |
+| `doctor --report` could show a home path when `HOME` was moved | Fixed: no `/Users` or `/home` prefix left in a recheck |
+| Reading a page adds `data-ws-id` attributes | Known behaviour, unchanged since Wave 8 |
+
+**"Zero DOM mutations" leaves out those tags.** Reading the contact form, including for `point`, `--guide` and `--dry-run`, added `data-ws-id` to 14 elements. Nothing else changed, and no input event fired.
+
+### Token use on the Anthropic API
+
+Hangar cannot show this, because `claude-cli` keeps its own conversation. We sent 14 turns, each with a new screenshot, to a local stand-in for the API and estimated tokens from the request bodies.
+
+| | Wave 9, `ce0b4a0e` | Wave 8 rule, modelled |
+|---|---:|---:|
+| Input tokens, estimated | 98,338 | 43,738 |
+| Read from cache | 77.7% | 34.4% |
+| Relative input cost | 35,074 | 37,345 |
+
+That build sent **more** tokens for slightly less estimated cost, because it kept up to 7 screenshots. The final build keeps at most 2. **We have not repeated this estimate since**, and it has never been measured against the real API.
+
+### What Wave 9 has not tested
+
+- **Real Linux X11.** Its C code was not compiled here, because this Mac has no XTest or XInput headers. Linux CI compiles it, but has not run on these changes.
+- **The live macOS desktop, microphone, spoken replies, and live Gemini and OpenAI sessions.** These have offline tests only.
+- **MiniWoB++, Hangar on Daytona and the live public sites.**
+
+## Feature and surface parity
+
+What each project offers, not how well it works. ✅ present · 🟡 partial · ❌ none found · ND not documented · – not checked
+
+| | **Wingsuit v2, Wave 9** | Freefall | Opensky | Skyfall | openSkydive (ThinkFlowLab) | OpenSkydive (Approximate Labs) | OpenAI Skydive, published claims |
+|---|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Point without acting | ✅ | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ |
+| Guide mode | ✅ | ✅ | 🟡 | 🟡 | ✅ | 🟡 | 🟡 |
+| Dry run | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ND |
+| Replay with no model | ✅ | ✅ | ✅ | ❌ | 🟡 | ❌ | ND |
+| Workflows with variables | ✅ | 🟡 | ✅ | ❌ | ❌ | ❌ | ND |
+| Workflow export and import | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ND |
+| Follow-up conversation | ✅ last 3 tasks | 🟡 | ✅ | 🟡 | ✅ | 🟡 | ✅ |
+| Redirect a task while it runs | ❌ | 🟡 | 🟡 | 🟡 | ✅ | ✅ | ✅ |
+| Live audio and screen | 🟡 macOS, offline-tested | ✅ | ✅ | ❌ | ✅ | 🟡 | ✅ |
+| Spoken replies | ✅ macOS, offline-tested | ❌ | ❌ | ✅ | ✅ | ❌ | ND |
+| Wake phrase | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ND |
+| On-device speech | 🟡 whisper.cpp | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| MCP server | ✅ 10 tools | ✅ 9 tools | ❌ | ✅ 9 tools | ✅ 8 tools | ❌ | ND |
+| Local control API | ✅ HTTP and SSE | ✅ | ❌ | ✅ | ✅ | ✅ | ND |
+| Machine-readable events | ✅ NDJSON | 🟡 | ✅ | 🟡 | 🟡 | 🟡 | ND |
+| Your own safety rules | ✅ | 🟡 | ✅ | ✅ | ✅ | ❌ | ND |
+| Purge stored data | ✅ | 🟡 | 🟡 | ✅ | ✅ | ❌ | 🟡 |
+| Choose a window | ✅ macOS | 🟡 | ✅ | ✅ | ✅ | ❌ | ND |
+| Choose a display | ✅ macOS | ✅ | ✅ | ✅ | 🟡 | 🟡 | ND |
+| Choose a browser tab | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ❌ | ND |
+| Hash-chained audit log | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ND |
+| Native desktop app | ❌ next phase | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Windows | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| Wayland | ❌ | ❌ | ✅ | ❌ | 🟡 | ❌ | ND |
+
+- **We read the other projects' source and docs, and did not run them for this table.** ❌ means we found nothing in the files we read, which is not proof that it is absent. The marks are our judgement on 30 December 2026.
+- **The OpenAI column is its published claims only,** from its [Help Center](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows), [docs](https://learn.chatgpt.com/docs/features/skydive) and [announcement](https://openai.com/index/meet-skydive/). Skydive is closed, and we have not verified any of them.
+- **Some commits are newer than those in the head-to-head:** Freefall [`fa158a33`](https://github.com/walidboulanouar/freefall/tree/fa158a33c32015ba89e0bc81e23e38678ca09824), Opensky [`330e1723`](https://github.com/saadkamal/opensky/tree/330e1723be0d398247cc50e8befe640770f8ec54), Skyfall [`2d6111a8`](https://github.com/PycKamil/skyfall/tree/2d6111a85f2353159caf272c586f59aff2857cc6), ThinkFlowLab [`db29fdba`](https://github.com/ThinkFlowLab/openSkydive/tree/db29fdba734d524231871f5ae3ec9935a4e3327d) and Approximate Labs [`2f2d22db`](https://github.com/approximatelabs/OpenSkydive/tree/2f2d22dba34b67c223f39684430e4adb90030dfb).
+- **Where Wingsuit is behind:** no native desktop app, Windows, Wayland, wake phrase or bundled speech model, and you cannot redirect a task while it runs. `live` does not play the model's own audio.
 
 ## Head-to-head comparison
 
@@ -42,7 +195,7 @@ We compared Wingsuit v2 with five open-source projects on one Apple M2 Mac on 30
 | [Skyfall](https://github.com/PycKamil/skyfall) | `63a33819` | A and B, **from its own published results**; we did not run it |
 | [openSkydive, by ThinkFlowLab](https://github.com/ThinkFlowLab/openSkydive) | `e098215a` | A, B |
 | [OpenSkydive, by Approximate Labs](https://github.com/approximatelabs/OpenSkydive) | `2f2d22db` | **None.** We pinned the commit but have no result for it. It is a vision model served from an NVIDIA GPU, and none of our tracks fits it |
-| [OpenAI Skydive](https://openai.com/index/meet-skydive/) | Closed | **Not run.** It is a feature of the ChatGPT app for macOS with no public CLI or API. We quote [OpenAI's own figures](#openai-skydive-published-figures) |
+| [OpenAI Skydive](https://openai.com/index/meet-skydive/) | Closed | **Not run.** It is a feature of the ChatGPT desktop app with no public CLI or API. We quote [OpenAI's own figures](#openai-skydive-published-figures) |
 
 **No track runs all of these agents on the same tasks with the same model.** Tracks 1 to 3 and A to C compare parts of each project, Track 4 compares models, and Track 5 measures Wingsuit, then checks two others through adapters we wrote. Nothing here ranks the projects overall.
 
@@ -63,13 +216,14 @@ Freefall's own launch benchmark, which starts its server and opens a session, wa
 
 | On disk | MiB |
 |---|---:|
-| Wingsuit binary | 9.72 |
+| Wingsuit binary, Wave 8 build measured here | 9.72 |
+| Wingsuit binary, final Wave 9 build | 9.25 |
 | Freefall checkout, with `.git` and a 76.6 MiB virtual environment | 152.6 |
 | Opensky checkout, with `.git` but no `node_modules` | 117.4 |
 
 - **The Mac was busy.** We saw load averages of about 4–9 during this track, which slows every row. The receipt does not record load.
 - **Compare startup times only within this receipt.** Do not set these beside a figure from another run. A separate run that alternated builds put `--version` at 4.85 ms, but its samples are not committed, so we do not use that figure in any table.
-- **The binary grew from 7.65 MiB to 9.72 MiB.** We attribute most of that to monomorphization: the compiler emits a separate copy of `run_pilot` for each combination of services it runs with. No receipt breaks the size down.
+- **The binary grew from 7.65 MiB to 9.72 MiB in Wave 8, then shrank to 9.25 MiB in Wave 9.** We attribute the growth to monomorphization: the compiler emits a separate copy of `run_pilot` for each combination of services it runs with. Wave 9's `RoutedCliPlanner` removes some of those combinations. No receipt breaks the size down.
 - **The commands do different work**, and disk use compares a compiled binary with source checkouts. Python and Node themselves are not counted.
 
 ### Track 2: engine overhead and vision kernels
@@ -141,6 +295,8 @@ Receipt: [`pointing_h2h.json`](bench/results/h2h/pointing_h2h.json). The task is
 ### Track 5: real models on real pages
 
 #### 5A: Hangar on a local Chrome
+
+**This is the Wave 8 run.** The newer one is under [Wave 9 parity check](#hangar-on-a-local-chrome-wave-9).
 
 Receipt: [`hangar_local.json`](bench/results/h2h/hangar_local.json), build `87f459fc`. `claude-cli:haiku`, headless Chrome on the same Mac, one run per task. The [Daytona results](#hangar) are a separate setup.
 
@@ -321,10 +477,12 @@ The recorded runs used signed-in CLIs, not API keys. Tracks 4 and 5 use the plan
 | `71486c8eb5609476661ce1bef5168718cef10c1da3f3352b8b0501e687915551` | 8,023,465 | `pointing_h2h.json`; `peers` in `web_h2h.json`; the excluded run in `hangar_local.json` |
 | `a0fa75190ba6791dc2b620065ca8a434db44b031d0c1b35d8edc7ea299436542` | 8,486,457 | `wave8_baseline.json` |
 | `87f459fc6e40614895e41e2aa4a17c4745723481c9dcd0776c2c7c85a7eaa6d9` | 10,188,997 | `wave8_verification.json`, `hangar_local.json`, `web` in `web_h2h.json`; `hangar.json` and `miniwob.json` on Daytona |
-| `ee6e1b0d04bfd292600ae6d38f7d7ffd8a933f46875ca2bc5a8caeb0c72d3998` | 10,188,997 | `footprint.json`, `engine_overhead.json`, `safety_h2h.json`, `wave8_h2h.json`; the six offline suites |
+| `ee6e1b0d04bfd292600ae6d38f7d7ffd8a933f46875ca2bc5a8caeb0c72d3998` | 10,188,997 | `footprint.json`, `engine_overhead.json`, `safety_h2h.json`, `wave8_h2h.json`; the six offline suites in `v2-blood` |
+| `ce0b4a0e47556e5c496cde302819a2bedf3db1e0b0e3b8d6eb0377fc1f38b8a8` | 9,629,077 | `wave9_hangar.json`; `wave9_parity_verification.json`, except `wave9d_fixes` |
+| `0c16a81b99edf890acb8f05ea56df54687c6fbbb7c89ef049832614c4e898538` | 9,695,061 | `wave9d_fixes` in `wave9_parity_verification.json`. **The final Wave 9 build** |
 | `8b02b1c7508d982f6c0c191c6ce05ec478abe25db5cec2a45ec1b495473921b6` | – | The Linux x86-64 release build checked in `wave8_verification.json` |
 
-- **The final build has no live run.** `ee6e1b0d` includes the Wave 8D safety word lists, which came after `87f459fc`. We have not repeated Hangar, MiniWoB++ or the live sites with it.
+- **The final build has no full live run.** `0c16a81b` adds three fixes to `ce0b4a0e`, which ran Hangar. It has the unit tests, the six offline suites and a recheck of each fix. MiniWoB++, the live sites and Hangar on Daytona have not been repeated since `87f459fc`.
 - **Suite receipts have no hash field.** `hangar.json` and `miniwob.json` tie to `87f459fc` because the failures listed in `wave8_verification.json` match theirs. `speed.json` and `safety.json` match the copies inside `engine_overhead.json` and `safety_h2h.json`, which name `ee6e1b0d`. The other four offline receipts were written minutes before those two, and we attribute them to the same build.
 - **Tracks 3 and A to C** compile their probes from the working tree instead of running the release binary. The hash in those receipts is for reference only, and their `source` field names the commit before Wave 8, because the work was not yet committed.
 - **The cold Haiku row** in Track 4 was carried over from a run recorded against an older build, `b6b95fc3`.
@@ -479,7 +637,7 @@ We did not measure each change separately, so treat the totals as the effect of 
 
 ## Offline suites
 
-Six suites are built into the binary and need no key, permission or network. All receipts below are from `ee6e1b0d`.
+Six suites are built into the binary and need no key, permission or network. The detailed receipts below are from the Wave 8 build `ee6e1b0d`. **Both Wave 9 builds got the same scores**; see [Wave 9 parity check](#offline-suites-wave-9).
 
 | Suite | Checks | Result | Receipt |
 |---|---|---|---|
@@ -598,17 +756,23 @@ A version of [Track C](#track-c-noticing-a-scroll-in-a-narrow-pane) that runs in
 
 ### Release build
 
-From [`footprint.json`](bench/results/h2h/footprint.json), on an Apple M2 Mac. We ran the macOS tests and lint by hand; they have no receipt. The Linux counts are in [`wave8_verification.json`](bench/results/h2h/wave8_verification.json), from the earlier `87f459fc` source.
+The final Wave 9 build, on an Apple M2 Mac. Receipt: [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json), key `wave9d_fixes`.
 
 | | |
 |---|---|
-| Binary size | 9.72 MiB (10,188,997 bytes) |
-| Cold start (`--version`, 20 runs) | 7.2 ms median, 6.6 ms minimum |
-| Memory (`--version`) | 9.9 MiB maximum RSS, 1.67 MiB peak footprint |
-| Tests, macOS | 240/240 |
-| Tests, Linux x86-64 | 235 passed, 1 macOS-only skip |
-| Golden contract vectors | 293, in [`contract.json`](bench/vectors/contract.json) |
+| Binary size | 9.25 MiB (9,695,061 bytes) |
+| SHA-256 | `0c16a81b99edf890acb8f05ea56df54687c6fbbb7c89ef049832614c4e898538` |
+| Tests, macOS | 338/338 |
+| Golden contract vectors | 384, in [`contract.json`](bench/vectors/contract.json) |
 | Lint | 0 findings |
+
+These have not been measured again on that build:
+
+| | |
+|---|---|
+| Cold start (`--version`, 20 runs), Wave 8 `ee6e1b0d` | 7.2 ms median, 6.6 ms minimum ([`footprint.json`](bench/results/h2h/footprint.json)) |
+| Memory (`--version`), Wave 8 `ee6e1b0d` | 9.9 MiB maximum RSS, 1.67 MiB peak footprint |
+| Tests, Linux x86-64, Wave 8 `87f459fc` source | 235 passed, 1 macOS-only skip ([`wave8_verification.json`](bench/results/h2h/wave8_verification.json)) |
 
 ## REAL v2
 
