@@ -1,0 +1,134 @@
+namespace bench
+
+// The core simulator exposes SimHandle but keeps its demo's memory and oracle private.
+priv layer Desktop(move initial: core.SimState, form: bool): core.SimHandle {
+    let cell: std.sync.Shared<std.sync.Mutex<core.SimState>> = std.sync.Shared.new_mutex(move initial)
+    fn observe(policy: core.ImagePolicy) -> core.Observation {
+        std.sync.Shared.with_mutex(cell) { st =>
+            let obs = st.observe(policy)
+            if form {
+                obs.elements = []
+                for i in 1u64..11u64 {
+                    obs.elements.push(core.UIElement { id: i, role: "textfield", label: "Field $i", key: "field-$i" })
+                }
+            }
+            obs
+        }
+    }
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        std.sync.Shared.with_mutex(cell) { st =>
+            if form && action is .Fill { id, .. } {
+                if obs.find_element(id) is .None { fail core.WingsuitError.new("missing field") }
+                st.log.push(action.line())
+                st.clock_ms += st.latency.act_ms
+                st.busy_until_ms = st.clock_ms + st.latency.ui_response_ms
+                "typed"
+            } else { st.perform(action,obs)? }
+        }
+    }
+    fn settle(ms: u64) -> core.SettleResult { std.sync.Shared.with_mutex(cell) { st => st.settle(ms) } }
+    fn now_ms() -> u64 { std.sync.Shared.with_mutex(cell) { st => st.clock_ms } }
+    fn sleep_ms(ms: u64) { std.sync.Shared.with_mutex(cell) { st => st.clock_ms += ms } }
+}
+
+priv layer ScriptedPlanner(script: Vec<Vec<str>>): core.Planner needs { core.SimHandle } {
+    fn name() -> str { "scripted" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        let turn = 0u64
+        let transcript = ""
+        for m in messages {
+            if m.role == .Assistant { turn += 1u64 } else { transcript.push(m.text) }
+        }
+        if turn >= script.len() { fail core.WingsuitError.new("script exhausted") }
+        core.SimHandle.sleep_ms(450u64)
+        let _ = on_chunk(.Usage(core.Usage { input: core.estimate_tokens(system) + core.estimate_tokens(transcript) }))
+        for raw in script[turn] {
+            let line = core.resolve_oracle_line(raw,transcript)
+            let tokens = core.estimate_tokens(line) + 1u64
+            core.SimHandle.sleep_ms(tokens * 1000u64 / 150u64)
+            let _ = on_chunk(.Usage(core.Usage { output: tokens }))
+            if !on_chunk(.Text("$line\n")) { break }
+        }
+    }
+}
+
+priv fn simulate(task: str, prompt: str, script: Vec<Vec<str>>, mode: str, recipe: Option<core.Recipe>) -> core.RunResult {
+    let st = core.SimState.new()
+    if task == "search" || task == "find" { st.screen = .Search }
+    if task == "search" { st.query_field = "Wingsuit" }
+    provide { Desktop(move st,task == "form-10"), core.SimEnv, core.SimClock, ScriptedPlanner(script),
+        core.NoDecider, core.NeverInterrupt, core.AutoApproveOverlay, core.NullAudit } {
+        core.run_pilot(prompt,core.PilotConfig { use_instant: mode == "instant", image_policy: .Never, recipe_fallback: false },recipe,mut core.RepeatState.new())
+    }
+}
+
+priv fn kernels(mut report: BenchReport) needs { std.sys.Clock } {
+    let img = image.Image { w:1280u32, h:720u32, pixels: Vec.filled(3686400u64,255u8) }
+    let before = img.pixels.clone()
+    let obs = core.Observation { elements: [
+        core.UIElement { secure:true, frame:core.Rect.new(0.0,0.0,300.0,100.0) },
+        core.UIElement { id:1u64, pressable:true, frame:core.Rect.new(400.0,200.0,120.0,40.0) },
+    ] }
+    for name in ["mask_secure_elements","annotate_som","sparse_diff_count","frame_changed","verify_vertical_scroll"] {
+        let start = std.sys.Clock.now()
+        let ok = match name {
+            "mask_secure_elements" => { vision.mask_secure_elements(mut img,obs); img.pixels[0] == 0u8 },
+            "annotate_som" => { vision.annotate_som(mut img,obs,20u64); img.pixels[0] == 0u8 },
+            "sparse_diff_count" => {
+                let (n,_) = vision.sparse_diff_count(before.view_of(),img.pixels.view_of(),1280u64,720u64,8u64)
+                n > 0u64
+            },
+            "frame_changed" => vision.frame_changed(before.view_of(),img.pixels.view_of(),1280u64,720u64,8u64,0.001),
+            _ => !vision.verify_vertical_scroll(before.view_of(),img.pixels.view_of(),1280u64,720u64,true,80i64).moved,
+        }
+        let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000.0
+        report.records.push(BenchRecord { task:name.clone(), mode:"vision", wallMs:elapsed, success:ok })
+    }
+}
+
+priv fn speed(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { core.WingsuitError } {
+    let report = BenchReport { startedAt:std.time.format_rfc3339(std.sys.Clock.wall()), suite:"speed", notes:"Simulated desktop and voice. <300 ms holds only when ASR <= ~90 ms. Vision timings use the host clock." }
+    for run in 0u64..opts.runs {
+        let start = report.records.len()
+        for task in ["search","answer","scroll","find","click","email","form-10"] {
+            let (prompt,script): (str,Vec<Vec<str>>) = match task {
+                "email" => { let mail = core.email_oracle_script(); mail[2] = ["done \"Sent the email to Sam\""]; ("Email Sam about lunch",mail) },
+                "search" => ("click Go",[["click 2","done \"results\""]]),
+                "answer" => ("How many unread messages?",[["done \"3 unread\""]]),
+                "scroll" => ("scroll down",[["scroll down 5","done \"scrolled\""]]),
+                "find" => ("find",[["key cmd+f","done \"opened\""]]),
+                "click" => ("click New Message",[["click 1","done \"opened\""]]),
+                _ => {
+                    let lines: Vec<str> = []
+                    for i in 1u64..11u64 { lines.push("fill $i \"value $i\"") }
+                    lines.push("done \"filled\"")
+                    ("Fill ten fields",[lines])
+                },
+            }
+            let planned = simulate(task,prompt,script,"planned",.None)
+            let recipe = core.recipe_from_journal(prompt,if task == "search" || task == "find" { "Safari" } else { "Mail" },planned.journal.view_of(),"scripted",0u64)
+            let expected = match task { "answer" => 0u64, "email" => 5u64, "form-10" => 10u64, _ => 1u64 }
+            report.records.push(run_record(task,"planned",planned,planned.outcome is .Done(_) && planned.actions == expected))
+            if task != "answer" {
+                let replay = simulate(task,prompt,[],"replay",.Some(recipe))
+                report.records.push(run_record(task,"replay",replay,replay.outcome is .Done(_) && replay.actions == planned.actions))
+            }
+            if task == "scroll" || task == "find" || task == "click" || task == "search" {
+                let instant = simulate(task,prompt,[],"instant",.None)
+                report.records.push(run_record(task,"instant",instant,instant.source == "instant" && instant.actions == 1u64))
+            }
+        }
+        for ms in [60u64,80u64,150u64,250u64] {
+            for early in [true,false] {
+                let turn = voice.simulate_voice_turn(voice.VoiceConfig { speculative:early, endpoint_ms:240u64 },[.Quiet(400u64),.Speech(700u64),.Quiet(900u64)],"Scroll down.",ms)?
+                let first = turn.timing.first_action_ms ?? 0u64
+                let elapsed = if first >= 2100u64 { first - 2100u64 } else { 0u64 }
+                report.records.push(BenchRecord { task:"voice",mode:if early { "speculative" } else { "endpoint" },asr_ms:ms,voice_to_action_ms:elapsed,wallMs:elapsed.to_f64(),success:elapsed > 0u64 && (!early || ms > 90u64 || elapsed < 300u64) })
+            }
+        }
+        kernels(mut report)
+        for i in start..report.records.len() { report.records[i].run = run + 1u64 }
+    }
+    finish(opts,mut report)?
+}

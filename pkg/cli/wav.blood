@@ -1,0 +1,107 @@
+/// Reads WAV files into the 16 kHz mono audio every speech engine takes.
+namespace cli
+
+priv fn le(bytes: [u8], at: u64, width: u64) -> u32 {
+    let n = 0u32
+    for i in 0u64..width { n = n | (bytes[at + i].to_u32() << (i * 8u64).to_u32()) }
+    n
+}
+
+@derive(std.Copy)
+priv struct WavFormat {
+    is_float: bool,
+    channels: u64,
+    rate: u32,
+    bits: u64,
+}
+
+priv fn bad_wav(why: str) -> core.WingsuitError { core.WingsuitError.new("not a WAV file this can read: $why") }
+
+priv fn read_format(chunk: [u8]) -> WavFormat fails { core.WingsuitError } {
+    if chunk.len() < 16u64 { fail bad_wav("its format header is too short") }
+    let tag = le(chunk, 0u64, 2u64)
+    // WAVE_FORMAT_EXTENSIBLE keeps the real tag at the start of its GUID.
+    if tag == 0xfffeu32 && chunk.len() >= 26u64 { tag = le(chunk, 24u64, 2u64) }
+    let fmt = WavFormat {
+        is_float: tag == 3u32,
+        channels: le(chunk, 2u64, 2u64).to_u64(),
+        rate: le(chunk, 4u64, 4u64),
+        bits: le(chunk, 14u64, 2u64).to_u64(),
+    }
+    let known = if fmt.is_float { fmt.bits == 32u64 } else { tag == 1u32 && (fmt.bits == 16u64 || fmt.bits == 24u64 || fmt.bits == 32u64) }
+    if !known { fail bad_wav("only PCM 16, 24 or 32-bit and 32-bit float are supported") }
+    if fmt.channels == 0u64 || fmt.channels > 32u64 || fmt.rate < 4_000u32 || fmt.rate > 384_000u32 {
+        fail bad_wav("${fmt.channels} channels at ${fmt.rate} Hz")
+    }
+    fmt
+}
+
+/// One sample as -1 to 1. Integers are moved to the top of an `i32`, so the width does not matter.
+priv fn sample_at(data: [u8], at: u64, fmt: WavFormat) -> f32 {
+    let width = fmt.bits / 8u64
+    let raw = le(data, at, width)
+    if fmt.is_float {
+        let x = std.f32.from_bits(raw)
+        return if x.is_finite() { std.f32.clamp(x, -1.0, 1.0) } else { 0.0 }
+    }
+    let top = (raw << (32u64 - fmt.bits).to_u32()).to_i32()
+    (top.to_f64() / 2_147_483_648.0).to_f32()
+}
+
+/// Average each output sample over the input it covers, which also keeps downsampling from
+/// folding high frequencies into speech.
+priv fn to_asr_rate(samples: Vec<f32>, rate: u32) -> Vec<f32> {
+    if rate == voice.ASR_RATE || samples.is_empty() { return samples.clone() }
+    let step = rate.to_f64() / voice.ASR_RATE.to_f64()
+    let count = (samples.len().to_f64() / step).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(count)
+    let last = samples.len() - 1u64
+    for i in 0u64..count {
+        let from = i.to_f64() * step
+        if step <= 1.0 {
+            let base = from.to_u64()
+            let next = std.num.min(base + 1u64, last)
+            let part = (from - base.to_f64()).to_f32()
+            out.push(samples[base] * (1.0 - part) + samples[next] * part)
+            continue
+        }
+        let a = from.to_u64()
+        let b = std.num.min(std.num.max((from + step).to_u64(), a + 1u64), samples.len())
+        let sum = 0.0f32
+        for j in a..b { sum += samples[j] }
+        out.push(sum / (b - a).to_f32())
+    }
+    out
+}
+
+/// Decode a WAV file to 16 kHz mono.
+pub fn decode_wav16k(bytes: [u8]) -> Vec<f32> fails { core.WingsuitError } {
+    if bytes.len() < 12u64 || le(bytes, 0u64, 4u64) != 0x46464952u32 || le(bytes, 8u64, 4u64) != 0x45564157u32 {
+        fail bad_wav("it does not start with RIFF/WAVE")
+    }
+    let fmt: Option<WavFormat> = .None
+    let at = 12u64
+    while at + 8u64 <= bytes.len() {
+        let id = le(bytes, at, 4u64)
+        let start = at + 8u64
+        // Recorders that stream leave the length unset; read what is there.
+        let end = std.num.min(start + le(bytes, at + 4u64, 4u64).to_u64(), bytes.len())
+        if id == 0x20746d66u32 { fmt = .Some(read_format(bytes[start..end])?) }
+        if id == 0x61746164u32 {
+            let .Some(f) = fmt else { fail bad_wav("audio comes before its format") }
+            let width = f.bits / 8u64
+            let frame = width * f.channels
+            let mono: Vec<f32> = Vec.with_capacity((end - start) / frame)
+            for i in 0u64..(end - start) / frame {
+                let sum = 0.0f32
+                for c in 0u64..f.channels { sum += sample_at(bytes, start + i * frame + c * width, f) }
+                mono.push(sum / f.channels.to_f32())
+            }
+            if mono.is_empty() { fail bad_wav("it holds no audio") }
+            return to_asr_rate(mono, f.rate)
+        }
+        // Chunks are padded to an even length.
+        at = end + (end - start) % 2u64
+    }
+    fail bad_wav("it holds no audio")
+}

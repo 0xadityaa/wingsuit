@@ -1,0 +1,507 @@
+/// Offline tests. Everything runs on the simulated desktop, in temporary folders, or on made-up
+/// input; nothing here may reach the real screen, keyboard, microphone or network.
+namespace cli
+
+priv fn parsed(args: [str]) -> Invocation fails { core.WingsuitError } { parse_args(args)? }
+
+/// The error `args` give, or "" when they are accepted.
+priv fn refusal(args: [str]) -> str {
+    match try parse_args(args) { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+test "the bare commands parse" {
+    assert parsed([])? == .Help
+    assert parsed(["run", "--help"])? == .Help
+    assert parsed(["-V"])? == .Version
+    assert parsed(["--version"])? == .Version
+    assert parsed(["demo"])? == .Demo
+    assert parsed(["doctor"])? == .Doctor { request: false }
+    assert parsed(["doctor", "--request"])? == .Doctor { request: true }
+    assert parsed(["recipes"])? == .ListRecipes
+    assert parsed(["recipes", "clear"])? == .ClearRecipes
+    assert parsed(["audit"])? == .ShowAudit
+    assert parsed(["audit", "verify"])? == .VerifyAudit
+    assert parsed(["daytona", "up", "--help"])? == .Daytona(["up", "--help"])
+}
+
+test "see and run take every option" {
+    let .See(see) = parsed(["see", "--cdp", "9333", "--som", "--out-image=o.jpg"])? else { assert false; return }
+    assert see.body.cdp_port == .Some(9333u16)
+    assert see.som && see.out_image == "o.jpg"
+
+    let .Run(run) = parsed([
+        "run", " open mail ", "--app", "Mail", "--background", "--model", "groq:m", "--decider", "none", "--image", "never",
+        "--batch", "3", "--max-turns", "9", "--no-recipe", "--trace", "t.jsonl",
+    ])? else { assert false; return }
+    assert run.task == "open mail"
+    assert run.body.app == "Mail" && run.body.background
+    assert run.model == "groq:m" && run.decider == "none"
+    assert run.image == .Never
+    assert run.batch == .Some(3u64) && run.max_turns == .Some(9u64)
+    assert !run.use_recipe && run.trace_path == "t.jsonl"
+
+    let .Run(marked) = parsed(["run", "--som", "--", "--odd task"])? else { assert false; return }
+    assert marked.image == .Always && marked.task == "--odd task"
+}
+
+test "remote bodies, listening and serving parse" {
+    let .Mcp(m) = parsed(["mcp", "--remote-body", "https://b.example/", "--remote-token", "t", "--remote-header", "Authorization: Bearer abc"])? else { assert false; return }
+    assert m.body.remote_url == "https://b.example"
+    assert m.body.remote_token == "t" && m.body.remote_header == "abc"
+    assert !m.body.is_desktop()
+
+    let .Listen(l) = parsed(["listen", "--live", "--asr", "whisper-cpp", "--asr-url", "http://127.0.0.1:8080"])? else { assert false; return }
+    assert l.hands_free && l.asr.engine == "whisper-cpp"
+
+    assert parsed(["body-server"])? == .BodyServer(ServeArgs {})
+    assert parsed(["body-server", "--port", "80", "--token", "x"])? == .BodyServer(ServeArgs { port: 80u16, token: "x" })
+
+    let .Bench(b) = parsed(["bench", "--suite", "miniwob", "--models", "a, b", "--runs", "4", "--cdp", "9300"])? else { assert false; return }
+    assert b.suite == "miniwob" && b.models == ["a", "b"] && b.runs == 4u64 && b.cdp_port == 9300u16
+
+    let .Transcribe { path, asr } = parsed(["transcribe", "a.wav", "--asr", "groq"])? else { assert false; return }
+    assert path == "a.wav" && asr.engine == "groq"
+}
+
+test "mistakes on the command line are refused with a reason" {
+    assert refusal(["fly"]).contains("unknown command")
+    assert refusal(["run"]).contains("needs a task")
+    assert refusal(["run", "a", "b"]).contains("quotes")
+    assert refusal(["run", "a", "--nope"]).contains("unknown option --nope")
+    assert refusal(["run", "a", "--model"]).contains("needs a value")
+    assert refusal(["run", "a", "--batch", "0"]).contains("above 0")
+    assert refusal(["run", "a", "--image", "some"]).contains("auto, never or always")
+    assert refusal(["run", "a", "--som", "--image", "never"]).contains("--som")
+    assert refusal(["run", "a", "--app", "x", "--app", "y"]).contains("twice")
+    assert refusal(["run", "a", "--background"]).contains("needs --app")
+    assert refusal(["see", "--cdp", "70000"]).contains("65535")
+    assert refusal(["see", "--cdp", "1", "--remote-body", "http://x"]).contains("choose one")
+    assert refusal(["see", "--app", "Mail", "--cdp", "1"]).contains("--app")
+    assert refusal(["see", "--image", "a.png", "--app", "Mail"]).contains("reads a file")
+    assert refusal(["mcp", "--remote-token", "t"]).contains("--remote-body")
+    assert refusal(["mcp", "--remote-body", "ftp://x"]).contains("http")
+    assert refusal(["listen", "--asr", "ears"]).contains("--asr")
+    assert refusal(["bench"]).contains("--suite")
+    assert refusal(["recipes", "burn"]).contains("list, clear")
+    assert refusal(["transcribe"]).contains("WAV")
+    assert refusal(["daytona"]).contains("subcommand")
+}
+
+// Choosing a body ------------------------------------------------------------------------------
+
+priv fn plan_refusal(body: BodyArgs, host: HostOs, listening: bool) -> str {
+    match try plan_body(body, host, listening) { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+test "the body and its supervisor follow the options and the computer" {
+    let web = BodyArgs { cdp_port: .Some(9222u16) }
+    assert plan_body(BodyArgs {}, .Mac)? == BodyPlan { supervisor: .Mac, platform: .Mac }
+    assert plan_body(BodyArgs {}, .Linux)? == BodyPlan { supervisor: .Linux, platform: .Linux }
+    assert plan_body(web, .Mac)? == BodyPlan { supervisor: .Terminal, platform: .Browser }
+    assert plan_body(web, .Mac, true)? == BodyPlan { supervisor: .Mac, platform: .Browser }
+    assert plan_refusal(BodyArgs {}, .Other, false).contains("--cdp")
+    assert plan_refusal(BodyArgs { linux: true }, .Mac, false).contains("--linux")
+    assert plan_refusal(BodyArgs { app: "Mail" }, .Linux, false).contains("--app")
+    assert plan_refusal(web, .Linux, true).contains("macOS")
+}
+
+test "a planner that takes only text is never sent a screenshot" {
+    let codex = PlannerSpec.CodexCli("m")
+    assert run_config(RunArgs { task: "t" }, codex, .Mac)?.image_policy == .Never
+    assert (try run_config(RunArgs { task: "t", image: .Always }, codex, .Mac)) is .Err(_)
+    let cfg = run_config(RunArgs { task: "t", image: .Always, batch: .Some(2u64) }, .ClaudeCli("haiku"), .Mac)?
+    assert cfg.image_policy == .Always && cfg.max_actions_per_turn == 2u64
+    assert pilot_config(codex, .Mac, true).human_quiet_ms == 0u64
+}
+
+// Providers ------------------------------------------------------------------------------------
+
+test "planner specs resolve from names and keys" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "sk-a"), ("GROQ_API_KEY", "gk")])?), std.sys.SystemFs } {
+        assert resolve_planner("claude-cli:haiku")?.name() == "claude-cli/haiku"
+        assert resolve_planner("codex-cli:m")?.name() == "codex-cli/m"
+        assert resolve_planner("groq:llama")?.name() == "groq/llama"
+        // No CLI on PATH, so the key decides.
+        let .Anthropic { api_key, .. } = resolve_planner("")? else { assert false; return }
+        assert api_key == "sk-a"
+        assert (try resolve_planner("openai:gpt")) is .Err(_)
+        assert (try resolve_planner("nobody:x")) is .Err(_)
+        assert (try resolve_planner("haiku")) is .Err(_)
+    }
+}
+
+test "decider and speech specs resolve from names and keys" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GEMINI_API_KEY", "g"), ("DEEPGRAM_API_KEY", "d")])?) } {
+        assert resolve_decider("none")? is .RulesOnly
+        assert resolve_decider("heuristic")? is .Heuristic
+        assert resolve_decider("")? is .Gemini { .. }
+        assert (try resolve_decider("jev")) is .Err(_)
+        assert (try resolve_decider("claude-cli:haiku")) is .Err(_)
+        assert resolve_asr(AsrArgs {})? is .Deepgram(_)
+        assert resolve_asr(AsrArgs { engine: "whisper-cpp" })? is .Whisper(_)
+        assert resolve_asr(AsrArgs { engine: "whisper-cli", model: "m.bin" })? is .Cli(_)
+        assert (try resolve_asr(AsrArgs { engine: "whisper-cli" })) is .Err(_)
+        assert (try resolve_asr(AsrArgs { engine: "groq" })) is .Err(_)
+    }
+}
+
+test "the Claude CLI is sent the whole conversation and the newest picture" {
+    let whole = fold_conversation([
+        core.ChatMessage { role: .User, text: "task", image_jpeg: .Some([1u8]) },
+        core.ChatMessage { role: .Assistant, text: "click 1", image_jpeg: .None },
+        core.ChatMessage { role: .User, text: "clicked", image_jpeg: .Some([2u8]) },
+    ])
+    assert whole.text.contains("task") && whole.text.contains("click 1") && whole.text.contains("clicked")
+    assert whole.image_jpeg == .Some([2u8])
+}
+
+test "doctor says which keys are set and never shows one" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("GROQ_API_KEY", "gsk-secret-value"), ("DAYTONA_API_KEY", "dtn-secret-value")])?), std.sys.SystemFs } {
+        let found = inspect_setup(.Mac)
+        found.missing = ["Input Monitoring"]
+        let report = describe_findings(found)
+        assert report.contains("GROQ_API_KEY: set")
+        assert report.contains("DAYTONA_API_KEY: set")
+        assert report.contains("OPENAI_API_KEY: not set")
+        assert report.contains("Input Monitoring: MISSING") && report.contains("Accessibility: allowed")
+        assert report.contains("claude CLI: not found")
+        assert !report.contains("secret-value")
+    }
+}
+
+// Storage --------------------------------------------------------------------------------------
+
+priv fn sample_entry(line: str) -> core.JournalEntry {
+    core.JournalEntry { turn: 1u64, line: line.clone(), app: "Mail", verdict: "allow", result: "ok", ok: true, at_ms: 0u64, ms: 1u64, source: "model" }
+}
+
+test "the audit log links its records and notices an edit" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("ws-audit")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("deep/audit.jsonl")?
+        assert verify_audit_file(path)? == .Missing
+        assert prepare_audit(path)? is .None
+        provide { FileAuditSink(path) } {
+            core.AuditSink.append("first", sample_entry("click 1"))
+            core.AuditSink.append("first", sample_entry("key cmd+s"))
+        }
+        // A second process continues the same chain.
+        provide { FileAuditSink(path) } { core.AuditSink.append("second", sample_entry("scroll down 5")) }
+        assert verify_audit_file(path)? == .Intact(3u64)
+        assert show_audit(path)?.contains("key cmd+s")
+
+        let text = std.sys.Fs.read_text(path)?
+        std.sys.write_text(path, text.replace("key cmd+s", "key cmd+q"))?
+        let check = verify_audit_file(path)?
+        assert check == .Broken { intact: 1u64, at: 2u64 }
+        assert !check.is_ok() && check.explain().contains("record 2")
+    }
+}
+
+priv fn sample_recipe(task: str) -> core.Recipe {
+    core.recipe_from_journal(task, "Mail", [sample_entry("key cmd+n")], "test", 5u64)
+}
+
+test "recipes are saved, replaced, found and cleared" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let dir = std.test.TempDir.with_prefix("ws-recipes")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("recipes.json")?
+        assert load_recipes(path)?.is_empty()
+        save_recipe(path, sample_recipe("Start a note"))?
+        save_recipe(path, sample_recipe("Get mail"))?
+        save_recipe(path, sample_recipe("start a note"))?
+        let all = load_recipes(path)?
+        assert all.len() == 2u64
+        assert find_recipe(all, "Mail", "START A NOTE") is .Some(_)
+        assert find_recipe(all, "Notes", "start a note") is .None
+        assert describe_recipes(all).contains("Get mail")
+
+        assert clear_recipes(path)?
+        assert !clear_recipes(path)?
+        assert load_recipes(path)?.is_empty()
+
+        std.sys.write_text(path, "{broken")?
+        assert (try load_recipes(path)) is .Err(_)
+        assert (try save_recipe(path, sample_recipe("x"))) is .Err(_)
+        assert std.sys.Fs.read_text(path)? == "{broken"
+    }
+}
+
+// Seeing and hearing files ---------------------------------------------------------------------
+
+priv fn sample_picture() -> image.Image {
+    let pixels: Vec<u8> = []
+    for i in 0u64..64u64 * 48u64 {
+        pixels.push((i % 251u64).to_u8())
+        pixels.push(90u8)
+        pixels.push(200u8)
+        pixels.push(255u8)
+    }
+    image.Image { w: 64u32, h: 48u32, pixels }
+}
+
+test "see --image reads PNG and JPEG files and writes a JPEG" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("ws-see")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let png = dir.join("in.png")?
+        let jpeg = dir.join("out.jpg")?
+        std.sys.Fs.write(png, image.png_encode(sample_picture())?)?
+        assert see_picture(SeeArgs { image_path: png, som: true, out_image: jpeg.clone() })? == 0u8
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("64 x 48")
+        assert see_picture(SeeArgs { image_path: jpeg.clone() })? == 0u8
+        std.sys.write_text(jpeg, "not a picture")?
+        assert (try see_picture(SeeArgs { image_path: jpeg })) is .Err(_)
+    }
+}
+
+priv fn put(mut to: Vec<u8>, v: u32, width: u64) {
+    for i in 0u64..width { to.push(((v >> (i * 8u64).to_u32()) & 0xffu32).to_u8()) }
+}
+
+priv fn wav_bytes(samples: [i16], channels: u64, rate: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let size = (samples.len() * 2u64).to_u32()
+    for b in std.bytes.of_str("RIFF") { out.push(b) }
+    put(mut out, 36u32 + size, 4u64)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    put(mut out, 16u32, 4u64)
+    put(mut out, 1u32, 2u64)
+    put(mut out, channels.to_u32(), 2u64)
+    put(mut out, rate, 4u64)
+    put(mut out, rate * channels.to_u32() * 2u32, 4u64)
+    put(mut out, channels.to_u32() * 2u32, 2u64)
+    put(mut out, 16u32, 2u64)
+    for b in std.bytes.of_str("data") { out.push(b) }
+    put(mut out, size, 4u64)
+    for s in samples { put(mut out, (s.to_i32() & 0xffffi32).to_u32(), 2u64) }
+    out
+}
+
+test "WAV files become 16 kHz mono" {
+    let mono = decode_wav16k(wav_bytes([16384i16, -16384i16, 0i16], 1u64, 16_000u32))?
+    assert mono.len() == 3u64
+    assert std.f32.abs(mono[0] - 0.5f32) < 0.001f32 && std.f32.abs(mono[1] + 0.5f32) < 0.001f32
+    // Two channels are averaged, and 32 kHz has twice the samples.
+    let stereo: Vec<i16> = []
+    for _ in 0u64..320u64 { stereo.push(16384i16); stereo.push(0i16) }
+    let half = decode_wav16k(wav_bytes(stereo, 2u64, 32_000u32))?
+    assert half.len() == 160u64
+    assert std.f32.abs(half[80] - 0.25f32) < 0.01f32
+    assert (try decode_wav16k(std.bytes.of_str("RIFFnope"))) is .Err(_)
+}
+
+// The microphone, without one ------------------------------------------------------------------
+
+test "releasing the talk key still hands over what was already captured" {
+    let gate = TalkGate {}
+    // Nothing captured yet is not the end while the key is down.
+    assert gate.allowance(true, 0u64) == .None
+    gate.took(320u64)
+    assert gate.allowance(false, 500u64) == .Some(500u64)
+    gate.took(320u64)
+    // Audio captured after the release is not owed, and pressing again does not reopen the turn.
+    assert gate.allowance(true, 9000u64) == .Some(180u64)
+    gate.took(180u64)
+    assert gate.allowance(false, 9000u64) == .Some(0u64)
+}
+
+test "queued microphone audio is played in order and ends when the queue closes" {
+    let queue: std.sync.Channel<Result<MicChunk, core.WingsuitError>> = std.sync.Channel.new(8u64)
+    defer std.sync.Channel.release(move queue)
+    let _ = queue.try_send(.Ok(MicChunk { samples: Vec.filled(480u64, 0.5f32), end_ms: 130u64 }))
+    let _ = queue.try_send(.Ok(MicChunk { samples: Vec.filled(100u64, 0.25f32), end_ms: 150u64 }))
+    std.sync.Channel.close(queue)
+    provide { DemoDesktop(core.SimState.new()), core.SimClock, core.NeverInterrupt, MacMicAudioSource(queue) } {
+        let out: Vec<f32> = Vec.filled(320u64, 0.0f32)
+        // 160 samples, or 10 ms, of the first chunk are still to come.
+        assert voice.AudioSource.read(mut out)? == voice.AudioBlock { samples: 320u64, end_ms: 120u64 }
+        assert voice.AudioSource.read(mut out)? == voice.AudioBlock { samples: 160u64, end_ms: 130u64 }
+        assert voice.AudioSource.read(mut out)? == voice.AudioBlock { samples: 100u64, end_ms: 150u64 }
+        assert out[0] == 0.25f32
+        assert voice.AudioSource.read(mut out)?.samples == 0u64
+    }
+}
+
+test "a microphone fault reaches the listener" {
+    let queue: std.sync.Channel<Result<MicChunk, core.WingsuitError>> = std.sync.Channel.new(8u64)
+    defer std.sync.Channel.release(move queue)
+    let _ = queue.try_send(.Err(core.WingsuitError.new("unplugged")))
+    provide { DemoDesktop(core.SimState.new()), core.SimClock, core.NeverInterrupt, MacMicAudioSource(queue) } {
+        let out: Vec<f32> = Vec.filled(320u64, 0.0f32)
+        let got = try voice.AudioSource.read(mut out)
+        let .Err(e) = got else { assert false; return }
+        assert e.message == "unplugged"
+    }
+}
+
+// The console ----------------------------------------------------------------------------------
+
+test "screen text cannot send terminal escapes" {
+    assert printable("a\x1b[2Jb\nc") == "a?[2Jb\nc"
+    assert printable("é ✓") == "é ✓"
+}
+
+test "approvals need a terminal and a clear yes" {
+    let .Some(send) = core.parse_action("click 1") else { assert false; return }
+    provide { std.sys.Stdio.Capture } {
+        provide { TerminalOverlay(true) } {
+            std.sys.Stdio.CaptureControl.set_tty(false)
+            assert !core.OverlaySvc.confirm(send, "may send something")
+            assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("declined")
+            std.sys.Stdio.CaptureControl.set_tty(true)
+            std.sys.Stdio.CaptureControl.feed_text("maybe\n")
+            assert !core.OverlaySvc.confirm(send, "may send something")
+            std.sys.Stdio.CaptureControl.feed_text("Y\n")
+            assert core.OverlaySvc.confirm(send, "may send something")
+            // The end of input is a no.
+            assert !core.OverlaySvc.confirm(send, "may send something")
+        }
+        provide { TerminalOverlay(false) } { assert !core.OverlaySvc.confirm(send, "may send something") }
+    }
+}
+
+test "the demo runs and shows the gate" {
+    let report = demo_report()?
+    assert report.contains("via instant")
+    assert report.contains("(Subject): runs")
+    assert report.contains("(Send): asks you first")
+}
+
+// MCP ------------------------------------------------------------------------------------------
+
+/// Answers with one fixed reply, as a model would.
+priv layer FixedPlanner(reply: str): core.Planner {
+    fn name() -> str { "fixed" }
+    fn warm(_system: str) {}
+    fn stream(_system: str, _messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        let _ = on_chunk(.Text("$reply\n"))
+    }
+}
+
+priv fn result_text(r: mcp.Tool.Result) -> str {
+    let out = ""
+    for c in r.content { if c is .Text { text } { out.push(text) } }
+    out
+}
+
+priv fn is_error(r: mcp.Tool.Result) -> bool { r.status == .Error }
+
+/// One tool call on the simulated desktop with a real audit log under `data`.
+priv fn call(name: str, args: str, data: DataDir, mut state: McpState) -> mcp.Tool.Result
+needs { core.SimHandle, core.OverlaySvc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    provide {
+        core.SimEnv, core.SimClock, FixedPlanner("done \"finished\""), core.NoDecider,
+        StopfileInterrupt(data.root), FileAuditSink(data.audit_path()),
+    } { handle_tool_call(name, args, core.PilotConfig { platform: .Sim }, data, mut state) }
+}
+
+test "the MCP catalog has the four tools with valid schemas" {
+    let tools = mcp_tools()?
+    let names: Vec<str> = []
+    for t in tools { names.push(t.name.clone()) }
+    assert names == ["wingsuit_see", "wingsuit_act", "wingsuit_run", "wingsuit_verify_audit"]
+    let _ = mcp.Catalog.new(mcp.Catalog.Spec { tools })?
+}
+
+test "MCP calls look, act, run and verify on the simulated desktop" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-mcp")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState {}
+        let seen = call("wingsuit_see", "", data, mut state)
+        assert !is_error(seen) && result_text(seen).contains("New Message")
+
+        let acted = call("wingsuit_act", "{\"actions\":\"click 1\"}", data, mut state)
+        assert !is_error(acted)
+        assert result_text(acted).contains("click 1") && result_text(acted).contains("Subject")
+
+        let ran = call("wingsuit_run", "{\"task\":\"say so\"}", data, mut state)
+        assert !is_error(ran) && result_text(ran).contains("finished")
+
+        let checked = call("wingsuit_verify_audit", "{}", data, mut state)
+        assert !is_error(checked) && result_text(checked).contains("1 records, chain intact")
+    }
+}
+
+test "MCP refuses what it cannot run and what nobody approved" {
+    let sim = core.SimState.new()
+    sim.screen = .Compose
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, TerminalOverlay(false), DemoDesktop(move sim) } {
+        let dir = std.test.TempDir.with_prefix("ws-mcp")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState {}
+        assert is_error(call("wingsuit_fly", "{}", data, mut state))
+        assert is_error(call("wingsuit_act", "{}", data, mut state))
+        assert is_error(call("wingsuit_act", "{\"actions\":\"please click\"}", data, mut state))
+        assert is_error(call("wingsuit_act", "{\"actions\":\"done\"}", data, mut state))
+        assert is_error(call("wingsuit_run", "{\"task\":\" \"}", data, mut state))
+
+        let sent = call("wingsuit_act", "{\"actions\":\"fill 1 \\\"sam\\\"\\nclick 4\",\"task\":\"write a draft\"}", data, mut state)
+        assert is_error(sent) && result_text(sent).contains("declined")
+        assert core.SimHandle.observe(.Never).window == "New Message"
+    }
+}
+
+test "after the person stops an MCP call nothing acts again" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-mcp")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let data = DataDir { root: dir.path().clone() }
+        let state = McpState {}
+        let stop = dir.join(".wingsuit/stop")?
+        std.sys.Fs.make_dir_all(dir.join(".wingsuit")?)?
+        std.sys.write_text(stop, "")?
+        assert is_error(call("wingsuit_act", "{\"actions\":\"click 1\"}", data, mut state))
+        assert state.stopped
+        std.sys.Fs.remove(stop)?
+        assert is_error(call("wingsuit_act", "{\"actions\":\"click 1\"}", data, mut state))
+        assert core.SimHandle.observe(.Never).window == "Inbox"
+        // Looking is still allowed.
+        assert !is_error(call("wingsuit_see", "{}", data, mut state))
+    }
+}
+
+test "carrying out a task again replays the recipe it saved" {
+    let cfg = core.PilotConfig { platform: .Sim, use_instant: false }
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit } {
+        let dir = std.test.TempDir.with_prefix("ws-run")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("recipes.json")?
+        provide { DemoDesktop(core.SimState.new()), core.SimEnv, core.SimClock, FixedPlanner("click 1\ndone \"opened\"") } {
+            let first = carry_out("start a message", cfg, path)?
+            assert first.outcome is .Done(_) && first.source == "model"
+        }
+        assert load_recipes(path)?.len() == 1u64
+        provide { DemoDesktop(core.SimState.new()), core.SimEnv, core.SimClock, NoPlanner("no model may be asked") } {
+            let again = carry_out("start a message", cfg, path)?
+            assert again.outcome is .Done(_) && again.source == "recipe"
+        }
+    }
+}
+
+test "the MCP server answers over standard input and output" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+        let dir = std.test.TempDir.with_prefix("ws-serve")?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Stdio.CaptureControl.feed_text(std.text.join([
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"wingsuit_see\"}}",
+            "",
+        ], "\n"))
+        let data = DataDir { root: dir.path().clone() }
+        provide { core.SimEnv, core.SimClock, NoPlanner("none"), core.NoDecider, core.NeverInterrupt, core.NullAudit } {
+            assert serve_mcp(core.PilotConfig { platform: .Sim }, data)? == 0u8
+        }
+        let replies = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert replies.contains("wingsuit_verify_audit")
+        assert replies.contains("New Message")
+        for line in replies.lines() { assert line.starts_with("{") }
+    }
+}

@@ -1,0 +1,81 @@
+/// `wingsuit demo`: the pilot on a simulated desktop. Touches nothing real and needs no setup.
+namespace cli
+
+/// The simulated desktop, with its own clock.
+priv layer DemoDesktop(move initial: core.SimState): core.SimHandle {
+    let cell: std.sync.Shared<std.sync.Mutex<core.SimState>> = std.sync.Shared.new_mutex(move initial)
+
+    fn observe(image: core.ImagePolicy) -> core.Observation {
+        std.sync.Shared.with_mutex(cell) { st => st.observe(image) }
+    }
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        std.sync.Shared.with_mutex(cell) { st => st.perform(action, obs)? }
+    }
+    fn settle(timeout_ms: u64) -> core.SettleResult {
+        std.sync.Shared.with_mutex(cell) { st => st.settle(timeout_ms) }
+    }
+    fn now_ms() -> u64 { std.sync.Shared.with_mutex(cell) { st => st.clock_ms } }
+    fn sleep_ms(ms: u64) { std.sync.Shared.with_mutex(cell) { st => st.clock_ms += ms } }
+}
+
+priv fn explain_verdict(v: core.Verdict) -> str {
+    match v {
+        .Allow => "runs",
+        .Confirm(reason) => "asks you first: $reason",
+        .Block(reason) => "refused: $reason",
+    }
+}
+
+/// What the safety gate decides, with no safety model, for a few lines on the compose window.
+priv fn gate_examples() -> Vec<str> {
+    let sim = core.SimState.new()
+    sim.screen = .Compose
+    let obs = sim.observe(.Never)
+    let out: Vec<str> = []
+    for e in obs.elements {
+        let line = match e.label {
+            "Subject" => "fill ${e.id} \"Lunch\"",
+            "Send" | "Discard" => "click ${e.id}",
+            _ => continue,
+        }
+        if core.parse_action(line) is .Some(action) {
+            let verdict = provide { core.NoDecider } { core.review_action(core.GateConfig.default(), action, obs, "write a note", .None) }
+            out.push("  $line  (${e.label}): ${explain_verdict(verdict)}")
+        }
+    }
+    out
+}
+
+/// `x`, which is not negative, with one digit after the point.
+priv fn one_decimal(x: f64) -> str {
+    let tenths = (x * 10.0 + 0.5).to_u64()
+    "${tenths / 10u64}.${tenths % 10u64}"
+}
+
+/// Run every part of the demo and describe it.
+pub fn demo_report() -> str fails { core.WingsuitError } {
+    let c = core.run_email_comparison()
+    let instant = provide {
+        DemoDesktop(core.SimState.new()), core.SimEnv, core.SimClock, NoPlanner("the demo has no model"), core.NoDecider,
+        core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+    } {
+        core.run_pilot("click New Message", core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())
+    }
+    let .Done(_) = instant.outcome else { fail core.WingsuitError.new("the instant command did not finish: ${describe_outcome(instant.outcome)}") }
+    let out: Vec<str> = [
+        "Writing an email on a simulated desktop, in simulated time:",
+        "",
+        "  screenshot loop   ${c.classic_ms} ms, ${c.classic_turns} model turns, ${c.classic_input_tokens} input tokens",
+        "  wingsuit          ${c.wingsuit_ms} ms, ${c.wingsuit_turns} model turns, ${c.wingsuit_input_tokens} input tokens",
+        "  recipe replay     ${c.replay_ms} ms, no model",
+        "",
+        "  ${one_decimal(c.speedup_x)}x faster with ${one_decimal(c.token_reduction_x)}x fewer tokens; these model a 450 ms, 150 token/s model",
+        "",
+        "\"click New Message\" needs no model: ${instant.wall_ms} ms, ${instant.actions} action, via ${instant.source}",
+        "",
+        "Safety gate, for the task \"write a note\":",
+        "",
+    ]
+    for line in gate_examples() { out.push(line.clone()) }
+    std.text.join(out, "\n")
+}

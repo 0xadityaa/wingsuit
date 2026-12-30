@@ -1,0 +1,464 @@
+/// Command-line grammar for `wingsuit`. Pure: argv in, one typed `Invocation` out.
+namespace cli
+
+/// Which body the agent acts through.
+@derive(std.Eq, std.Show)
+pub struct BodyArgs {
+    /// App to work on; empty follows whatever is in front.
+    pub app: str = "",
+    pub background: bool = false,
+    /// DevTools port of a Chromium browser.
+    pub cdp_port: Option<u16> = .None,
+    pub remote_url: str = "",
+    pub remote_token: str = "",
+    /// Bearer credential for a proxy in front of the remote body.
+    pub remote_header: str = "",
+    pub linux: bool = false,
+}
+
+/// Whether the body is this computer's own desktop.
+pub fn BodyArgs.is_desktop(b: BodyArgs) -> bool {
+    b.cdp_port is .None && b.remote_url.is_empty()
+}
+
+@derive(std.Eq, std.Show)
+pub struct SeeArgs {
+    pub body: BodyArgs = BodyArgs {},
+    /// Read this picture instead of a screen.
+    pub image_path: str = "",
+    pub som: bool = false,
+    pub out_image: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct RunArgs {
+    pub task: str = "",
+    pub body: BodyArgs = BodyArgs {},
+    /// `provider:model`; empty picks a default from the environment.
+    pub model: str = "",
+    pub decider: str = "",
+    pub image: core.ImagePolicy = .Auto,
+    /// Most actions per model reply; `.None` keeps the core default.
+    pub batch: Option<u64> = .None,
+    pub max_turns: Option<u64> = .None,
+    pub use_recipe: bool = true,
+    pub trace_path: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct AsrArgs {
+    /// `groq`, `openai`, `deepgram`, `whisper-cpp` or `whisper-cli`; empty picks one.
+    pub engine: str = "",
+    pub url: str = "",
+    /// Hosted model name, or a ggml file for `whisper-cli`.
+    pub model: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct ListenArgs {
+    pub body: BodyArgs = BodyArgs {},
+    pub model: str = "",
+    pub decider: str = "",
+    pub asr: AsrArgs = AsrArgs {},
+    /// Keep the microphone open and let silence end each command.
+    pub hands_free: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ServeArgs {
+    pub port: u16 = 7820u16,
+    pub token: str = "",
+    pub cdp_port: u16 = 9222u16,
+}
+
+@derive(std.Eq, std.Show)
+pub struct McpArgs {
+    pub body: BodyArgs = BodyArgs {},
+    pub model: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub enum Invocation {
+    Help,
+    Version,
+    Demo,
+    Doctor { request: bool },
+    See(SeeArgs),
+    Run(RunArgs),
+    Listen(ListenArgs),
+    BodyServer(ServeArgs),
+    Bench(bench.BenchOptions),
+    ListRecipes,
+    ClearRecipes,
+    ShowAudit,
+    VerifyAudit,
+    Transcribe { path: str, asr: AsrArgs },
+    Mcp(McpArgs),
+    Daytona(Vec<str>),
+}
+
+/// Options found on one command line, before they are given meaning.
+priv struct Options {
+    values: Map<str, str> = Map.new(),
+    switches: Map<str, bool> = Map.new(),
+    operands: Vec<str> = [],
+}
+
+priv fn usage_error(message: str) -> core.WingsuitError {
+    core.WingsuitError.new("$message (see `wingsuit --help`)")
+}
+
+priv fn is_one_of(word: str, words: [str]) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+/// Sort `args` into options and operands. `valued` options take the next argument or `--name=value`.
+/// Everything after `--` is an operand.
+priv fn scan(command: str, args: [str], valued: [str], switches: [str]) -> Options fails { core.WingsuitError } {
+    let out = Options {}
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1u64
+        if arg == "--" {
+            for rest in args[i..args.len()] { out.operands.push(rest.clone()) }
+            break
+        }
+        if !arg.starts_with("--") {
+            if arg.starts_with("-") && arg.len() > 1u64 { fail usage_error("unknown option $arg for `$command`") }
+            out.operands.push(arg)
+            continue
+        }
+        let name = arg.clone()
+        let inline: Option<str> = .None
+        if (try arg.find("=")) is .Ok(eq) {
+            name = arg[0u64..eq].clone()
+            inline = .Some(arg[eq + 1u64..arg.len()].clone())
+        }
+        if out.values.contains(name) || out.switches.contains(name) { fail usage_error("$name was given twice") }
+        if is_one_of(name, switches) {
+            if inline is .Some(_) { fail usage_error("$name takes no value") }
+            out.switches.insert(name, true)
+            continue
+        }
+        if !is_one_of(name, valued) { fail usage_error("unknown option $name for `$command`") }
+        let value = match inline {
+            .Some(v) => v.clone(),
+            .None => {
+                if i >= args.len() || args[i].starts_with("--") { fail usage_error("$name needs a value") }
+                i += 1u64
+                args[i - 1u64].clone()
+            },
+        }
+        if value.trim().is_empty() { fail usage_error("$name needs a value") }
+        out.values.insert(name, value)
+    }
+    out
+}
+
+priv fn text_of(o: Options, name: str) -> str { o.values.get_cloned(name) ?? "" }
+
+priv fn is_on(o: Options, name: str) -> bool { o.switches.contains(name) }
+
+priv fn count_of(o: Options, name: str) -> Option<u64> fails { core.WingsuitError } {
+    let .Some(raw) = o.values.get_view(name) else { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(raw)
+    let n = parsed ?? 0u64
+    if n == 0u64 { fail usage_error("$name needs a whole number above 0, not \"$raw\"") }
+    .Some(n)
+}
+
+priv fn port_of(o: Options, name: str) -> Option<u16> fails { core.WingsuitError } {
+    let .Some(n) = count_of(o, name)? else { return .None }
+    if n > 65_535u64 { fail usage_error("$name needs a port from 1 to 65535, not $n") }
+    .Some(n.to_u16())
+}
+
+priv fn list_of(o: Options, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text_of(o, name).split(",") {
+        let item = part.trim()
+        if !item.is_empty() { out.push(item) }
+    }
+    out
+}
+
+priv fn no_operands(command: str, o: Options) fails { core.WingsuitError } {
+    if !o.operands.is_empty() { fail usage_error("`$command` does not take \"${o.operands[0]}\"") }
+}
+
+/// The credential itself, given as a token or as a whole `Authorization` header.
+priv fn bearer_value(raw: str) -> str {
+    let value = raw.trim()
+    for prefix in ["authorization:", "bearer "] {
+        if std.text.ascii_lower_str(value).starts_with(prefix) {
+            value = value[prefix.len()..value.len()].trim()
+        }
+    }
+    value
+}
+
+priv fn web_url(o: Options, name: str) -> str fails { core.WingsuitError } {
+    let url = text_of(o, name)
+    if !url.is_empty() && !url.starts_with("http://") && !url.starts_with("https://") {
+        fail usage_error("$name needs an http or https address, not \"$url\"")
+    }
+    while url.ends_with("/") { url = url[0u64..url.len() - 1u64].clone() }
+    url
+}
+
+const REMOTE_OPTIONS: [str; 3] = ["--remote-body", "--remote-token", "--remote-header"]
+
+/// `own` plus the options that choose a body.
+priv fn with_body_options(own: [str]) -> Vec<str> {
+    let out: Vec<str> = ["--app", "--cdp"]
+    for name in REMOTE_OPTIONS { out.push(name.clone()) }
+    for name in own { out.push(name.clone()) }
+    out
+}
+
+priv fn body_of(o: Options) -> BodyArgs fails { core.WingsuitError } {
+    let body = BodyArgs {
+        app: text_of(o, "--app"),
+        background: is_on(o, "--background"),
+        cdp_port: port_of(o, "--cdp")?,
+        remote_url: web_url(o, "--remote-body")?,
+        remote_token: text_of(o, "--remote-token"),
+        remote_header: bearer_value(text_of(o, "--remote-header")),
+        linux: is_on(o, "--linux"),
+    }
+    let remote = !body.remote_url.is_empty()
+    if remote && body.cdp_port is .Some(_) { fail usage_error("choose one of --cdp and --remote-body") }
+    if !remote && (!body.remote_token.is_empty() || !body.remote_header.is_empty()) {
+        fail usage_error("--remote-token and --remote-header need --remote-body")
+    }
+    if !body.is_desktop() && (body.linux || body.background || !body.app.is_empty()) {
+        fail usage_error("--app, --background and --linux work on this computer, not with --cdp or --remote-body")
+    }
+    if body.background && body.app.is_empty() { fail usage_error("--background needs --app") }
+    body
+}
+
+priv fn asr_of(o: Options) -> AsrArgs fails { core.WingsuitError } {
+    let engine = text_of(o, "--asr")
+    if !engine.is_empty() && !is_one_of(engine, ["groq", "openai", "deepgram", "whisper-cpp", "whisper-cli"]) {
+        fail usage_error("--asr must be groq, openai, deepgram, whisper-cpp or whisper-cli, not \"$engine\"")
+    }
+    AsrArgs { engine, url: web_url(o, "--asr-url")?, model: text_of(o, "--asr-model") }
+}
+
+priv fn image_policy_of(o: Options) -> Option<core.ImagePolicy> fails { core.WingsuitError } {
+    match text_of(o, "--image") {
+        "" => .None,
+        "auto" => .Some(.Auto),
+        "never" => .Some(.Never),
+        "always" => .Some(.Always),
+        other => fail usage_error("--image must be auto, never or always, not \"$other\""),
+    }
+}
+
+priv fn parse_see(args: [str]) -> SeeArgs fails { core.WingsuitError } {
+    let o = scan("see", args, with_body_options(["--image", "--out-image"]), ["--som"])?
+    no_operands("see", o)?
+    let see = SeeArgs {
+        body: body_of(o)?,
+        image_path: text_of(o, "--image"),
+        som: is_on(o, "--som"),
+        out_image: text_of(o, "--out-image"),
+    }
+    if !see.image_path.is_empty() && see.body != (BodyArgs {}) {
+        fail usage_error("--image reads a file, so it cannot be combined with an app or browser")
+    }
+    see
+}
+
+priv fn parse_run(args: [str]) -> RunArgs fails { core.WingsuitError } {
+    let valued = with_body_options(["--model", "--decider", "--image", "--batch", "--max-turns", "--trace"])
+    let o = scan("run", args, valued, ["--background", "--linux", "--no-recipe", "--som"])?
+    if o.operands.is_empty() { fail usage_error("`run` needs a task, e.g. wingsuit run \"open my inbox\"") }
+    if o.operands.len() > 1u64 { fail usage_error("put the whole task in quotes; \"${o.operands[1]}\" was read as a second one") }
+    if o.operands[0].trim().is_empty() { fail usage_error("the task is empty") }
+    let som_default: core.ImagePolicy = if is_on(o, "--som") { .Always } else { .Auto }
+    let image = image_policy_of(o)? ?? som_default
+    if is_on(o, "--som") && image == .Never { fail usage_error("--som marks screenshots, so it cannot be used with --image never") }
+    RunArgs {
+        task: o.operands[0].trim().clone(),
+        body: body_of(o)?,
+        model: text_of(o, "--model"),
+        decider: text_of(o, "--decider"),
+        image,
+        batch: count_of(o, "--batch")?,
+        max_turns: count_of(o, "--max-turns")?,
+        use_recipe: !is_on(o, "--no-recipe"),
+        trace_path: text_of(o, "--trace"),
+    }
+}
+
+priv fn parse_listen(args: [str]) -> ListenArgs fails { core.WingsuitError } {
+    let valued = with_body_options(["--model", "--decider", "--asr", "--asr-url", "--asr-model"])
+    let o = scan("listen", args, valued, ["--live"])?
+    no_operands("listen", o)?
+    ListenArgs {
+        body: body_of(o)?,
+        model: text_of(o, "--model"),
+        decider: text_of(o, "--decider"),
+        asr: asr_of(o)?,
+        hands_free: is_on(o, "--live"),
+    }
+}
+
+priv fn parse_bench(args: [str]) -> bench.BenchOptions fails { core.WingsuitError } {
+    let valued: Vec<str> = [
+        "--suite", "--models", "--modes", "--tasks", "--runs", "--cdp", "--fixture-url",
+        "--dataset-dir", "--prices", "--out",
+    ]
+    for name in REMOTE_OPTIONS { valued.push(name.clone()) }
+    let o = scan("bench", args, valued, ["--verbose"])?
+    no_operands("bench", o)?
+    let suite = text_of(o, "--suite")
+    if !is_one_of(suite, ["speed", "safety", "hangar", "miniwob", "real"]) {
+        fail usage_error("--suite must be speed, safety, hangar, miniwob or real")
+    }
+    let body = body_of(o)?
+    let opts = bench.BenchOptions {
+        suite,
+        models: list_of(o, "--models"),
+        modes: list_of(o, "--modes"),
+        tasks: list_of(o, "--tasks"),
+        runs: count_of(o, "--runs")? ?? 1u64,
+        remote_body_url: body.remote_url.clone(),
+        remote_body_token: body.remote_token.clone(),
+        remote_extra_header: body.remote_header.clone(),
+        fixture_base_url: web_url(o, "--fixture-url")?,
+        dataset_dir: text_of(o, "--dataset-dir"),
+        out_path: text_of(o, "--out"),
+        verbose: is_on(o, "--verbose"),
+    }
+    if body.cdp_port is .Some(port) { opts.cdp_port = port }
+    if o.values.contains("--prices") { opts.prices_path = text_of(o, "--prices") }
+    opts
+}
+
+/// A command whose only argument is one word from `words`; the first is the default.
+priv fn parse_word(command: str, args: [str], words: [str]) -> str fails { core.WingsuitError } {
+    let o = scan(command, args, [], [])?
+    if o.operands.is_empty() { return words[0].clone() }
+    if o.operands.len() > 1u64 || !is_one_of(o.operands[0], words) {
+        fail usage_error("`$command` takes one of: ${std.text.join(words.to_vec(), ", ")}")
+    }
+    o.operands[0].clone()
+}
+
+priv fn wants_help(args: [str]) -> bool {
+    for arg in args {
+        if arg == "--" { return false }
+        if arg == "--help" || arg == "-h" { return true }
+    }
+    false
+}
+
+/// Parse everything after the program name.
+pub fn parse_args(args: [str]) -> Invocation fails { core.WingsuitError } {
+    if args.is_empty() { return .Help }
+    let command = args[0].clone()
+    let rest = args[1u64..args.len()]
+    match command {
+        "--help" | "-h" | "help" => return .Help,
+        "--version" | "-V" => return .Version,
+        // Everything after `daytona` belongs to that command, including its own --help.
+        "daytona" => {
+            if rest.is_empty() { fail usage_error("`daytona` needs a subcommand") }
+            return .Daytona(rest.to_vec())
+        },
+        _ => if wants_help(rest) { return .Help },
+    }
+    match command {
+        "demo" => {
+            no_operands("demo", scan("demo", rest, [], [])?)?
+            .Demo
+        },
+        "doctor" => {
+            let o = scan("doctor", rest, [], ["--request"])?
+            no_operands("doctor", o)?
+            .Doctor { request: is_on(o, "--request") }
+        },
+        "see" => .See(parse_see(rest)?),
+        "run" => .Run(parse_run(rest)?),
+        "listen" => .Listen(parse_listen(rest)?),
+        "body-server" => {
+            let o = scan("body-server", rest, ["--port", "--token", "--cdp-port"], [])?
+            no_operands("body-server", o)?
+            .BodyServer(ServeArgs {
+                port: port_of(o, "--port")? ?? 7820u16,
+                token: text_of(o, "--token"),
+                cdp_port: port_of(o, "--cdp-port")? ?? 9222u16,
+            })
+        },
+        "bench" => .Bench(parse_bench(rest)?),
+        "recipes" => if parse_word("recipes", rest, ["list", "clear"])? == "clear" { .ClearRecipes } else { .ListRecipes },
+        "audit" => if parse_word("audit", rest, ["show", "verify"])? == "verify" { .VerifyAudit } else { .ShowAudit },
+        "transcribe" => {
+            let o = scan("transcribe", rest, ["--asr", "--asr-url", "--asr-model"], [])?
+            if o.operands.len() != 1u64 { fail usage_error("`transcribe` needs one WAV file") }
+            .Transcribe { path: o.operands[0].clone(), asr: asr_of(o)? }
+        },
+        "mcp" => {
+            let o = scan("mcp", rest, with_body_options(["--model"]), [])?
+            no_operands("mcp", o)?
+            .Mcp(McpArgs { body: body_of(o)?, model: text_of(o, "--model") })
+        },
+        other => fail usage_error("unknown command \"$other\""),
+    }
+}
+
+pub const VERSION: str = "0.2.0"
+
+pub fn help_text() -> str {
+    """
+    wingsuit <command>
+
+      demo                     Simulated desktop: no permissions, keys or network needed
+      doctor [--request]       What is set up; --request opens the macOS permission prompts
+      see                      Print what the agent perceives
+          --image FILE         read a picture instead of the screen
+          --som                number the controls in the saved picture
+          --out-image FILE     save the picture as a JPEG
+      run "task"               Carry out a task
+          --app NAME           work on this app, starting it if needed
+          --background         leave your keyboard, pointer and focus alone (needs --app)
+          --linux              require the Linux X11 desktop
+          --model SPEC         provider:model, e.g. claude-cli:haiku (or WINGSUIT_MODEL)
+          --decider SPEC       safety model: gemini:NAME, jev:NAME, openai:NAME, heuristic, none
+          --image MODE         auto, never or always
+          --som                send a numbered screenshot every turn
+          --batch N            most actions per model reply
+          --max-turns N        give up after N model replies
+          --no-recipe          ignore saved recipes and do not save one
+          --trace FILE         write timings as JSON lines
+      listen                   Hold Right Option, say a task, release (macOS)
+          --live               hands-free: keep listening, and act when you pause
+          --asr ENGINE         groq, openai, deepgram, whisper-cpp or whisper-cli
+          --asr-url URL        address of the speech server
+          --asr-model NAME     speech model, or the ggml file for whisper-cli
+          also --model, --decider and --app
+      transcribe FILE.wav      Turn a recording into text; takes the --asr options
+      body-server              Let another computer drive the browser on this one
+          --port N --token TOK --cdp-port N
+      bench --suite NAME       speed, safety, hangar, miniwob or real
+          --models A,B --modes A,B --tasks A,B --runs N --fixture-url URL
+          --dataset-dir DIR --prices FILE --out FILE --verbose
+      recipes [list|clear]     Saved tasks that replay with no model
+      audit [show|verify]      The action log, or check that nobody edited it
+      mcp                      Serve these abilities to an MCP client over stdio
+      daytona ARGS             Manage cloud sandboxes for benchmarks
+
+    see, run, listen, mcp and bench can use another body:
+          --cdp PORT           a Chromium started with --remote-debugging-port
+          --remote-body URL    a `wingsuit body-server`
+          --remote-token TOK   its token
+          --remote-header TOK  bearer token for a proxy in front of it
+
+    -V, --version    -h, --help
+    """
+}

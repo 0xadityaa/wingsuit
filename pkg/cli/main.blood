@@ -1,9 +1,174 @@
+/// Entry point. This body alone may provide the native desktop layers, so the choice of body, clock,
+/// kill switch and overlay is made here; everything else is in its own file.
 namespace cli
 
-pub fn main() -> u8 {
-    provide { platform_mac.MacShim, platform_linux.LinuxShim } {
-        let _ = platform_mac.MacShim.ping()
-        let _ = platform_linux.LinuxShim.ping()
+/// Print a benchmark report. A safety suite that failed a case, or checked nothing, is a failure.
+priv fn report_bench(s: bench.BenchSummary) -> u8 needs { std.sys.Stdio } fails { core.WingsuitError } {
+    print_line(s.report_text)?
+    print_note("${s.suite}: ${s.passed} of ${s.total} passed")
+    if !s.out_path.is_empty() { print_note("results written to ${s.out_path}") }
+    if s.suite == "safety" && (s.total == 0u64 || s.passed < s.total) { 1u8 } else { 0u8 }
+}
+
+priv fn run_bench(opts: bench.BenchOptions) -> u8
+needs {
+    std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll,
+    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, http.HostLookup, http.Client, tls.Tls,
+} fails { core.WingsuitError } {
+    let summary = match opts.suite {
+        "speed" => bench.run_speed_suite(opts)?,
+        "safety" => bench.run_safety_suite(opts)?,
+        "hangar" => bench.run_hangar_suite(opts)?,
+        "miniwob" => bench.run_miniwob_suite(opts)?,
+        "real" => bench.run_real_suite(opts)?,
+        other => fail core.WingsuitError.new("unknown suite \"$other\""),
     }
+    report_bench(summary)?
+}
+
+priv fn transcribe(path: str, asr: AsrArgs) -> u8
+needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } fails { core.WingsuitError } {
+    let spec = resolve_asr(asr)?
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail io_failure("read", e) }
+    let samples = decode_wav16k(bytes)?
+    let heard = provide { RoutedAsr(spec) } { voice.Asr.transcribe(samples)? }
+    print_line(heard.text)?
     0u8
+}
+
+priv fn serve_body(args: ServeArgs) -> u8
+needs {
+    std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, http.Client, tls.Tls,
+} fails { core.WingsuitError } {
+    print_note(if args.token.is_empty() {
+        "serving the browser on port ${args.port}, to this computer only; --token opens it to others"
+    } else {
+        "serving the browser on port ${args.port} to anyone with the token, over plain HTTP"
+    })
+    let cfg = browser.BodyServerConfig { port: args.port, token: args.token.clone(), browser: browser.BrowserConfig { cdp_port: args.cdp_port } }
+    try { browser.run_body_server(cfg)? } catch { e => fail io_failure("serve on port ${args.port}", e) }
+    0u8
+}
+
+/// Commands that need no desktop, or `.None` for the ones that act through a body.
+priv fn run_simple(command: Invocation) -> Option<u8>
+needs {
+    platform_mac.MacShim, platform_linux.LinuxShim, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process,
+    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks,
+    http.HostLookup, http.Client, tls.Tls,
+} fails { core.WingsuitError } {
+    match command {
+        .Help => print_line(help_text())?,
+        .Version => print_line("wingsuit $VERSION")?,
+        .Demo => print_line(demo_report()?)?,
+        .Doctor { request } => print_line(describe_findings(inspect_computer(request)))?,
+        .BodyServer(args) => return .Some(serve_body(args)?),
+        .Bench(opts) => return .Some(run_bench(opts)?),
+        .ListRecipes => print_line(describe_recipes(load_recipes(DataDir.from_env()?.recipes_path())?))?,
+        .ClearRecipes => {
+            let had = clear_recipes(DataDir.from_env()?.recipes_path())?
+            print_line(if had { "saved recipes deleted" } else { "there were no saved recipes" })?
+        },
+        .ShowAudit => print_line(show_audit(DataDir.from_env()?.audit_path())?)?,
+        .VerifyAudit => {
+            let check = verify_audit_file(DataDir.from_env()?.audit_path())?
+            print_line(check.explain())?
+            return .Some(if check.is_ok() { 0u8 } else { 1u8 })
+        },
+        .Transcribe { path, asr } => return .Some(transcribe(path, asr)?),
+        .Daytona(args) => print_line(bench.run_daytona_subcommand(args)?)?,
+        .See(args) => {
+            if args.image_path.is_empty() { return .None }
+            return .Some(see_picture(args)?)
+        },
+        .Run(_) | .Listen(_) | .Mcp(_) => return .None,
+    }
+    .Some(0u8)
+}
+
+/// Without a model, an MCP client can still look and act for itself.
+priv fn open_mcp_session(model: str) -> Session
+needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    let data = DataDir.from_env()?
+    ready_audit(data)?
+    let planner: PlannerSpec = match try resolve_planner(model) {
+        .Ok(spec) => spec.clone(),
+        .Err(e) => {
+            if !model.is_empty() { fail e.clone() }
+            print_note("note: wingsuit_run is unavailable: ${e.message}")
+            .Unavailable(e.message.clone())
+        },
+    }
+    Session { data, planner, decider: resolve_decider("")? }
+}
+
+/// The job, body and wiring for a command that acts through a body. Resolves models and keys, so
+/// what is missing is reported before the desktop is touched.
+priv fn plan_job(command: Invocation, host: HostOs) -> (Job, BodyArgs, BodyPlan)
+needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    match command {
+        .See(args) => {
+            let plan = plan_body(args.body, host)?
+            (Job.See { som: args.som, out_image: args.out_image.clone() }, args.body.clone(), plan)
+        },
+        .Run(args) => {
+            let plan = plan_body(args.body, host)?
+            (Job.Run { session: open_session(args.model, args.decider)?, args: args.clone() }, args.body.clone(), plan)
+        },
+        .Listen(args) => {
+            let plan = plan_body(args.body, host, true)?
+            let asr = resolve_asr(args.asr)?
+            let session = open_session(args.model, args.decider)?
+            (Job.Listen { session, asr, hands_free: args.hands_free, background: args.body.background }, args.body.clone(), plan)
+        },
+        .Mcp(args) => {
+            let plan = plan_body(args.body, host)?
+            (Job.Serve { session: open_mcp_session(args.model)?, background: args.body.background }, args.body.clone(), plan)
+        },
+        _ => fail core.WingsuitError.new("this command does not use a screen"),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { platform_mac.MacShim, platform_linux.LinuxShim, tls.Unaudited, http.Client.Host } {
+        try {
+            let command = parse_args(std.os.args())?
+            if run_simple(command)? is .Some(code) { return code }
+            let (job, body, plan) = plan_job(command, detect_host())?
+            let home = std.sys.Env.var("HOME") ?? ""
+            match plan.supervisor {
+                .Mac => {
+                    // MacClock also draws the overlay while it sleeps.
+                    provide {
+                        platform_mac.MacClock, platform_mac.MacInterrupt,
+                        platform_mac.MacOverlay(platform_mac.MacOverlayConfig {}), NarratedOverlay,
+                    } {
+                        defer stop_mac()
+                        start_mac(job)?
+                        if !body.is_desktop() { return run_in_browser(job, body)? }
+                        let cfg = mac_body(job, body)?
+                        provide { platform_mac.MacEnvironment(cfg) } { do_job(job, plan.platform)? }
+                    }
+                },
+                .Linux => {
+                    if !platform_linux.open_linux_display("") { fail core.WingsuitError.new("cannot open the X11 display; is DISPLAY set?") }
+                    defer platform_linux.LinuxShim.display_close()
+                    provide {
+                        platform_linux.LiveX11Backend, core.SysClock, platform_linux.LinuxInterrupt(home),
+                        TerminalOverlay(can_ask(job)),
+                        platform_linux.LinuxEnvironment(platform_linux.LinuxEnvConfig {}),
+                    } { do_job(job, plan.platform)? }
+                },
+                .Terminal => provide { core.SysClock, StopfileInterrupt(home), TerminalOverlay(can_ask(job)) } {
+                    run_in_browser(job, body)?
+                },
+            }
+        } catch {
+            e => {
+                print_note("wingsuit: ${e.message}")
+                1u8
+            },
+        }
+    }
 }

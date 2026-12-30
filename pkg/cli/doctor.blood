@@ -1,0 +1,97 @@
+/// `wingsuit doctor`: what works on this computer and what still needs setting up.
+namespace cli
+
+/// Everything the report is built from. Holds which keys are set, never their values.
+@derive(std.Show)
+pub struct Findings {
+    pub host: HostOs,
+    /// Missing macOS permissions, as System Settings names them.
+    pub missing: Vec<str> = [],
+    pub mic: str = "",
+    pub display: str = "",
+    /// Programs found on PATH, with their paths.
+    pub programs: Vec<(str, Option<str>)> = [],
+    pub keys: Vec<(str, bool)> = [],
+    pub planner: str = "",
+    pub decider: str = "",
+}
+
+/// Environment variables that hold a credential wingsuit can use.
+priv fn key_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for p in models.known_providers() {
+        if p.key_env is .Some(name) { if !is_one_of(name, out) { out.push(name.clone()) } }
+    }
+    for name in ["TYPESAFE_API_KEY", "DEEPGRAM_API_KEY", "DAYTONA_API_KEY"] {
+        if !is_one_of(name, out) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn describe_mic(status: platform_mac.MacMicStatus) -> str {
+    match status {
+        .Allowed => "allowed",
+        .NotAsked => "not asked yet; `wingsuit listen` will ask",
+        .Denied => "denied; allow it in System Settings > Privacy & Security > Microphone",
+        .Restricted => "restricted by this computer's administrator",
+    }
+}
+
+/// The parts that are the same on every system.
+pub fn inspect_setup(host: HostOs) -> Findings needs { std.sys.Env, std.sys.Fs } {
+    let found = Findings { host, display: std.sys.Env.var("DISPLAY") ?? "" }
+    for program in ["claude", "codex"] { found.programs.push((program.clone(), find_program(program))) }
+    for name in key_names() {
+        let is_set = std.sys.Env.var_non_empty(name) is .Some(_)
+        found.keys.push((name.clone(), is_set))
+    }
+    found.planner = match try resolve_planner("") { .Ok(spec) => spec.name(), .Err(e) => "none: ${e.message}" }
+    found.decider = match try resolve_decider("") {
+        .Ok(spec) => match spec {
+            .RulesOnly => "none; unclear actions ask you",
+            .Heuristic => "heuristic",
+            .Gemini { model, .. } | .Jev { model, .. } | .Classifier { model, .. } => model.clone(),
+        },
+        .Err(e) => "none: ${e.message}",
+    }
+    found
+}
+
+/// Look at this computer. Prompts for macOS permissions only when `request` is set.
+pub fn inspect_computer(request: bool) -> Findings
+needs { platform_mac.MacShim, platform_linux.LinuxShim, std.sys.Env, std.sys.Fs } {
+    let found = inspect_setup(detect_host())
+    if found.host == .Mac {
+        let granted = if request { platform_mac.MacPermissions.request() } else { platform_mac.MacPermissions.check() }
+        found.missing = granted.missing()
+        found.mic = describe_mic(platform_mac.mic_status())
+    }
+    found
+}
+
+pub fn describe_findings(f: Findings) -> str {
+    let out: Vec<str> = ["wingsuit $VERSION", "", "Desktop"]
+    match f.host {
+        .Mac => {
+            out.push("  macOS")
+            for name in ["Accessibility", "Screen Recording", "Input Monitoring"] {
+                out.push(if is_one_of(name, f.missing) { "  $name: MISSING" } else { "  $name: allowed" })
+            }
+            if !f.missing.is_empty() {
+                out.push("  Allow these for the app that runs wingsuit (your terminal), then restart it; `wingsuit doctor --request` opens the prompts.")
+            }
+            out.push("  Microphone: ${f.mic}")
+        },
+        .Linux => out.push(if f.display.is_empty() { "  Linux: DISPLAY is not set, so there is no desktop to use" } else { "  Linux: X11 on DISPLAY ${f.display}" }),
+        .Other => out.push("  no desktop support here; --cdp and --remote-body still work"),
+    }
+    out.push("")
+    out.push("Models")
+    out.push("  planner: ${f.planner}")
+    out.push("  safety model: ${f.decider}")
+    for (program, path) in f.programs { out.push("  $program CLI: ${path ?? "not found"}") }
+    out.push("")
+    out.push("Keys (values are never shown)")
+    for (name, is_set) in f.keys { out.push("  $name: ${if is_set { "set" } else { "not set" }}") }
+    std.text.join(out, "\n")
+}

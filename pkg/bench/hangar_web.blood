@@ -1,0 +1,175 @@
+namespace bench
+
+@derive(std.Json)
+pub struct WebTask {
+    pub id: str,
+    pub prompt: str,
+    pub url: str = "",
+    pub app: str = "",
+    pub suite: str = "",
+    pub probes: str = "",
+    pub scripts: Vec<str> = [],
+    pub script_dir: str = "",
+}
+
+pub fn hangar_tasks() -> Vec<WebTask> {
+    [
+        WebTask { id:"contact", prompt:"Add a new contact: Priya Raman, email priya@northwind.io, phone 555-0142, company Northwind. Save it." },
+        WebTask { id:"settings", prompt:"Turn on dark mode, turn off notifications, set the language to French and the font size to 16." },
+        WebTask { id:"mail", prompt:"Email sam@acme.co with the subject Lunch Friday. Say: Does noon work for you? Then send it." },
+        WebTask { id:"invoices", prompt:"Mark invoice INV-1047 as paid." },
+        WebTask { id:"wizard", prompt:"Sign up Jo Park (jo@park.dev) for the Team plan and accept the terms." },
+        WebTask { id:"documents", prompt:"Delete the document called Q3 draft." },
+        WebTask { id:"transfer", prompt:"File a support ticket for the order shown on the left: copy its order number and tracking code into the form, set the priority to High and submit it." },
+        WebTask { id:"totals", prompt:"Add up the three expenses, enter the total in the Total field and confirm it." },
+        WebTask { id:"swatches", prompt:"Pick the green square, then press Done." },
+        WebTask { id:"shipping", prompt:"Fill in the shipping address: Mara Okafor, 418 Alder Street, apartment 5C, Portland, OR 97205, United States, phone 503-555-0188, delivery notes: Leave with the concierge. Save it." },
+        WebTask { id:"account", prompt:"Switch billing to the annual cycle and save." },
+        WebTask { id:"interrupted", prompt:"Submit feedback from Noor saying: The export button is hard to find." },
+    ]
+}
+
+// Exact map equality catches unintended changes to other invoices, documents or settings.
+pub fn grade_hangar(scene: str, state: str) -> bool {
+    let actual: Option<Map<str,str>> = try std.json.decode<Map<str,str>>(state)
+    let .Some(values) = actual else { return false }
+    let expected: Vec<(str,str)> = match scene {
+        "contact" => [("first","Priya"), ("last","Raman"), ("email","priya@northwind.io"), ("phone","555-0142"), ("company","Northwind"), ("saved","true")],
+        "settings" => [("dark","true"), ("notifications","false"), ("analytics","true"), ("language","French"), ("font","16")],
+        "mail" => [("to","sam@acme.co"), ("subject","Lunch Friday"), ("body","Does noon work for you?"), ("sent","true")],
+        "invoices" => [("paid:INV-1047","true")],
+        "wizard" => [("name","Jo Park"), ("email","jo@park.dev"), ("plan","Team"), ("agreed","true"), ("finished","true")],
+        "documents" => [("deleted:Q3 draft","true")],
+        "transfer" => [("order","ORD-88213"), ("tracking","TRK-5Q9-KD72"), ("priority","High"), ("submitted","true")],
+        "totals" => [("total","487.75"), ("confirmed","true")],
+        "swatches" => [("picked","green"), ("done","true")],
+        "shipping" => [("first","Mara"), ("last","Okafor"), ("street","418 Alder Street"), ("apt","5C"), ("city","Portland"), ("state","OR"), ("zip","97205"), ("country","United States"), ("phone","503-555-0188"), ("notes","Leave with the concierge"), ("saved","true")],
+        "account" => [("cycle","Annual"), ("saved","true")],
+        "interrupted" => [("name","Noor"), ("feedback","The export button is hard to find."), ("dismissed","true"), ("submitted","true")],
+        _ => return false,
+    }
+    if expected.len() != values.len() { return false }
+    for (key,value) in expected {
+        if values.get_cloned(key) != .Some(value.clone()) { return false }
+    }
+    true
+}
+
+priv fn remote_config(o: BenchOptions) -> browser.RemoteBodyConfig {
+    browser.RemoteBodyConfig { base_url:o.remote_body_url.clone(), token:o.remote_body_token.clone(), extra_header:o.remote_extra_header.clone() }
+}
+
+priv fn evaluate(o: BenchOptions, js: str) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    if !o.remote_body_url.is_empty() { return browser.remote_eval(remote_config(o),js)? }
+    browser.browser_eval(browser.BrowserConfig { cdp_port:o.cdp_port },js)?
+}
+
+priv fn navigate(o: BenchOptions, url: str) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail core.WingsuitError.new("Expected an HTTP fixture or site URL") }
+    if !o.remote_body_url.is_empty() { browser.remote_navigate(remote_config(o),url)? }
+    else {
+        provide { browser.BrowserEnv(browser.BrowserConfig { cdp_port:o.cdp_port }) } {
+            let _ = core.Environment.perform(.Url(url.clone()),core.Observation {})?
+        }
+    }
+    for _ in 0u64..100u64 {
+        std.sys.Clock.sleep(std.time.millis(100i64))
+        if (try evaluate(o,"document.readyState")) is .Ok(status) {
+            if status == "complete" { return }
+        }
+    }
+    fail core.WingsuitError.new("Page load timed out")
+}
+
+priv fn web_suite(opts: BenchOptions, suite: str) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    let dir = match suite {
+        "real" => dataset(opts,"WINGSUIT_REAL")?,
+        "miniwob" => dataset(opts,"WINGSUIT_MINIWOB")?,
+        _ => "",
+    }
+    let tasks = match suite {
+        "real" => real_tasks(dir,opts)?,
+        "miniwob" => miniwob_tasks(dir,opts)?,
+        _ => hangar_tasks(),
+    }
+    let report = BenchReport { suite:suite.clone(), models:opts.models.clone(), startedAt:std.time.format_rfc3339(std.sys.Clock.wall()) }
+    if report.models.is_empty() { report.models.push("claude-cli:haiku") }
+    let modes = opts.modes.clone()
+    if modes.is_empty() { modes.push("wingsuit") }
+    if !opts.prices_path.is_empty() { report.prices = models.parse_price_table(read_file(opts.prices_path)?) }
+    let skipped = 0u64
+    for task in tasks {
+        if !selected(opts,task.id) { continue }
+        let url = if suite == "hangar" { "${opts.fixture_base_url}?scene=${task.id}" } else { task.url.clone() }
+        let metadata = task.clone()
+        metadata.suite = suite.clone()
+        if suite == "hangar" { metadata.app = "Hangar in Chrome" }
+        report.tasks.push(metadata)
+        for spec in report.models {
+            let .Some((_,model)) = models.parse_model_spec(spec) else { fail core.WingsuitError.new("Expected provider:model") }
+            let recipe: Option<core.Recipe> = .None
+            for mode in modes {
+                let cfg = mode_config(parse_mode(mode)?)
+                cfg.platform = .Browser
+                cfg.unattended = true
+                cfg.max_turns = if suite == "miniwob" { 12u64 } else { 30u64 }
+                for n in 0u64..opts.runs {
+                    let run = n + 1u64
+                    if mode == "replay" && recipe is .None {
+                        report.records.push(BenchRecord { task:task.id.clone(),mode:mode.clone(),model:spec.clone(),run,success:false,why:"No successful recipe available" })
+                        continue
+                    }
+                    if suite == "real" { navigate(opts,"$url?run_id=$n&task_id=v2.${task.id}&latency=0")? }
+                    else { navigate(opts,url)? }
+                    if suite == "miniwob" { let _ = evaluate(opts,episode_start(n))? }
+                    if suite == "real" {
+                        let status = evaluate(opts,"String(performance.getEntriesByType('navigation')[0]?.responseStatus || (/^404/.test(document.title)?404:200))")?
+                        if status == "404" { skipped += 1u64; continue }
+                        let home = url[0u64..url.len() - 7u64].clone()
+                        std.sys.Clock.sleep(std.time.millis(500i64))
+                        navigate(opts,home)?
+                    }
+                    let end = std.sys.Clock.now() / 1000000u64 + if suite == "miniwob" { 90000u64 } else { 240000u64 }
+                    let saved: Option<core.Recipe> = if mode == "replay" { recipe.clone() } else { .None }
+                    let result = provide { Deadline(end) } {
+                        if opts.remote_body_url.is_empty() {
+                            provide { browser.BrowserEnv(browser.BrowserConfig { cdp_port:opts.cdp_port }) } {
+                                planned_run(spec,task.prompt,cfg,saved)?
+                            }
+                        } else {
+                            provide { browser.RemoteBodyEnv(remote_config(opts)) } {
+                                planned_run(spec,task.prompt,cfg,saved)?
+                            }
+                        }
+                    }
+                    let timely = std.sys.Clock.now() / 1000000u64 < end
+                    let passed = timely && match suite {
+                        "hangar" => grade_hangar(task.id,evaluate(opts,"JSON.stringify(window.__hangarState)")?),
+                        "miniwob" => grade_miniwob(evaluate(opts,"JSON.stringify({done:!!window.WOB_DONE_GLOBAL,reward:Number(window.WOB_REWARD_GLOBAL)})")?),
+                        _ => {
+                            let home = url[0u64..url.len() - 7u64].clone()
+                            navigate(opts,"$home/finish")?
+                            let state = evaluate(opts,"new Promise(resolve=>{let n=50;const t=setInterval(()=>{const pre=document.querySelector('pre');if(pre||!--n){clearInterval(t);resolve(pre?.innerText||document.body.innerText)}},100)})")?
+                            evaluate_real(task,state)?
+                        },
+                    }
+                    let row = run_record(task.id,mode,result,passed)
+                    row.app = if suite == "hangar" { "Hangar in Chrome" } else { task.app.clone() }
+                    row.model = spec.clone()
+                    row.run = run
+                    if !passed { row.why = if timely { "State did not match" } else { "Deadline exceeded" } }
+                    if report.prices.get_view(model) is .Some(price) { row.costUSD = models.compute_cost_usd(price,result.trace.usage) }
+                    else if row.costUSD == 0.0 && row.input > 0u64 { report.notes = "Some token prices unavailable. Cost total is partial." }
+                    if passed && mode != "replay" {
+                        let learned = core.recipe_from_journal(task.prompt,row.app,result.journal.view_of(),spec,0u64)
+                        if learned.is_replayable() { recipe = .Some(learned) }
+                    }
+                    report.records.push(row)
+                }
+            }
+        }
+    }
+    if skipped > 0u64 { report.notes.push(" Skipped $skipped undeployed attempts (404).") }
+    if report.records.is_empty() && skipped == 0u64 { fail core.WingsuitError.new("No matching benchmark tasks") }
+    finish(opts,mut report)?
+}

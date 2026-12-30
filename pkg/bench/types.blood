@@ -1,0 +1,193 @@
+namespace bench
+
+@derive(std.Copy, std.Json)
+pub struct PhaseTotals {
+    pub observe: u64 = 0u64,
+    pub model: u64 = 0u64,
+    pub gate: u64 = 0u64,
+    pub act: u64 = 0u64,
+    pub settle: u64 = 0u64,
+    pub expect: u64 = 0u64,
+}
+
+@derive(std.Json)
+pub struct BenchRecord {
+    pub task: str,
+    pub success: bool,
+    pub suite: str = "",
+    pub app: str = "",
+    pub model: str = "",
+    pub mode: str = "",
+    pub run: u64 = 1u64,
+    pub source: str = "",
+    pub outcome: str = "",
+    pub why: str = "",
+    pub actions: u64 = 0u64,
+    pub turns: u64 = 0u64,
+    pub approvals: u64 = 0u64,
+    pub input: u64 = 0u64,
+    pub cachedInput: u64 = 0u64,
+    pub output: u64 = 0u64,
+    pub costUSD: f64 = 0.0,
+    pub firstActionMs: u64 = 0u64,
+    pub wallMs: f64 = 0.0,
+    pub phases: PhaseTotals = PhaseTotals {},
+    pub steps: Vec<str> = [],
+    pub voice_to_action_ms: u64 = 0u64,
+    pub asr_ms: u64 = 0u64,
+}
+
+@derive(std.Json)
+pub struct ReportMode {
+    pub id: str,
+    pub title: str,
+}
+
+@derive(std.Json)
+pub struct BenchReport {
+    pub suite: str,
+    pub records: Vec<BenchRecord> = [],
+    pub notes: str = "",
+    pub models: Vec<str> = [],
+    pub modes: Vec<ReportMode> = [],
+    pub tasks: Vec<WebTask> = [],
+    pub machine: str = "unknown",
+    pub os: str = "unknown",
+    pub startedAt: str = "",
+    pub prices: Map<str, models.ModelPrice> = Map.new(),
+}
+
+@derive(std.Copy)
+pub enum AblationMode { Classic, Tree, Settle, Batch, Diff, Wingsuit, Replay }
+
+pub fn mode_config(mode: AblationMode) -> core.PilotConfig {
+    let classic = mode is .Classic
+    let fixed = classic || mode is .Tree
+    let single = fixed || mode is .Settle
+    let full = mode is .Wingsuit | .Replay
+    core.PilotConfig {
+        use_instant: false, show_tree: !classic, use_som: !classic,
+        use_visual_heuristics: !classic, use_expect: full,
+        use_diffs: full || mode is .Diff, stream_execution: !single,
+        max_actions_per_turn: if single { 1u64 } else { 12u64 },
+        fixed_sleep_ms: if fixed { .Some(1000u64) } else { .None },
+        image_policy: if classic { .Always } else { .Auto },
+        recipe_fallback: !(mode is .Replay),
+    }
+}
+
+priv fn env_value(name: str) -> str needs { std.sys.Env } {
+    let .Ok(value) = try std.os.env(name) else { return "" }
+    value
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    let data: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(s) = data else { fail core.WingsuitError.new("Cannot read $path") }
+    s
+}
+
+/// Linear interpolation between adjacent sorted observations.
+pub fn percentile(sorted: [f64], percent: u64) -> f64 {
+    if sorted.is_empty() { return 0.0 }
+    let last = sorted.len() - 1u64
+    if percent >= 100u64 { return sorted[last] }
+    let pos = last * percent
+    let i = pos / 100u64
+    if i == last { return sorted[i] }
+    sorted[i] + (sorted[i + 1u64] - sorted[i]) * (pos % 100u64).to_f64() / 100.0
+}
+
+priv fn finish(opts: BenchOptions, mut report: BenchReport) -> BenchSummary needs { std.sys.Fs } fails { core.WingsuitError } {
+    report.os = match std.os.target() { .Linux => "Linux", .MacOs => "macOS", .Windows => "Windows", .Wasm => "Wasm" }
+    let times: Vec<f64> = []
+    let task_ids: Map<str,bool> = Map.new()
+    let mode_ids: Map<str,bool> = Map.new()
+    for t in report.tasks { task_ids.insert(t.id.clone(),true) }
+    for m in report.modes { mode_ids.insert(m.id.clone(),true) }
+    let summary = BenchSummary { suite: report.suite.clone(), out_path: opts.out_path.clone() }
+    for i in 0u64..report.records.len() {
+        report.records[i].suite = report.suite.clone()
+        let r = report.records[i]
+        if !task_ids.contains(r.task) {
+            task_ids.insert(r.task.clone(),true)
+            report.tasks.push(WebTask { id:r.task.clone(),prompt:r.task.clone(),suite:report.suite.clone() })
+        }
+        if !mode_ids.contains(r.mode) {
+            mode_ids.insert(r.mode.clone(),true)
+            report.modes.push(ReportMode { id:r.mode.clone(),title:r.mode.clone() })
+        }
+        summary.total += 1u64
+        if r.success { summary.passed += 1u64 }
+        if !r.success { summary.report_text.push(" ${r.task}/${r.mode}: ${r.outcome}") }
+        summary.total_cost_usd += r.costUSD
+        times.push(r.wallMs)
+    }
+    std.slice.sort_f64(mut times)
+    summary.median_ms = percentile(times.view_of(),50u64)
+    let p95 = percentile(times.view_of(),95u64)
+    summary.report_text = "${report.suite} ${summary.passed}/${summary.total} passed, median ${summary.median_ms} ms, p95 $p95 ms, USD ${summary.total_cost_usd}. ${report.notes}${summary.report_text}"
+    if !opts.out_path.is_empty() {
+        let data = std.json.encode(report)
+        let bytes = std.bytes.of_str(data)
+        if (try std.sys.Fs.write(opts.out_path,bytes)) is .Err(_) { fail core.WingsuitError.new("Cannot write ${opts.out_path}") }
+    }
+    summary
+}
+
+priv fn run_record(task: str, mode: str, r: core.RunResult, success: bool) -> BenchRecord {
+    let row = BenchRecord { task:task.clone(), mode:mode.clone(), success, actions:r.actions, turns:r.turns, approvals:r.approvals,
+        wallMs:r.wall_ms.to_f64(), source:r.source.clone(), input:r.trace.usage.input, cachedInput:r.trace.usage.cached_input,
+        output:r.trace.usage.output, costUSD:r.trace.usage.cost_usd,
+        outcome:match r.outcome { .Done(s) => "done: $s", .Asked(s) => "asked: $s", .Stopped => "stopped", .Failed(s) => "failed: $s" } }
+    for span in r.trace.spans {
+        match span.name {
+            "act" => row.phases.act += span.ms,
+            "observe" => row.phases.observe += span.ms,
+            "model" => row.phases.model += span.ms,
+            "gate" => row.phases.gate += span.ms,
+            "settle" => row.phases.settle += span.ms,
+            "expect" => row.phases.expect += span.ms,
+            "first-action" => if row.firstActionMs == 0u64 { row.firstActionMs = span.ms },
+            _ => (),
+        }
+    }
+    for step in r.journal { row.steps.push("${step.line}  ->  ${step.result}") }
+    row
+}
+
+priv fn parse_mode(name: str) -> AblationMode fails { core.WingsuitError } {
+    match name {
+        "classic" => .Classic, "tree" => .Tree, "settle" => .Settle,
+        "batch" => .Batch, "diff" => .Diff, "wingsuit" => .Wingsuit, "replay" => .Replay,
+        _ => fail core.WingsuitError.new("Unknown mode $name"),
+    }
+}
+
+priv layer Deadline(end_ms: u64): core.InterruptSvc needs { std.sys.Clock } {
+    fn is_stopped() -> bool { std.sys.Clock.now() / 1000000u64 >= end_ms }
+    fn human_active(_ms: u64) -> bool { false }
+    fn stop() {}
+    fn reset() {}
+}
+
+priv fn planned_run(spec: str, prompt: str, cfg: core.PilotConfig, saved: Option<core.Recipe>) -> core.RunResult
+    needs { core.Environment, core.InterruptSvc, std.sys.Clock, std.sys.Env, std.sys.Process, http.Client } fails { core.WingsuitError } {
+    let .Some((provider,model)) = models.parse_model_spec(spec) else { fail core.WingsuitError.new("Expected provider:model") }
+    provide { core.SysClock, core.NoDecider, core.AutoApproveOverlay, core.NullAudit } {
+        if provider == "claude-cli" {
+            provide { models.ClaudeCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+        } else if provider == "codex-cli" {
+            provide { models.CodexCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+        } else {
+            let .Some(p) = models.lookup_provider(provider) else { fail core.WingsuitError.new("Unknown provider $provider") }
+            let key = if p.key_env is .Some(name) { env_value(name) } else { "" }
+            if p.key_env is .Some(_) && key.is_empty() && saved is .None { fail core.WingsuitError.new("Missing credentials for $provider") }
+            if provider == "anthropic" {
+                provide { models.AnthropicPlanner(model,key,p.base_url,4096u64) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+            } else {
+                provide { models.OpenAICompatPlanner(provider,model,key,p.base_url,.None) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+            }
+        }
+    }
+}

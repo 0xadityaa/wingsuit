@@ -1,0 +1,79 @@
+namespace bench
+
+priv fn real_task(v: std.json.Value, opts: BenchOptions) -> Option<WebTask> {
+    let id = models.json_get_str(v,"id") ?? (models.json_get_str(v,"task_id") ?? "")
+    let prompt = models.json_get_str(v,"goal") ?? (models.json_get_str(v,"prompt") ?? (models.json_get_str(v,"instruction") ?? ""))
+    if id.is_empty() || prompt.is_empty() || !selected(opts,id) { return .None }
+    let site = models.json_get_str(v,"site") ?? id.split("-")[0].clone()
+    let base = models.json_get_str(v,"url") ?? (models.json_get_str(v,"base_url") ?? "")
+    if models.json_get_obj(v,"website") is .Some(web) { base = models.json_get_str(web,"url") ?? base.clone() }
+    if !opts.fixture_base_url.is_empty() { base = opts.fixture_base_url.replace("{site}",site) }
+    base = std.text.trim_matches(base,"/")
+    let scripts: Vec<str> = []
+    if models.json_get_arr(v,"evals") is .Some(checks) {
+        for check in checks {
+            if models.json_get_str(check,"script") is .Some(script) { scripts.push(script.clone()) }
+        }
+    }
+    .Some(WebTask { id:id.clone(),prompt:prompt.clone(),app:"REAL: $site in Chrome",url:"$base/config",scripts })
+}
+
+priv fn real_definitions(data: str, opts: BenchOptions) -> Vec<WebTask> fails { core.WingsuitError } {
+    let .Ok(root) = try std.json.Value.parse(data) else { fail core.WingsuitError.new("Invalid REAL JSON") }
+    let entries = if (try root.get("tasks")) is .Ok(items) { items } else { root }
+    let tasks: Vec<WebTask> = []
+    if entries.is_array() {
+        for i in 0u64..entries.len() {
+            let .Ok(v) = try entries.at(i) else { continue }
+            if real_task(v,opts) is .Some(task) { tasks.push(task) }
+        }
+    } else if real_task(entries,opts) is .Some(task) { tasks.push(task) }
+    tasks
+}
+
+pub fn real_tasks(dir: str, opts: BenchOptions) -> Vec<WebTask> needs { std.sys.Fs } fails { core.WingsuitError } {
+    if dir.ends_with(".json") { return real_definitions(read_file(dir)?,opts)? }
+    if (try std.sys.Fs.stat("$dir/tasks.json")) is .Ok(_) { return real_definitions(read_file("$dir/tasks.json")?,opts)? }
+    let folder = dir.clone()
+    for sub in ["src/agisdk/REAL/browsergym/webclones/v2/tasks","v2/tasks","tasks"] {
+        if (try std.sys.Fs.stat("$dir/$sub")) is .Ok(_) { folder = "$dir/$sub"; break }
+    }
+    let .Ok(files) = try std.sys.Fs.list(folder) else { fail core.WingsuitError.new("Cannot list $folder") }
+    let names: Vec<str> = []
+    for file in files { if file.name.ends_with(".json") { names.push(file.name.clone()) } }
+    names.sort()
+    let tasks: Vec<WebTask> = []
+    for name in names {
+        for t in real_definitions(read_file("$folder/$name")?,opts)? {
+            let task = t.clone()
+            task.script_dir = "$folder/../eval_scripts"
+            tasks.push(task)
+        }
+    }
+    tasks
+}
+
+pub fn grade_real(state: str) -> bool {
+    let .Ok(v) = try std.json.Value.parse(state) else { return false }
+    models.json_get_bool(v,"success") ?? ((models.json_get_f64(v,"reward") ?? 0.0) >= 1.0)
+}
+
+// REAL v2 eval_scripts accept a JSON filename and print SUCCESS or FAILURE.
+priv fn evaluate_real(task: WebTask, state: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { core.WingsuitError } {
+    if task.scripts.is_empty() || task.script_dir.is_empty() { return grade_real(state) }
+    let (pid,n) = std.sys.Fs.temp_seed("real")
+    let tmp = std.os.temp_name("/tmp","wingsuit-real",pid,n)
+    if (try std.sys.Fs.create_dir_mode(tmp,448u32)) is .Err(_) { fail core.WingsuitError.new("Cannot create private REAL directory") }
+    defer { let _ = try std.sys.Fs.remove_tree(tmp) }
+    let path = "$tmp/state.json"
+    if (try std.sys.Fs.write(path,std.bytes.of_str(state))) is .Err(_) { fail core.WingsuitError.new("Cannot write REAL state") }
+    for script in task.scripts {
+        if !script.starts_with("eval_") || !script.ends_with(".py") || script.contains("/") || script.contains("\\") { fail core.WingsuitError.new("Invalid evaluator filename") }
+        if (try std.sys.Fs.stat("${task.script_dir}/$script")) is .Err(_) { return grade_real(state) }
+        let cmd = std.sys.Command { program:"python3",args:[script.clone(),path.clone()],cwd:task.script_dir.clone(),stdout:.Capture,stderr:.Null,timeout_ns:30000000000u64 }
+        let output: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        let .Some(result) = output else { fail core.WingsuitError.new("REAL evaluator failed") }
+        if result.stdout.trim() != "SUCCESS" { return false }
+    }
+    true
+}

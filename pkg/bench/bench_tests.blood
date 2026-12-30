@@ -1,0 +1,121 @@
+namespace bench
+
+test "offline speed scenarios" {
+    let result = provide { std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } { run_speed_suite(BenchOptions {})? }
+    assert result.total >= 25u64
+    assert result.passed == result.total
+}
+test "safety regression cases" {
+    let result = provide { std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } { run_safety_suite(BenchOptions {})? }
+    assert result.total >= 20u64
+    assert result.passed == result.total
+}
+
+test "Hangar accepts complete states and rejects missing or extra effects" {
+    assert grade_hangar("contact","{\"first\": \"Priya\", \"last\": \"Raman\", \"email\": \"priya@northwind.io\", \"phone\": \"555-0142\", \"company\": \"Northwind\", \"saved\": \"true\"}")
+    assert grade_hangar("settings","{\"dark\": \"true\", \"notifications\": \"false\", \"analytics\": \"true\", \"language\": \"French\", \"font\": \"16\"}")
+    assert grade_hangar("mail","{\"to\": \"sam@acme.co\", \"subject\": \"Lunch Friday\", \"body\": \"Does noon work for you?\", \"sent\": \"true\"}")
+    assert grade_hangar("invoices","{\"paid:INV-1047\": \"true\"}")
+    assert grade_hangar("wizard","{\"name\": \"Jo Park\", \"email\": \"jo@park.dev\", \"plan\": \"Team\", \"agreed\": \"true\", \"finished\": \"true\"}")
+    assert grade_hangar("documents","{\"deleted:Q3 draft\": \"true\"}")
+    assert grade_hangar("transfer","{\"order\": \"ORD-88213\", \"tracking\": \"TRK-5Q9-KD72\", \"priority\": \"High\", \"submitted\": \"true\"}")
+    assert grade_hangar("totals","{\"total\": \"487.75\", \"confirmed\": \"true\"}")
+    assert grade_hangar("swatches","{\"picked\": \"green\", \"done\": \"true\"}")
+    assert grade_hangar("shipping","{\"first\": \"Mara\", \"last\": \"Okafor\", \"street\": \"418 Alder Street\", \"apt\": \"5C\", \"city\": \"Portland\", \"state\": \"OR\", \"zip\": \"97205\", \"country\": \"United States\", \"phone\": \"503-555-0188\", \"notes\": \"Leave with the concierge\", \"saved\": \"true\"}")
+    assert grade_hangar("account","{\"cycle\": \"Annual\", \"saved\": \"true\"}")
+    assert grade_hangar("interrupted","{\"name\": \"Noor\", \"feedback\": \"The export button is hard to find.\", \"dismissed\": \"true\", \"submitted\": \"true\"}")
+    for scene in hangar_tasks() { assert !grade_hangar(scene.id,"{}") }
+    assert !grade_hangar("documents","{\"deleted:Q3 draft\":\"true\",\"deleted:Q3 report\":\"true\"}")
+}
+
+test "prices cover every requested model and CLI alias" {
+    provide { std.sys.SystemFs } {
+        let prices = models.parse_price_table(read_file("bench/prices.json")?)
+        assert prices.len() == 13u64
+        for name in ["haiku","sonnet","opus","claude-haiku-4-5","claude-sonnet-4-6","claude-opus-4-6","gpt-4o","gpt-4.1","gpt-4.1-mini","gemini-2.5-flash","gemini-2.5-pro","deepseek-chat","llama-3.3-70b-versatile"] {
+            let .Some(p) = prices.get_view(name) else { assert false; return }
+            assert p.input > 0.0 && p.output > 0.0
+            assert !p.source.is_empty()
+        }
+        let .Some(price) = prices.get_view("haiku") else { assert false; return }
+        assert models.compute_cost_usd(price,core.Usage { input:1000000u64 }) == 1.0
+    }
+}
+
+test "modes incrementally enable tree settle batching diffs expect and strict replay" {
+    assert !mode_config(.Classic).show_tree
+    assert mode_config(.Tree).show_tree
+    assert mode_config(.Tree).fixed_sleep_ms is .Some(_)
+    assert mode_config(.Settle).fixed_sleep_ms is .None
+    assert mode_config(.Settle).max_actions_per_turn == 1u64
+    assert mode_config(.Batch).stream_execution && !mode_config(.Batch).use_diffs
+    assert mode_config(.Diff).use_diffs && !mode_config(.Diff).use_expect
+    assert mode_config(.Wingsuit).use_expect
+    assert !mode_config(.Replay).recipe_fallback
+    assert (try parse_mode("invalid")) is .Err(_)
+    assert percentile([10.0,20.0,30.0,40.0],50u64) == 25.0
+    assert percentile([],95u64) == 0.0
+}
+
+test "dataset loading filters HTML and REAL tasks and grades completed episodes" {
+    provide { std.sys.SystemFs } {
+        let opts = BenchOptions { tasks:["hangar"],fixture_base_url:"http://localhost" }
+        let tasks = miniwob_tasks("bench/fixtures",opts)?
+        assert tasks.len() == 1u64
+        assert tasks[0].url == "http://localhost/hangar.html"
+        let cases = real_tasks("bench/results/v1-swift/real-sonnet.json",BenchOptions { tasks:["dashdish-1"],fixture_base_url:"https://{site}.example" })?
+        assert cases.len() == 1u64
+        assert cases[0].url == "https://dashdish.example/config"
+    }
+    assert grade_miniwob("{\"done\":true,\"reward\":1}")
+    assert !grade_miniwob("{\"done\":false,\"reward\":1}")
+    assert grade_miniwob("{\"done\":true,\"reward\":0.2}")
+    assert !grade_miniwob("{\"done\":true,\"reward\":-1}")
+    assert grade_real("{\"success\":true}")
+    assert !grade_real("{\"success\":false,\"reward\":1}")
+    assert !grade_real("missing")
+}
+
+test "Daytona parsing filters environment fields and errors without networking" {
+    assert env_assignment("# ignored\nexport TEST_VALUE='fixture'\n","TEST_VALUE") == "fixture"
+    assert env_assignment("OTHER=fixture","TEST_VALUE").is_empty()
+    assert daytona_response("list","[{\"id\":\"abc\",\"name\":\"box\",\"state\":\"started\",\"env\":\"ignored\"}]")? == "abc box started\n"
+    assert daytona_response("preview","{\"url\":\"https://example.test\"}")? == "https://example.test"
+    assert daytona_response("exec","{\"exitCode\":3,\"result\":\"test\"}")? == "exit 3\ntest"
+    assert (try daytona_response("list","{}")) is .Err(_)
+    assert (try daytona_request(["delete","../other"])) is .Err(_)
+    assert (try daytona_request(["preview","sandbox","65536"])) is .Err(_)
+    assert (try daytona_request(["create","--image","example"])) is .Ok(_)
+}
+
+test "receipt round trip on an in-memory filesystem" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live } {
+        let result = run_safety_suite(BenchOptions { out_path:"/receipt.json" })?
+        let json = read_file(result.out_path)?
+        let receipt: Option<BenchReport> = try std.json.decode<BenchReport>(json)
+        let .Some(report) = receipt else { assert false; return }
+        assert report.records.len() == result.total
+        assert report.tasks.len() == result.total
+        assert !report.startedAt.is_empty()
+        assert !json.contains("private-sentinel")
+    }
+}
+
+test "toolbox credentials are restricted to Daytona HTTPS origins" {
+    let args = ["exec","abc","echo","test"]
+    assert (try exec_request(args,"{\"url\":\"https://proxy.daytona.io/toolbox\"}")) is .Ok(_)
+    assert (try exec_request(args,"{\"url\":\"https://proxy.daytona.io.example.test/\"}")) is .Err(_)
+    assert (try exec_request(args,"{\"url\":\"http://proxy.daytona.io\"}")) is .Err(_)
+}
+
+test "REAL v2 nested website and script metadata" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("/real/v2/tasks")?
+        let task = "{\"id\":\"demo-1\",\"goal\":\"Find an item\",\"website\":{\"url\":\"https://demo.example/\"},\"evals\":[{\"script\":\"eval_demo_1.py\"}]}"
+        std.sys.Fs.write("/real/v2/tasks/demo-1.json",std.bytes.of_str(task))?
+        let cases = real_tasks("/real",BenchOptions {})?
+        assert cases.len() == 1u64
+        assert cases[0].url == "https://demo.example/config"
+        assert cases[0].scripts[0] == "eval_demo_1.py"
+    }
+}

@@ -166,7 +166,24 @@ priv fn remote_request(cfg: RemoteBodyConfig, path: str, body: str) -> http.Clie
         req = next
     }
     if !cfg.extra_header.is_empty() {
-        let .Ok(next) = try req.with_header("Authorization","Bearer ${cfg.extra_header}") else { fail core.WingsuitError.new("invalid bearer header") }
+        if cfg.extra_header.contains(":") {
+            for entry in cfg.extra_header.split(";") {
+                let trimmed = entry.trim()
+                if trimmed.is_empty() { continue }
+                let .Ok(colon) = try trimmed.find(":") else { fail core.WingsuitError.new("invalid extra header") }
+                let hdr_name = trimmed[0u64..colon].trim()
+                let hdr_val = trimmed[colon + 1u64..trimmed.len()].trim()
+                if hdr_name.is_empty() { fail core.WingsuitError.new("invalid extra header name") }
+                let .Ok(next) = try req.with_header(hdr_name, hdr_val) else { fail core.WingsuitError.new("invalid extra header") }
+                req = next
+            }
+        } else {
+            let .Ok(next) = try req.with_header("Authorization","Bearer ${cfg.extra_header}") else { fail core.WingsuitError.new("invalid bearer header") }
+            req = next
+        }
+    }
+    if cfg.base_url.contains("daytona") {
+        let .Ok(next) = try req.with_header("X-Daytona-Skip-Preview-Warning","true") else { fail core.WingsuitError.new("invalid daytona header") }
         req = next
     }
     req.with_max_response_bytes(16777216u64)

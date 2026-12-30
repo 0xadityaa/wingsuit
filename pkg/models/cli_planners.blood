@@ -63,6 +63,21 @@ pub fn parse_claude_cli_line(line: str, prev_billed: f64) -> (Option<core.PlanCh
     (.None, false, prev_billed)
 }
 
+/// Fold a full multi-turn conversation into one message carrying the newest screenshot.
+pub fn fold_claude_cli_messages(messages: [core.ChatMessage]) -> core.ChatMessage {
+    let text = ""
+    let picture: Option<Vec<u8>> = .None
+    for m in messages {
+        if !text.is_empty() { text.push("\n\n") }
+        if messages.len() > 1u64 {
+            text.push(if m.role == .User { "[screen and results]\n" } else { "[your earlier actions]\n" })
+        }
+        text.push(m.text)
+        if m.image_jpeg is .Some(jpeg) { picture = .Some(jpeg.clone()) }
+    }
+    core.ChatMessage { role: .User, text, image_jpeg: picture }
+}
+
 /// One-shot / single-turn streaming `claude-cli` planner.
 pub layer ClaudeCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Env } {
     fn name() -> str { "claude-cli/$model" }
@@ -78,7 +93,7 @@ pub layer ClaudeCliPlanner(model: str): core.Planner needs { std.sys.Process, st
             "--tools", "", "--strict-mcp-config",
             "--setting-sources", "", "--no-session-persistence",
         ]
-        let payload = build_claude_cli_input(messages[messages.len() - 1u64])
+        let payload = build_claude_cli_input(fold_claude_cli_messages(messages))
         stream_cli("claude", args, payload, on_chunk)?
     }
 }

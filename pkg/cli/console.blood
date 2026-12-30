@@ -1,0 +1,88 @@
+/// Everything the person reads or answers in the terminal. Progress goes to stderr, so stdout holds
+/// only results (and, for `mcp`, only protocol messages).
+namespace cli
+
+/// Text without control characters. Labels and window titles come from the screen, and an escape
+/// sequence in one could redraw an approval question.
+pub fn printable(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        let c1 = b == 0xc2u8 && i + 1u64 < text.len() && text.byte(i + 1u64) < 0xa0u8
+        if (b < 0x20u8 && b != '\n' && b != '\t') || b == 0x7fu8 || c1 {
+            out.push_byte('?')
+        } else if i > 0u64 && text.byte(i - 1u64) == 0xc2u8 && b < 0xa0u8 {
+            continue // second half of the C1 control replaced above
+        } else {
+            out.push_byte(b)
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn print_line(text: str) needs { std.sys.Stdio } fails { core.WingsuitError } {
+    let line = printable(text)
+    line.push("\n")
+    try { std.sys.Stdio.write_out(line)? } catch { _ => fail core.WingsuitError.new("could not write to standard output") }
+}
+
+pub fn print_note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(printable(text)) }
+
+/// The progress line for an event, or `.None` when there is nothing worth a line.
+pub fn narrate(event: core.PilotEvent) -> Option<str> {
+    match event {
+        .Turn(n) => .Some("turn $n"),
+        .Observed { elements, image, ms } => .Some("  saw $elements elements${if image { " and a screenshot" } else { "" }} in $ms ms"),
+        .Note(text) => if text.is_empty() { .None } else { .Some("  # $text") },
+        .ActionLine(line) => .Some("  $line"),
+        .Result(note) => if note == "ok" { .None } else { .Some("    -> $note") },
+        .Confirm { line, reason } => .Some("  APPROVAL NEEDED  $line: $reason"),
+        .Blocked { line, reason } => .Some("  BLOCKED  $line: $reason"),
+        .Paused => .Some("  (you are using the computer; waiting)"),
+        .Resumed => .Some("  (resuming)"),
+        .Said(text) => .Some("  wingsuit: $text"),
+        .InstantMatched(_) => .Some("instant command, no model needed"),
+        .RecipeMatched(steps) => .Some("replaying a saved recipe ($steps steps, no model); --no-recipe skips it"),
+        .StallDetected(turns) => .Some("  the screen has not changed for $turns turns"),
+    }
+}
+
+/// Read one line and say whether it is a yes. End of input is a no.
+priv fn read_yes() -> bool needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got: Option<u64> = try std.sys.Stdio.read_in(mut buf)
+        if (got ?? 0u64) == 0u64 { break }
+        if buf.view_of()[buf.len() - 1u64] == '\n' { break }
+    }
+    let answer = std.text.ascii_lower_str(std.text.from_utf8_lossy(buf.view_of()).trim())
+    answer == "y" || answer == "yes"
+}
+
+/// Progress on stderr and approvals from the keyboard. With `can_ask` false, or with nobody at a
+/// terminal, every approval is declined.
+pub layer TerminalOverlay(can_ask: bool): core.OverlaySvc needs { std.sys.Stdio } {
+    fn emit(event: core.PilotEvent) {
+        if narrate(event) is .Some(line) { print_note(line) }
+    }
+    fn confirm(_action: core.Action, _reason: str) -> bool {
+        if !can_ask || !std.sys.Stdio.is_tty(0i32) {
+            print_note("    declined: nobody is at a terminal to approve it")
+            return false
+        }
+        print_note("    type y and Return to allow it, anything else to decline:")
+        read_yes()
+    }
+}
+
+/// Adds progress on stderr to an overlay that already asks for approvals by itself.
+pub layer NarratedOverlay: core.OverlaySvc needs { core.OverlaySvc, std.sys.Stdio } {
+    fn emit(event: core.PilotEvent) {
+        if narrate(event) is .Some(line) { print_note(line) }
+        core.OverlaySvc.emit(event)
+    }
+    fn confirm(action: core.Action, reason: str) -> bool {
+        print_note("    Option+Y allows it, Esc declines")
+        core.OverlaySvc.confirm(action, reason)
+    }
+}

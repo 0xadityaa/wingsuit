@@ -1,0 +1,40 @@
+namespace bench
+
+priv fn selected(opts: BenchOptions, id: str) -> bool {
+    if opts.tasks.is_empty() { return true }
+    for name in opts.tasks { if id == name { return true } }
+    false
+}
+
+priv fn dataset(opts: BenchOptions, key: str) -> str needs { std.sys.Env } fails { core.WingsuitError } {
+    if !opts.dataset_dir.is_empty() { return opts.dataset_dir.clone() }
+    let dir = env_value(key)
+    if dir.is_empty() { fail core.WingsuitError.new("Set $key or provide a dataset directory") }
+    dir
+}
+
+pub fn miniwob_tasks(dir: str, opts: BenchOptions) -> Vec<WebTask> needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Ok(files) = try std.sys.Fs.list(dir) else { fail core.WingsuitError.new("Cannot list $dir") }
+    let names: Vec<str> = []
+    for file in files {
+        if file.name.ends_with(".html") && file.name != "index.html" && !file.hidden {
+            let id = file.name[0u64..file.name.len() - 5u64].clone()
+            if selected(opts,id) { names.push(id) }
+        }
+    }
+    names.sort()
+    let tasks: Vec<WebTask> = []
+    for id in names {
+        tasks.push(WebTask { id:id.clone(), prompt:"Complete the MiniWoB instruction on the page. Stop when the episode ends.",app:"MiniWoB++ in Chrome",url:"${opts.fixture_base_url}/$id.html" })
+    }
+    tasks
+}
+
+priv fn episode_start(seed: u64) -> str {
+    "(()=>{let s=$seed;Math.random=()=>((s=(Math.imul(1664525,s)+1013904223)>>>0)/4294967296); if(Math.seedrandom)Math.seedrandom('$seed');core.EPISODE_MAX_TIME=1e9;core.startEpisodeReal();return 'started'})()"
+}
+
+pub fn grade_miniwob(state: str) -> bool {
+    let .Ok(v) = try std.json.Value.parse(state) else { return false }
+    (models.json_get_bool(v,"done") ?? false) && (models.json_get_f64(v,"reward") ?? 0.0) > 0.0
+}

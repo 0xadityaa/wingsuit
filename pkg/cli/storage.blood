@@ -1,0 +1,298 @@
+/// What wingsuit keeps between runs, all under `~/.wingsuit`: the hash-chained audit log, saved
+/// recipes, and optional timing traces.
+namespace cli
+
+/// The directory wingsuit keeps its files in.
+@derive(std.Eq, std.Show)
+pub struct DataDir {
+    pub root: str,
+}
+
+pub fn DataDir.from_env() -> DataDir needs { std.sys.Env } fails { core.WingsuitError } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail core.WingsuitError.new("HOME is not set") }
+    DataDir { root: std.path.join(home, ".wingsuit") }
+}
+
+pub fn DataDir.audit_path(d: DataDir) -> str { std.path.join(d.root, "audit.jsonl") }
+
+pub fn DataDir.recipes_path(d: DataDir) -> str { std.path.join(d.root, "recipes.json") }
+
+/// Only the owner may read a new file: the log quotes tasks and typed text.
+priv const OWNER_ONLY: u32 = 384u32
+
+priv fn io_failure(what: str, e: std.sys.IoError) -> core.WingsuitError {
+    core.WingsuitError.new("could not $what ${e.path}: ${e.kind}")
+}
+
+priv fn make_parent(path: str) needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Ok(dir) = try std.path.parent(path) else { return }
+    if dir.is_empty() { return }
+    try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail io_failure("create", e) }
+}
+
+/// The file's text, or `.None` if there is no such file.
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { core.WingsuitError } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        std.sys.IoError { kind, path: at } => fail io_failure("read", std.sys.IoError { kind, path: at }),
+        std.Malformed { .. } => fail core.WingsuitError.new("$path is not UTF-8 text"),
+    }
+}
+
+// Audit log ------------------------------------------------------------------------------------
+
+/// Whether the first record was hashed with SHA-256, as wingsuit 0.1 did.
+priv fn is_sha256_log(content: str) -> bool {
+    let end = content.find("\n") ?? content.len()
+    let first: Option<core.AuditRecord> = try std.json.decode<core.AuditRecord>(content[0u64..end])
+    let .Some(rec) = first else { return false }
+    let digest: Vec<u8> = Vec.filled(32u64, 0u8)
+    std.crypto.sha256_into(std.bytes.of_str("${rec.prev}${rec.body}"), mut digest)
+    core.bytes_to_hex(digest) == rec.hash
+}
+
+/// Get the log at `path` ready to append to, and fail if it cannot be written. A log from wingsuit
+/// 0.1 uses another hash, so it is moved aside unchanged and its new path is returned.
+pub fn prepare_audit(path: str) -> Option<str> needs { std.sys.Fs } fails { core.WingsuitError } {
+    make_parent(path)?
+    let moved: Option<str> = .None
+    if read_optional(path)? is .Some(content) {
+        if is_sha256_log(content) {
+            let (pid, seed) = std.sys.Fs.temp_seed("audit")
+            let aside = "$path.v1-$pid-$seed"
+            try { std.sys.Fs.rename(path, aside)? } catch { e => fail io_failure("move", e) }
+            moved = .Some(aside)
+        }
+    }
+    try {
+        let fd = open_audit_file(path)?
+        std.sys.Fs.close(move fd)?
+    } catch { e => fail io_failure("open", e) }
+    moved
+}
+
+priv fn open_audit_file(path: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, OWNER_ONLY)?
+}
+
+/// The end of a log: the hash to chain onto, and whether the last write was cut short.
+priv struct AuditTail {
+    hash: str,
+    torn: bool = false,
+}
+
+/// Read only the last line, however long the log is. A last line that is not a record yields the
+/// genesis hash, so `verify` reports the damage instead of the chain hiding it.
+priv fn read_tail(fd: std.os.Fd, size: u64) -> AuditTail needs { std.sys.Fs } fails { std.sys.IoError } {
+    if size == 0u64 { return AuditTail { hash: core.audit_genesis() } }
+    let span = 16_384u64
+    loop {
+        let from = if size > span { size - span } else { 0u64 }
+        let bytes = std.sys.Fs.read_exact_at(fd, from, size - from)?
+        let torn = bytes[bytes.len() - 1u64] != '\n'
+        let end = if torn { bytes.len() } else { bytes.len() - 1u64 }
+        let start = end
+        while start > 0u64 && bytes[start - 1u64] != '\n' { start -= 1u64 }
+        if start > 0u64 || from == 0u64 {
+            let line = std.text.from_utf8_lossy(bytes.view_of()[start..end])
+            let rec: Option<core.AuditRecord> = try std.json.decode<core.AuditRecord>(line)
+            let hash = match rec {
+                .Some(r) => r.hash.clone(),
+                .None => core.audit_genesis(),
+            }
+            break AuditTail { hash, torn }
+        }
+        span = span * 2u64
+    }
+}
+
+/// Add one record. Holding a lock and re-reading the tail keeps the chain whole when two wingsuits
+/// run at once.
+pub fn append_audit(path: str, task: str, entry: core.JournalEntry) needs { std.sys.Fs } fails { core.WingsuitError } {
+    try {
+        std.sys.Fs.with_lock("$path.lock", .Exclusive) {
+            let fd = open_audit_file(path)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let size = std.sys.Fs.size(fd)?
+            let tail = read_tail(fd, size)?
+            let line = if tail.torn { "\n" } else { "" }
+            line.push(std.json.encode(core.make_audit_record(tail.hash, task, entry)))
+            line.push("\n")
+            let bytes = std.bytes.of_str(line)
+            let done = 0u64
+            while done < bytes.len() {
+                done += std.sys.Fs.write_at(fd, size + done, bytes.view_of()[done..bytes.len()])?
+            }
+        }?
+    } catch { e => fail io_failure("write", e) }
+}
+
+/// Appends every action to the log at `path`. Call `prepare_audit` first.
+pub layer FileAuditSink(path: str): core.AuditSink needs { std.sys.Fs, std.sys.Stdio } {
+    fn append(task: str, entry: core.JournalEntry) {
+        if (try append_audit(path, task, entry)) is .Err(e) {
+            std.sys.Stdio.eprintln("warning: this action is missing from the audit log: ${e.message}")
+        }
+    }
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum AuditCheck {
+    Missing,
+    Intact(u64),
+    /// 1-based number of the first record that does not fit.
+    Broken { intact: u64, at: u64 },
+    /// Written by wingsuit 0.1, which used SHA-256.
+    OlderFormat,
+}
+
+pub fn AuditCheck.explain(c: AuditCheck) -> str {
+    match c {
+        .Missing => "no audit log yet",
+        .Intact(n) => "$n records, chain intact",
+        .Broken { intact, at } => "BROKEN at record $at: the log was edited or damaged after it was written ($intact records before it are intact)",
+        .OlderFormat => "written by wingsuit 0.1 in an older format; the next run sets it aside and starts a new log",
+    }
+}
+
+pub fn AuditCheck.is_ok(c: AuditCheck) -> bool { c is .Missing | .Intact(_) }
+
+pub fn verify_audit_file(path: str) -> AuditCheck needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(content) = read_optional(path)? else { return .Missing }
+    let (intact, broken) = core.verify_audit_jsonl(content)
+    match broken {
+        .None => .Intact(intact),
+        .Some(at) => if at == 1u64 && is_sha256_log(content) { .OlderFormat } else { .Broken { intact, at } },
+    }
+}
+
+/// One readable line per record. Lines that are not records are shown as they are.
+pub fn show_audit(path: str) -> str needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(content) = read_optional(path)? else { return "no audit log yet" }
+    let out: Vec<str> = []
+    for line in content.lines() {
+        if line.trim().is_empty() { continue }
+        let rec: Option<core.AuditRecord> = try std.json.decode<core.AuditRecord>(line)
+        let body: Option<core.AuditBody> = match rec {
+            .Some(r) => try std.json.decode<core.AuditBody>(r.body),
+            .None => .None,
+        }
+        match body {
+            .Some(b) => {
+                let target = if b.target is .Some(t) { " ($t)" } else { "" }
+                out.push("${b.app}: ${b.action}$target  [${b.verdict}] -> ${b.result}  | ${b.task}")
+            },
+            .None => out.push(line.clone()),
+        }
+    }
+    if out.is_empty() { "no audit log yet" } else { std.text.join(out, "\n") }
+}
+
+// Recipes --------------------------------------------------------------------------------------
+
+/// Every saved recipe. A file that cannot be understood is an error, so it is never overwritten.
+pub fn load_recipes(path: str) -> Vec<core.Recipe> needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Some(content) = read_optional(path)? else { return [] }
+    let parsed: Option<Vec<core.Recipe>> = try std.json.decode<Vec<core.Recipe>>(content)
+    let .Some(recipes) = parsed else {
+        fail core.WingsuitError.new("$path is damaged; `wingsuit recipes clear` starts over")
+    }
+    recipes
+}
+
+/// The recipe for this app and task, ignoring case, spacing and closing punctuation.
+pub fn find_recipe(recipes: [core.Recipe], app: str, task: str) -> Option<core.Recipe> {
+    let wanted = core.recipe_filename(app, task)
+    for r in recipes {
+        if core.recipe_filename(r.app, r.task) == wanted { return .Some(r.clone()) }
+    }
+    .None
+}
+
+/// Save `recipe`, replacing the one for the same app and task.
+pub fn save_recipe(path: str, recipe: core.Recipe) needs { std.sys.Fs } fails { core.WingsuitError } {
+    make_parent(path)?
+    let id = core.recipe_filename(recipe.app, recipe.task)
+    try {
+        std.sys.Fs.with_lock("$path.lock", .Exclusive) {
+            let kept: Vec<core.Recipe> = [recipe.clone()]
+            for r in load_recipes(path)? {
+                if core.recipe_filename(r.app, r.task) != id { kept.push(r.clone()) }
+            }
+            save_recipes(path, kept)?
+        }?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail io_failure("lock", std.sys.IoError { kind, path: at }),
+        core.WingsuitError { message } => fail core.WingsuitError { message },
+    }
+}
+
+/// Replace the whole file at once, so a crash cannot leave half of it.
+pub fn save_recipes(path: str, recipes: [core.Recipe]) needs { std.sys.Fs } fails { core.WingsuitError } {
+    make_parent(path)?
+    let text = std.json.encode(recipes.to_vec())
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { e => fail io_failure("write", e) }
+}
+
+/// Delete every saved recipe, readable or not. Returns whether there was a file.
+pub fn clear_recipes(path: str) -> bool needs { std.sys.Fs } fails { core.WingsuitError } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => false,
+        e => fail io_failure("delete", e),
+    }
+}
+
+pub fn describe_recipes(recipes: [core.Recipe]) -> str {
+    if recipes.is_empty() { return "no saved recipes yet; one is saved after a task succeeds" }
+    let out: Vec<str> = []
+    for r in recipes { out.push("${r.app}: ${r.task}  (${r.steps.len()} steps, from ${r.recorded_with})") }
+    std.text.join(out, "\n")
+}
+
+// Traces ---------------------------------------------------------------------------------------
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct TraceSummary {
+    pub task: str,
+    pub outcome: str,
+    pub source: str,
+    pub turns: u64,
+    pub actions: u64,
+    pub approvals: u64,
+    pub wall_ms: u64,
+    pub usage: core.Usage,
+}
+
+/// Write one JSON line per timing span, then a `TraceSummary` line.
+pub fn write_trace(path: str, task: str, run: core.RunResult) needs { std.sys.Fs } fails { core.WingsuitError } {
+    let out = ""
+    for span in run.trace.spans {
+        out.push(std.json.encode(span))
+        out.push("\n")
+    }
+    out.push(std.json.encode(TraceSummary {
+        task: task.clone(),
+        outcome: describe_outcome(run.outcome),
+        source: run.source.clone(),
+        turns: run.turns,
+        actions: run.actions,
+        approvals: run.approvals,
+        wall_ms: run.wall_ms,
+        usage: run.trace.usage,
+    }))
+    out.push("\n")
+    make_parent(path)?
+    try { std.sys.write_text(path, out)? } catch { e => fail io_failure("write", e) }
+}
+
+pub fn describe_outcome(outcome: core.RunOutcome) -> str {
+    match outcome {
+        .Done(summary) => "done: $summary",
+        .Asked(question) => "needs an answer: $question",
+        .Stopped => "stopped",
+        .Failed(reason) => "failed: $reason",
+    }
+}

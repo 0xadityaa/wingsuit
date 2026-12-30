@@ -1,0 +1,237 @@
+/// Turns `provider:model` specs into planners, safety deciders and speech engines. The decider and
+/// speech routers are single layers, so callers wire one type whatever was chosen. The planner is
+/// chosen by `do_job` instead: the compiler refuses a layer that provides a streaming HTTP layer.
+namespace cli
+
+/// Holds API keys, so it is deliberately not `Show`.
+pub enum PlannerSpec {
+    Anthropic { model: str, api_key: str, base_url: str },
+    OpenAICompat { provider: str, model: str, api_key: str, base_url: str },
+    ClaudeCli(str),
+    CodexCli(str),
+    /// No model is set up; using it fails with this reason.
+    Unavailable(str),
+}
+
+pub fn PlannerSpec.name(s: PlannerSpec) -> str {
+    match s {
+        .Anthropic { model, .. } => "anthropic/$model",
+        .OpenAICompat { provider, model, .. } => "$provider/$model",
+        .ClaudeCli(model) => "claude-cli/$model",
+        .CodexCli(model) => "codex-cli/$model",
+        .Unavailable(_) => "none",
+    }
+}
+
+/// Full path of `program` on PATH.
+pub fn find_program(program: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if dir.is_empty() { continue }
+        let path = std.path.join(dir, program)
+        if (try std.sys.Fs.exists(path)) is .Ok(true) { return .Some(path) }
+    }
+    .None
+}
+
+priv fn provider_ids() -> str {
+    let ids: Vec<str> = ["claude-cli", "codex-cli"]
+    for p in models.known_providers() { ids.push(p.id.clone()) }
+    std.text.join(ids, ", ")
+}
+
+/// The provider and its key, failing when the key is not set.
+priv fn provider_with_key(id: str) -> (models.ProviderSpec, str) needs { std.sys.Env } fails { core.WingsuitError } {
+    let .Some(provider) = models.lookup_provider(id) else {
+        fail core.WingsuitError.new("unknown provider \"$id\"; known: ${provider_ids()}")
+    }
+    let key = match provider.key_env {
+        .Some(name) => required_key(name)?,
+        .None => "",
+    }
+    (provider, key)
+}
+
+priv fn required_key(name: str) -> str needs { std.sys.Env } fails { core.WingsuitError } {
+    let .Some(key) = std.sys.Env.var_non_empty(name) else { fail core.WingsuitError.new("$name is not set") }
+    key.trim()
+}
+
+/// Resolve `spec`, or `WINGSUIT_MODEL`, or whatever this computer already has: an installed Claude Code
+/// or Codex, then an Anthropic key.
+pub fn resolve_planner(spec: str) -> PlannerSpec needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
+    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_MODEL") ?? default_model()? } else { spec.clone() }
+    let .Some((id, model)) = models.parse_model_spec(chosen) else {
+        fail core.WingsuitError.new("name a model as provider:model, e.g. claude-cli:haiku, not \"$chosen\"")
+    }
+    if id == "claude-cli" { return .ClaudeCli(model) }
+    if id == "codex-cli" { return .CodexCli(model) }
+    let (provider, api_key) = provider_with_key(id)?
+    if id == "anthropic" { return .Anthropic { model, api_key, base_url: provider.base_url.clone() } }
+    .OpenAICompat { provider: id, model, api_key, base_url: provider.base_url.clone() }
+}
+
+priv fn default_model() -> str needs { std.sys.Env, std.sys.Fs } fails { core.WingsuitError } {
+    if find_program("claude") is .Some(_) { return "claude-cli:haiku" }
+    if find_program("codex") is .Some(_) { return "codex-cli:o4-mini" }
+    if std.sys.Env.var_non_empty("ANTHROPIC_API_KEY") is .Some(_) { return "anthropic:claude-haiku-4-5" }
+    fail core.WingsuitError.new("no model is set up: install Claude Code or Codex and sign in, or set an API key and pass --model provider:model")
+}
+
+/// The whole conversation as one message with the newest picture. The Claude CLI is started afresh
+/// for every reply and is sent only the last message, which after the first turn names no task.
+priv fn fold_conversation(messages: [core.ChatMessage]) -> core.ChatMessage {
+    let text = ""
+    let picture: Option<Vec<u8>> = .None
+    for m in messages {
+        if !text.is_empty() { text.push("\n\n") }
+        if messages.len() > 1u64 { text.push(if m.role == .User { "[screen and results]\n" } else { "[your earlier actions]\n" }) }
+        text.push(m.text)
+        if m.image_jpeg is .Some(jpeg) { picture = .Some(jpeg.clone()) }
+    }
+    core.ChatMessage { role: .User, text, image_jpeg: picture }
+}
+
+/// Sends the Claude CLI the whole conversation every time.
+pub layer WholeConversation: core.Planner needs { core.Planner } {
+    fn name() -> str { core.Planner.name() }
+    fn warm(system: str) { core.Planner.warm(system) }
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        core.Planner.stream(system, [fold_conversation(messages)], on_chunk)?
+    }
+}
+
+/// Stands in when no model is set up; every use fails with `reason`.
+pub layer NoPlanner(reason: str): core.Planner {
+    fn name() -> str { "none" }
+    fn warm(_system: str) {}
+    fn stream(_system: str, _messages: [core.ChatMessage], _on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        fail core.WingsuitError.new(reason)
+    }
+}
+
+/// Holds API keys, so it is deliberately not `Show`.
+pub enum DeciderSpec {
+    /// Local rules only; anything unclear asks the person.
+    RulesOnly,
+    Heuristic,
+    Gemini { model: str, api_key: str },
+    Jev { model: str, api_key: str },
+    Classifier { model: str, api_key: str, base_url: str },
+}
+
+/// Resolve `spec`, or `WINGSUIT_DECIDER`, or the first decision model with a key.
+pub fn resolve_decider(spec: str) -> DeciderSpec needs { std.sys.Env } fails { core.WingsuitError } {
+    let chosen = if spec.is_empty() { std.sys.Env.var_non_empty("WINGSUIT_DECIDER") ?? "" } else { spec.clone() }
+    if chosen.is_empty() {
+        if std.sys.Env.var_non_empty("GEMINI_API_KEY") is .Some(_) { chosen = "gemini" }
+        else if std.sys.Env.var_non_empty("TYPESAFE_API_KEY") is .Some(_) { chosen = "jev" }
+        else { chosen = "none" }
+    }
+    match chosen {
+        "none" => return .RulesOnly,
+        "heuristic" => return .Heuristic,
+        "gemini" => chosen = "gemini:gemini-decision-2",
+        "jev" => chosen = "jev:jev-latest",
+        _ => (),
+    }
+    let .Some((id, model)) = models.parse_model_spec(chosen) else {
+        fail core.WingsuitError.new("name a decider as gemini:NAME, jev:NAME, openai:NAME, heuristic or none, not \"$chosen\"")
+    }
+    if id == "gemini" { return .Gemini { model, api_key: required_key("GEMINI_API_KEY")? } }
+    if id == "jev" { return .Jev { model, api_key: required_key("TYPESAFE_API_KEY")? } }
+    if id == "anthropic" || id == "claude-cli" || id == "codex-cli" {
+        fail core.WingsuitError.new("$id cannot be the decider; use gemini, jev, or a provider with a Chat Completions API")
+    }
+    let (provider, api_key) = provider_with_key(id)?
+    .Classifier { model, api_key, base_url: provider.base_url.clone() }
+}
+
+pub layer RoutedDecider(spec: DeciderSpec): core.Decider needs { http.Client } {
+    /// The gate reads "none" as having no decider at all.
+    fn name() -> str {
+        match spec {
+            .RulesOnly => "none",
+            .Heuristic => "local-heuristic",
+            .Gemini { model, .. } | .Jev { model, .. } | .Classifier { model, .. } => model.clone(),
+        }
+    }
+    fn decide(context: str, image_jpeg: Option<[u8]>, questions: [core.Question]) -> Map<str, core.Answer> fails { core.WingsuitError } {
+        match spec {
+            .RulesOnly => provide { core.NoDecider } { core.Decider.decide(context, image_jpeg, questions)? },
+            .Heuristic => provide { models.LocalHeuristicDecider } { core.Decider.decide(context, image_jpeg, questions)? },
+            .Gemini { model, api_key } => {
+                provide { models.GeminiDecider(model, api_key) } { core.Decider.decide(context, image_jpeg, questions)? }
+            },
+            .Jev { model, api_key } => {
+                provide { models.JevDecider(model, api_key, false) } { core.Decider.decide(context, image_jpeg, questions)? }
+            },
+            .Classifier { model, api_key, base_url } => {
+                provide { models.OpenAICompatDecider(model, api_key, base_url) } { core.Decider.decide(context, image_jpeg, questions)? }
+            },
+        }
+    }
+}
+
+/// Holds API keys, so it is deliberately not `Show`.
+pub enum AsrSpec {
+    Whisper(voice.WhisperHttpConfig),
+    Deepgram(voice.DeepgramConfig),
+    Cli(voice.WhisperCliConfig),
+}
+
+/// Resolve the `--asr` options, or pick the first engine with an address or key.
+pub fn resolve_asr(args: AsrArgs) -> AsrSpec needs { std.sys.Env } fails { core.WingsuitError } {
+    let engine = args.engine.clone()
+    if engine.is_empty() {
+        engine = if !args.url.is_empty() { "whisper-cpp" }
+        else if std.sys.Env.var_non_empty("GROQ_API_KEY") is .Some(_) { "groq" }
+        else if std.sys.Env.var_non_empty("OPENAI_API_KEY") is .Some(_) { "openai" }
+        else if std.sys.Env.var_non_empty("DEEPGRAM_API_KEY") is .Some(_) { "deepgram" }
+        else { fail core.WingsuitError.new("no speech engine is set up: set GROQ_API_KEY, OPENAI_API_KEY or DEEPGRAM_API_KEY, or use --asr whisper-cpp or whisper-cli") }
+    }
+    match engine {
+        "whisper-cpp" => {
+            let cfg = voice.WhisperHttpConfig.whisper_cpp(if args.url.is_empty() { "http://127.0.0.1:8080" } else { args.url })
+            cfg.model = args.model.clone()
+            .Whisper(cfg)
+        },
+        "whisper-cli" => {
+            if args.model.is_empty() { fail core.WingsuitError.new("whisper-cli needs --asr-model with the path of a ggml model file") }
+            if !args.url.is_empty() { fail core.WingsuitError.new("whisper-cli runs here, so it takes no --asr-url") }
+            .Cli(voice.WhisperCliConfig { model_path: args.model.clone() })
+        },
+        "deepgram" => {
+            let cfg = voice.DeepgramConfig { api_key: required_key("DEEPGRAM_API_KEY")? }
+            if !args.url.is_empty() { cfg.base_url = args.url.clone() }
+            if !args.model.is_empty() { cfg.model = args.model.clone() }
+            .Deepgram(cfg)
+        },
+        "groq" | "openai" => {
+            let cfg = if engine == "groq" { voice.WhisperHttpConfig.groq(required_key("GROQ_API_KEY")?) } else { voice.WhisperHttpConfig.openai(required_key("OPENAI_API_KEY")?) }
+            let model = if args.model.is_empty() { cfg.model.clone() } else { args.model.clone() }
+            if args.url.is_empty() {
+                cfg.model = model
+                return .Whisper(cfg)
+            }
+            .Whisper(voice.WhisperHttpConfig.openai_compatible(args.url, model, cfg.api_key))
+        },
+        other => fail core.WingsuitError.new("unknown speech engine \"$other\""),
+    }
+}
+
+pub layer RoutedAsr(spec: AsrSpec): voice.Asr needs { http.Client, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    fn name() -> str {
+        match spec {
+            .Whisper(cfg) => "whisper/${cfg.model}",
+            .Deepgram(cfg) => "deepgram/${cfg.model}",
+            .Cli(cfg) => cfg.program.clone(),
+        }
+    }
+    fn transcribe(pcm16k: [f32]) -> voice.AsrResult fails { core.WingsuitError } {
+        match spec {
+            .Whisper(cfg) => provide { voice.WhisperHttpAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
+            .Deepgram(cfg) => provide { voice.DeepgramAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
+            .Cli(cfg) => provide { voice.WhisperCliAsr(cfg.clone()) } { voice.Asr.transcribe(pcm16k)? },
+        }
+    }
+}

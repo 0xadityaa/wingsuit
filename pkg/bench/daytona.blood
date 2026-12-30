@@ -1,0 +1,115 @@
+namespace bench
+
+priv fn env_assignment(data: str, name: str) -> str {
+    for line in data.split("\n") {
+        let field = line.trim()
+        if field.starts_with("export ") { field = field[7u64..field.len()].trim().clone() }
+        let .Ok(eq) = try field.find("=") else { continue }
+        if field[0u64..eq].trim() == name {
+            let value = field[eq + 1u64..field.len()].trim()
+            return std.text.trim_matches(value,"'\"")
+        }
+    }
+    ""
+}
+
+priv fn daytona_request(args: [str]) -> http.ClientRequest fails { core.WingsuitError } {
+    let api = "https://app.daytona.io/api/sandbox"
+    if args.is_empty() { fail core.WingsuitError.new("Expected a Daytona subcommand") }
+    if args.len() == 1u64 && (args[0] == "status" || args[0] == "list") { return http.ClientRequest.get(api) }
+    if args[0] == "create" {
+        if args.len() == 1u64 { return http.ClientRequest.post(api).with_json_body("{}") }
+        if args.len() == 3u64 && args[1] == "--image" {
+            let name = std.json.encode(args[2])
+            return http.ClientRequest.post(api).with_json_body("{\"image\":$name}")
+        }
+        fail core.WingsuitError.new("Expected create [--image IMAGE]")
+    }
+    if args.len() < 2u64 || args[1].is_empty() { fail core.WingsuitError.new("Missing sandbox id") }
+    let id = args[1]
+    for i in 0u64..id.len() {
+        let b = id.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45u8 && b != 95u8 { fail core.WingsuitError.new("Invalid sandbox id") }
+    }
+    if args[0] == "delete" && args.len() == 2u64 { return http.ClientRequest.delete("$api/$id") }
+    if args[0] == "preview" && args.len() == 3u64 {
+        let port: Option<u16> = try std.num.parse_u16(args[2])
+        let .Some(p) = port else { fail core.WingsuitError.new("Invalid port") }
+        if p == 0u16 { fail core.WingsuitError.new("Invalid port") }
+        return http.ClientRequest.get("$api/$id/ports/$p/preview-url")
+    }
+    if args[0] == "exec" && args.len() >= 3u64 {
+        return http.ClientRequest.get("$api/$id/toolbox-proxy-url")
+    }
+    fail core.WingsuitError.new("Invalid Daytona command or arguments")
+}
+
+priv fn exec_request(args: [str], data: str) -> http.ClientRequest fails { core.WingsuitError } {
+    let .Ok(v) = try std.json.Value.parse(data) else { fail core.WingsuitError.new("Invalid toolbox response") }
+    let proxy = models.json_get_str(v,"url") ?? ""
+    if !proxy.starts_with("https://") { fail core.WingsuitError.new("Invalid toolbox URL") }
+    let host = proxy.split("/")[2].clone()
+    if host.contains("@") || host.contains("?") || host.contains("#") || host.contains("\\") || !(host.ends_with(".daytona.io") || host.ends_with(".daytona.com") || host.ends_with(".daytona.work")) {
+        fail core.WingsuitError.new("Untrusted toolbox host")
+    }
+    let base = std.text.trim_matches(proxy,"/")
+    let id = args[1]
+    let command = args[2].clone()
+    for i in 3u64..args.len() { command.push(" "); command.push(args[i]) }
+    let encoded = std.json.encode(command)
+    return http.ClientRequest.post("$base/$id/process/execute").with_json_body("{\"command\":$encoded}")
+}
+
+priv fn daytona_line(item: std.json.Value) -> str {
+    let id = models.json_get_str(item,"id") ?? ""
+    let name = models.json_get_str(item,"name") ?? ""
+    let state = models.json_get_str(item,"state") ?? ""
+    "$id $name $state"
+}
+
+priv fn daytona_response(command: str, body: str) -> str fails { core.WingsuitError } {
+    if command == "delete" { return "Sandbox deleted" }
+    let .Ok(v) = try std.json.Value.parse(body) else { fail core.WingsuitError.new("Invalid Daytona response") }
+    if command == "preview" { return models.json_get_str(v,"url") ?? "" }
+    if command == "exec" {
+        let exit_code = models.json_get_u64(v,"exitCode") ?? 0u64
+        let output = models.json_get_str(v,"result") ?? ""
+        return "exit $exit_code\n$output"
+    }
+    if command == "create" { return daytona_line(v) }
+    let list = if (try v.get("items")) is .Ok(items) { items } else { v }
+    if !list.is_array() { fail core.WingsuitError.new("Expected a sandbox list") }
+    if command == "status" { return "Daytona connected, ${list.len()} sandboxes" }
+    let out = ""
+    for i in 0u64..list.len() {
+        if (try list.at(i)) is .Ok(item) { out.push(daytona_line(item)); out.push("\n") }
+    }
+    out
+}
+
+priv fn daytona(args: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    let req = daytona_request(args)?
+    let key = env_value("DAYTONA_API_KEY")
+    if key.is_empty() {
+        let home = env_value("HOME")
+        let file: Option<str> = try std.sys.Fs.read_text("$home/.config/daytona/hivemind.env")
+        if file is .Some(data) { key = env_assignment(data,"DAYTONA_API_KEY") }
+    }
+    if key.is_empty() { fail core.WingsuitError.new("Missing DAYTONA_API_KEY") }
+    let .Ok(auth) = try req.with_header("Authorization","Bearer $key") else { fail core.WingsuitError.new("Invalid credentials") }
+    let result = if args[0] == "exec" {
+        let .Ok(proxy) = try http.Client.execute(auth) else { fail core.WingsuitError.new("Toolbox discovery failed") }
+        if proxy.status != 200u16 { fail core.WingsuitError.new("Toolbox HTTP ${proxy.status}") }
+        let body: Option<str> = try std.text.from_utf8_slice(proxy.body.view_of())
+        let .Some(data) = body else { fail core.WingsuitError.new("Invalid toolbox response") }
+        let exec = exec_request(args,data)?
+        let .Ok(request) = try exec.with_header("Authorization","Bearer $key") else { fail core.WingsuitError.new("Invalid credentials") }
+        // Keep the toolbox connection separate from the control-plane client.
+        provide { http.ClientFetch(http.ClientFetchConfig {}) } { try http.Client.execute(request) }
+    } else { try http.Client.execute(auth) }
+    let .Ok(resp) = result else { fail core.WingsuitError.new("Daytona request failed") }
+    if resp.status / 100u16 != 2u16 { fail core.WingsuitError.new("Daytona HTTP ${resp.status}") }
+    let body: Option<str> = try std.text.from_utf8_slice(resp.body.view_of())
+    let .Some(data) = body else { fail core.WingsuitError.new("Invalid response encoding") }
+    daytona_response(args[0],data)?.replace(key,"[redacted]")
+}

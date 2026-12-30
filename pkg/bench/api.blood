@@ -31,25 +31,25 @@ pub struct BenchSummary {
 }
 
 pub fn run_speed_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { core.WingsuitError } {
-    BenchSummary { suite: "speed", out_path: opts.out_path.clone() }
+    speed(opts)?
 }
 
 pub fn run_safety_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
-    BenchSummary { suite: "safety", out_path: opts.out_path.clone() }
+    safety(opts)?
 }
 
 pub fn run_hangar_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
-    BenchSummary { suite: "hangar", out_path: opts.out_path.clone() }
+    web_suite(opts,"hangar")?
 }
 
 pub fn run_miniwob_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
-    BenchSummary { suite: "miniwob", out_path: opts.out_path.clone() }
+    web_suite(opts,"miniwob")?
 }
 
 pub fn run_real_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
-    BenchSummary { suite: "real", out_path: opts.out_path.clone() }
+    web_suite(opts,"real")?
 }
 
 pub fn run_daytona_subcommand(_args: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
-    ""
+    daytona(_args)?
 }
