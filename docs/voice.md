@@ -23,25 +23,42 @@ wingsuit transcribe recording.wav         # check your speech engine
 
 ```mermaid
 flowchart LR
-    speech["Speech stops"] --> spec["180 ms<br/>recognise, read screen,<br/>warm planner"]
+    speech["Speech stops"] --> spec["180 ms<br/>recognise, read screen"]
     spec --> kind{"Instant command?"}
     spec -->|speech resumes| discard["Discard the work"]
     kind -->|yes| fast["240 ms<br/>act with no model"]
-    kind -->|no| slow["520 ms<br/>send to the planner"]
+    kind -->|no| slow["520 ms<br/>warm the planner and send"]
 ```
 
 | Point | After speech stops | What happens |
 |---|---:|---|
-| Speculate | 180 ms | Recognition, a screen read and planner warm-up run in the background |
+| Speculate | 180 ms | Recognition and a screen read run in the background |
 | Instant endpoint | 240 ms | The turn ends if the words are an instant command, such as "scroll down" |
 | Full endpoint | 520 ms | The turn ends for everything else |
 
+- **Dictation is never cut short.** "Type hello world" needs no model, but it waits for the full endpoint, because any pause may fall in the middle of the text.
 - **Speculation never acts.** If you start talking again, its results are discarded.
 - **Two endpoints** let short commands finish early without cutting off longer sentences.
 - **Releasing Right Option** ends the turn at once.
 - **Long dictation** is split at pauses. One utterance can last up to 30 s.
 - **The safety gate is the same.** A spoken "delete it" asks, just like a typed one.
 - **Recipes are not used** for voice turns.
+
+## What it does with your words
+
+| You say | What happens |
+|---|---|
+| "Um, scroll down" | Leading fillers such as "um", "uh" and "hmm" are dropped |
+| "Open Safari, actually open Notes" | Only the correction runs: Notes opens |
+| "Stop", "cancel" or "abort", alone or with "please", "now" or "that" | The run stops |
+| "Type stop" | Types the word; it is not a stop command |
+
+Wingsuit listens for a spoken stop between steps, once the words are recognised. **Esc twice is faster.** If the microphone or recognition fails while it listens for a stop, the run stops too.
+
+### In the library, not yet in `listen`
+
+- **Echo filtering** ignores a phrase that repeats Wingsuit's own spoken reply. No command speaks replies yet, so nothing turns it on.
+- **Vocabulary hints** give Whisper the app name and visible control labels, up to 256 bytes. They are opt-in, and no command sets them. With a hosted engine they would send those labels to its provider.
 
 ## Latency
 

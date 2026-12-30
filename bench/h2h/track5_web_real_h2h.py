@@ -252,7 +252,7 @@ def norm(s):
 
 def check_github(s, said):
     return {"BENCHMARKS.md is open": s["url"].split("#")[0].split("?")[0].endswith("/BENCHMARKS.md"),
-            "score reported (116/125 or 92.8%)": bool(re.search(r"116\s*(/|of|out of)\s*125|92\.8", said)),
+            "score reported (118/125 or 94.4%)": bool(re.search(r"118\s*(/|of|out of)\s*125|94\.4", said)),
             "MIT reported": bool(re.search(r"\bMIT\b", said))}
 
 

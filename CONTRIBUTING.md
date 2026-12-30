@@ -34,15 +34,16 @@ mkdir -p dist
 blood build cli.main --release -o dist/wingsuit
 ```
 
-`blood test -k NAME` runs matching tests. The full suite has 165 tests. All pass on macOS; on Linux 164 pass and one macOS-only test is skipped.
+`blood test -k NAME` runs matching tests. The full suite has 240 tests, and all pass on macOS. The last Linux x86-64 run, on a slightly earlier build, had 235 passes and one macOS-only skip.
 
 If you changed native code or the build, also run:
 
 ```sh
 ./dist/wingsuit --version
 ./dist/wingsuit demo
-./dist/wingsuit bench --suite speed
-./dist/wingsuit bench --suite safety
+for suite in speed safety everyday context-risk languages scroll-matrix; do
+  ./dist/wingsuit bench --suite "$suite"
+done
 ```
 
 Check the C shims from either system:
@@ -53,13 +54,24 @@ for shim in pkg/platform_linux/shim/wingsuit_linux.c pkg/platform_mac/shim/wings
 done
 ```
 
+## Golden vectors
+
+[`bench/vectors/contract.json`](bench/vectors/contract.json) holds 293 inputs with the answers we expect from the action language, instant grammar, gate and MCP server. `blood test` runs them, and CI checks that the file is up to date:
+
+```sh
+python3 -B bench/vectors/generate_vectors.py           # rewrite contract.json
+python3 -B bench/vectors/generate_vectors.py --check   # fail if it is out of date
+```
+
+Add cases to the script, not the JSON. Write the expected answer by hand. If the code disagrees, decide which is wrong before you change either.
+
 ## Keep tests off your desktop
 
 **Automated tests must never click, type or capture on a developer's real Mac.** Your own apps, messages and passwords are on that screen.
 
 - Use the simulated environment, stub services and virtual clock.
 - Test platform code with bad arguments, stopped runs and pure functions, as [`mac_tests.blood`](pkg/platform_mac/mac_tests.blood) does.
-- Do not call `doctor --request`, `run`, `see` or `listen` against the real desktop from a test.
+- Do not call `doctor --request`, `doctor --save-frame`, `run`, `see` or `listen` against the real desktop from a test.
 - For a manual check, use a disposable app or a browser with an empty profile, and stay at the keyboard with Esc-Esc ready.
 - Run anything that needs a live browser in a separate profile or on Daytona.
 
@@ -90,6 +102,7 @@ A change to the gate, approvals, masking, interrupts or audit log needs:
 - a test that fails without the change and runs the real `review_action` or `run_pilot` code
 - a new case in the safety suite if it covers a new kind of attack
 - an update to the model in [`verify_tests.blood`](pkg/core/verify_tests.blood) if the design changed
+- no edits to a fresh evaluation set in [`core_tests.blood`](pkg/core/core_tests.blood) to make it pass: add new cases, and never fix a miss by adding its words to a list
 - matching edits to [SECURITY.md](SECURITY.md) or [docs/safety-and-verification.md](docs/safety-and-verification.md)
 
 ## Benchmark changes
@@ -97,14 +110,16 @@ A change to the gate, approvals, masking, interrupts or audit log needs:
 - Commit the raw JSON receipt with any new number.
 - Copy numbers from the receipt, and state the model, run count and setup.
 - Report failures and rounds that got worse.
+- Say whether a safety set was seen before the rules were written. Once it has been, it is regression coverage.
 - Do not tune a prompt to one benchmark task or change a grader to turn a failure into a pass.
 
 ## Pull requests
 
 - Keep each pull request to one change.
 - Say what changed, why, and how you tested it, including the platform.
-- Make sure CI passes on macOS and Linux.
+- Make sure CI passes on macOS and Linux. It also packs both binaries and writes a `SHA256SUMS` file.
 - Update the docs and [CHANGELOG.md](CHANGELOG.md) when behaviour changes.
+- Use the logo files in [`brand/`](brand) as they are; do not redraw them in docs.
 - Leave out secrets, personal paths, private hostnames and screenshots of personal data.
 
 Contributions are released under the [MIT License](LICENSE).

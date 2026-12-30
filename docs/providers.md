@@ -22,9 +22,12 @@ wingsuit run "find the cheapest plan" --cdp 9222 --model ollama:MODEL_NAME
 | Provider | Needs | Notes |
 |---|---|---|
 | `claude-cli` | Claude Code, signed in | One warm process per run |
-| `codex-cli` | Codex, signed in | Text only: never receives screenshots. New process each turn |
+| `codex-cli` | Codex, signed in | New process each turn |
+| `opencode-cli` | OpenCode, signed in | Uses the models set up in OpenCode |
+| `agy-cli` | Google Antigravity CLI, signed in | Text only: never receives screenshots |
 | `anthropic` | `ANTHROPIC_API_KEY` | Uses prompt caching |
 | `openai` | `OPENAI_API_KEY` | |
+| `xai` | `XAI_API_KEY` | |
 | `gemini` | `GEMINI_API_KEY` | |
 | `groq` | `GROQ_API_KEY` | |
 | `cerebras` | `CEREBRAS_API_KEY` | |
@@ -34,7 +37,7 @@ wingsuit run "find the cheapest plan" --cdp 9222 --model ollama:MODEL_NAME
 | `lmstudio` | Server at `http://localhost:1234/v1` | No key |
 | `llamacpp` | Server at `http://localhost:8080/v1` | No key |
 
-**Only `claude-cli:haiku` has v2 benchmark receipts.** The other clients have offline tests, but we have no published results for them. There is no option for a custom server address.
+**Only `claude-cli:haiku` has full v2 benchmark receipts.** `codex-cli:gpt-6-luna` has a small set of [head-to-head runs](../BENCHMARKS.md#track-5-real-models-on-real-pages). The other clients have offline tests, but we have no published results for them. There is no option for a custom server address.
 
 ### Default planner
 
@@ -52,7 +55,7 @@ Set `WINGSUIT_REASONING_EFFORT` to pass a reasoning level to OpenAI-compatible p
 
 ### Choosing a model
 
-- For canvases, images and Linux X11 desktops, choose a model that accepts images. `codex-cli` cannot help there.
+- For canvases, images and Linux X11 desktops, choose a model that accepts images. `agy-cli` cannot help there.
 - Fast models suit this design, because most screens arrive as short text.
 - Use `--image never` to keep screenshots from being sent at all.
 
@@ -116,7 +119,7 @@ To keep everything local, use `ollama`, `lmstudio` or `llamacpp` as the planner,
 
 | Problem | Try |
 |---|---|
-| No model found | Run `wingsuit doctor`, then set `WINGSUIT_MODEL` |
+| No model found | Run `wingsuit doctor`, or `wingsuit doctor --json` for a fix per check, then set `WINGSUIT_MODEL` |
 | The model says it cannot see an image | Choose a model that accepts images, or use `--image never` |
 | Too many approval prompts | Try `--decider heuristic`; risky actions still ask |
 | A local model gives no answer | Check that its server is running on the port above and the model is loaded |

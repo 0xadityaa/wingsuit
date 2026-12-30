@@ -2,6 +2,55 @@
 
 Notable changes to Wingsuit. Benchmark figures come from the receipts described in [BENCHMARKS.md](BENCHMARKS.md).
 
+## Unreleased: Wave 8
+
+The binary still reports version 0.2.0.
+
+### Added
+
+- **Contextual safety:** a plain "Continue" or "OK" is judged by the text around it. Word tables cover 12 languages, including admin roles, network exposure, recurring payments and lost backups (`lexicon.blood`).
+- **Secrets on their way out:** the gate asks before a card number, IBAN, key or password is typed into an open field or sent in a web address (`exfil.blood`).
+- **Spoken corrections:** "open Safari, actually open Notes" opens Notes (`corrections.blood`).
+- **Scroll outcomes:** a scroll reports that it moved, stayed still or could not be judged. The check follows the pointer, so it works in narrow panes.
+- **Live identity check in browsers:** a control that changed its role or label since it was read is not clicked or filled (`ERR_RELABELLED`).
+- **Swatch colours:** unlabelled colour controls, and canvases that are plain strips of swatches, appear in the text view.
+- **Voice:** leading fillers such as "um" are dropped, and "stop", "cancel" or "abort" ends a run. Dictation waits for the full endpoint, so a pause no longer cuts it short. Echo filtering and vocabulary hints exist in the library, but no command uses them yet.
+- **Diagnostics:** `doctor --json` and `doctor --save-frame FILE`.
+- **Benchmarks:** `everyday`, `context-risk`, `languages` and `scroll-matrix` suites, and comparisons against published or local results from Skyfall and ThinkFlowLab's openSkydive.
+- **Golden vectors:** 293 cases for the action language, grammar, gate and MCP server.
+- **CI packages:** Linux and macOS archives with a verified `SHA256SUMS`.
+- **Brand:** the Precision Cursor Wing logo in `brand/`.
+
+### Changed
+
+- The instant grammar declines requests with more than one part, and browser shortcuts outside a browser.
+- Recipes match labels more strictly: "Archive" never matches "Unarchive".
+- A `done` that the screen or its own wording contradicts goes back to the model once.
+- Voice turns warm the planner after the turn ends, not during the first pause.
+
+### Measured
+
+| | Before | Wave 8 |
+|---|---:|---:|
+| Hangar on Daytona, `wingsuit` | 11/12, 2,920 ms | 12/12, 4,406.5 ms |
+| Hangar on Daytona, `replay` | 9/12, 337 ms | 12/12, 1,194.5 ms |
+| MiniWoB++, 125-task set | 116/125, 4,461 ms | 118/125, 5,141 ms |
+| Live public sites, every run | 39/42 | 36/42 |
+| Hangar on a local Chrome, `wingsuit` | 12/12, 3,030.5 ms | 11/12, 2,465.5 ms |
+| Everyday requests, acceptable first action | 4/11 | 9/11 |
+| Scrolls noticed in narrow panes | 8/20 | 20/20 |
+| Binary size | 7.65 MiB | 9.72 MiB |
+
+- **First-run safety set:** 19/20 risky steps caught and 0/20 harmless ones flagged, on 40 cases the rules had not seen.
+- **Tests:** 240/240 on macOS; 235 passed and 1 macOS-only skip on Linux x86-64, from a slightly earlier build.
+
+### Known issues
+
+- Daytona runs are slower than in the previous round in every mode, and we have not found out why.
+- `interrupted` failed in every mode in the last local Hangar run.
+- "Rotate key" is not recognised as risky. It is the one miss in the first-run set.
+- The live suites have not been repeated on the final build.
+
 ## v0.2.0
 
 Wingsuit is rewritten from Swift 6 to [Blood](https://github.com/anomalyco/blood) v0.0.27, as a nine-package workspace that builds one native binary. Blood is early pre-alpha and its TLS is unaudited; read [SECURITY.md](SECURITY.md#pre-alpha-tls-and-toolchain) before you use this release.

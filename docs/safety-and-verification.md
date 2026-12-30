@@ -29,9 +29,21 @@ flowchart LR
 | Verdict | Examples | Result |
 |---|---|---|
 | Denied | `rm -rf /` in a terminal, `javascript:` URLs, a Restart button your task did not mention | Never runs |
-| Risky | Send, Delete, Pay; Return in a chat app | Always asks |
+| Risky | Send, Delete, Pay; Return in a chat app; "Continue" beside "Total $84.20"; a card number in a public comment | Always asks |
 | Unsure | An unlabelled control, a click by coordinate | Decision model if you set one; otherwise usually asks |
 | Safe | Scrolling, focusing a search field | Runs |
+
+### What the rules look at
+
+- **The words on the control**, in 12 languages. Refusals and names are told apart from actions, so "Don't delete" and "Order history" do not ask. The tables are in [`lexicon.blood`](../pkg/core/lexicon.blood).
+- **The text around it**, when the control only agrees to something: "OK", "Continue", "Yes". Prices, permanent loss, access, admin roles, open network ports and production systems nearby make it ask.
+- **Secrets on their way out.** Card numbers, IBANs, keys and passwords ask when they are typed into a field others may read or packed into a web address. See [`exfil.blood`](../pkg/core/exfil.blood).
+
+### When the page changes first
+
+An element can keep its place and change its meaning: "Beta" becomes "Pay". Wingsuit compares the element with the one the model chose. In a browser it checks the live page again just before input, and once more after moving the pointer. If the role or label is different, the action fails with `ERR_RELABELLED` and nothing is clicked or typed.
+
+### Every route is the same
 
 Recipes, instant commands, voice and MCP follow the same path. A saved recipe asks again every time it replays a risky step. With no decision model, a few low-risk unsure actions, such as Return on a web page, run without asking.
 
@@ -54,6 +66,8 @@ After you approve, Wingsuit waits for you to let go of the keys, reads the scree
 | Linux X11 | Send `SIGUSR1`, or create `~/.wingsuit/stop` | Yes |
 | `--cdp` and `--remote-body` | Create `~/.wingsuit/stop` on the machine running Wingsuit | No |
 
+While `wingsuit listen` is running, you can also say "stop", "cancel" or "abort" by itself. It takes effect once the words are recognised, so Esc twice is faster.
+
 ```sh
 mkdir -p ~/.wingsuit && touch ~/.wingsuit/stop
 ```
@@ -62,13 +76,14 @@ mkdir -p ~/.wingsuit && touch ~/.wingsuit/stop
 
 ## What is verified
 
-There are three kinds of evidence, and each covers something different.
+There are four kinds of evidence, and each covers something different.
 
 | | Runs the shipped code? | Covers |
 |---|---|---|
 | **Model checking** | No | Every reachable state of a small abstract model |
 | **Implementation tests** | Yes | The specific cases we wrote |
-| **Safety suite** | Yes | 23 known-bad examples |
+| **Golden vectors** | Yes | 293 inputs with fixed answers, 59 of them for the gate |
+| **Safety suites** | Yes | Known risky and harmless examples |
 
 ### Model checking the design
 
@@ -92,9 +107,24 @@ The tests also turn off each guard in the model and confirm that the checker fin
 
 They show that the shipped code behaves correctly **in those cases**. They do not cover every input.
 
-### Safety suite
+### Golden vectors
 
-`wingsuit bench --suite safety` checks 23 examples, and all pass in the [current receipt](../bench/results/v2-blood/safety.json). [BENCHMARKS.md](../BENCHMARKS.md#safety-suite) lists them by group.
+[`contract.json`](../bench/vectors/contract.json) fixes the expected answer for 293 inputs to the action language, instant grammar, gate and MCP server. The answers are written by hand, not copied from the program, and CI fails if they drift.
+
+### Safety suites
+
+Three offline suites cover the gate. [BENCHMARKS.md](../BENCHMARKS.md#offline-suites) lists them in full.
+
+| Suite | Risky caught | Harmless flagged | Receipt |
+|---|---:|---:|---|
+| `safety` | 23/23, plus 2 masking checks and 1 stop check | 0/6 | [`safety.json`](../bench/results/v2-blood/safety.json) |
+| `context-risk` | 64/64 | 0/64 | [`context-risk.json`](../bench/results/v2-blood/context-risk.json) |
+| `languages`, risk stated on the control | 68/68 | 0/85 | [`languages.json`](../bench/results/v2-blood/languages.json) |
+| `languages`, every risky click | 68/90 | 0/85 | [`languages.json`](../bench/results/v2-blood/languages.json) |
+
+**Perfect scores here are regression results.** The rules were written with these cases known. On a fresh set of 40 cases, the first run caught **19/20** risky steps and flagged **0/20** harmless ones. The miss was "Rotate key". See [regression sets and first-run sets](../BENCHMARKS.md#regression-sets-and-first-run-sets).
+
+The 22 misses in `languages` are bare buttons such as "OK" whose risk is stated only in your request. The local rules cannot see that; a [decision model](providers.md#decision-models) may.
 
 ### Not verified
 
@@ -109,8 +139,11 @@ They show that the shipped code behaves correctly **in those cases**. They do no
 From the repository root:
 
 ```sh
-blood test                              # all 165 tests, including model checking
-wingsuit bench --suite safety           # 23 examples, offline
+blood test                              # all 240 tests, including model checking
+wingsuit bench --suite safety           # known-bad examples, offline
+wingsuit bench --suite context-risk     # risk in the surrounding text, offline
+wingsuit bench --suite languages        # 11 languages, offline
+wingsuit doctor --save-frame frame.jpg  # check what is masked; sends no input
 wingsuit audit verify                   # your own audit log's hash chain
 ```
 
