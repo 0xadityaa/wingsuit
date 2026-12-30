@@ -4,8 +4,8 @@ namespace cli
 /// What the server remembers between calls.
 @derive(std.Copy, std.Eq, std.Show)
 pub struct McpState {
-    /// The person stopped a call. Nothing acts again until the server is restarted, so a client
-    /// cannot undo a stop by asking again.
+    /// The person pressed stop, during a call or between calls. Nothing acts again until the server is
+    /// restarted, so a client cannot undo a stop by asking again.
     pub stopped: bool = false,
 }
 
@@ -179,13 +179,11 @@ needs {
     core.AuditSink, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } {
     let acts = name == "wingsuit_act" || name == "wingsuit_run"
-    if acts {
-        if state.stopped { return mcp.Tool.Result.error("the person stopped wingsuit; it stays stopped until this server is restarted") }
-        // Esc pressed twice between calls was meant for something else.
-        core.InterruptSvc.reset()
-    }
+    // The kill switch is never reset here, so a stop pressed between calls counts too.
+    if core.InterruptSvc.is_stopped() { state.stopped = true }
+    if acts && state.stopped { return mcp.Tool.Result.error("the person stopped wingsuit; it stays stopped until this server is restarted") }
     let answer = try dispatch(name, args, cfg, data)
-    if acts && core.InterruptSvc.is_stopped() { state.stopped = true }
+    if core.InterruptSvc.is_stopped() { state.stopped = true }
     match move answer {
         .Ok(result) => result,
         .Err(e) => mcp.Tool.Result.error(e.message.clone()),

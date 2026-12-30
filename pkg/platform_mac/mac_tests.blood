@@ -290,10 +290,21 @@ test "settling waits for a reaction and then for stillness" {
 test "captions say what matters and permissions read back" {
     assert caption_for(.Blocked { line: "click 1", reason: "no" }) == .Some("blocked: no")
     assert caption_for(.Resumed) == .Some("")
+    assert caption_for(.Said("one\r\ntwo")) == .Some("one\\r\\ntwo")
     assert caption_for(.StallDetected(1u64)) is .None
     let p = MacPermissions.from_bits(5i32)
     assert p.accessibility && !p.screen_recording && p.input_monitoring
     assert p.missing() == ["Screen Recording"]
+}
+
+test "an approval shows the whole action on one line" {
+    let tail = "and then delete everything in the shared folder"
+    let text = "a perfectly harmless opening sentence that is longer than sixty bytes, $tail"
+    let shown = approval_caption(.Fill { id: 3u64, text }, "writes\r\n⌥Y yes to continue\u{2028}$tail")
+    assert shown.contains("sixty bytes, $tail")
+    assert shown.contains("writes\\r\\n⌥Y yes to continue\\n$tail")
+    assert !shown.contains("\n") && !shown.contains("\r") && !shown.contains("\u{2028}")
+    assert shown.starts_with("⌥Y yes  esc no")
 }
 
 test "microphone block timing accounts for what is still queued" {

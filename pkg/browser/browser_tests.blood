@@ -115,3 +115,76 @@ test "CDP rejects non-loopback websocket URLs and guards canvas and secrets befo
     let .Ok(hidden_pos) = try js.find("aria-hidden=true") else { assert false; return }
     assert canvas_pos < hidden_pos && secret_pos < hidden_pos
 }
+
+test "body token equality covers empty unequal length and byte differences" {
+    assert const_time_eq("","")
+    assert const_time_eq("token","token")
+    assert !const_time_eq("token","token2")
+    assert !const_time_eq("Token","token")
+    assert !const_time_eq("tokeN","token")
+    assert !const_time_eq("toKen","token")
+}
+
+test "snapshot preserves instructions and exposes conflicting button text" {
+    let js = snapshot_js()
+    assert js.contains("pre,code,dt,dd,figcaption,legend,caption,output")
+    assert js.contains("n.nodeType===3&&n.textContent.trim()")
+    assert js.contains("every(n=>n.matches(phrasing))")
+    assert js.contains("covered.add(n)") && js.contains("covered.has(e)")
+    assert js.contains("aria.toLowerCase()!==text.toLowerCase()")
+    assert js.contains("+' ('+text.slice")
+    assert js.contains("root.scrollHeight<=innerHeight?largest(true):root")
+    assert js.contains("scroll_y:pane.scrollTop")
+}
+
+test "editing shortcuts dispatch control on Linux and command on macOS" {
+    assert dispatch_key("command+a",true)?.modifiers==2u64
+    assert dispatch_key("meta+a",true)?.modifiers==4u64
+    assert dispatch_key("cmd+a",false)?.modifiers==4u64
+    assert editing_command(dispatch_key("cmd+a",true)?)=="selectAll"
+    assert editing_command(dispatch_key("ctrl+c",false)?)=="copy"
+    assert editing_command(dispatch_key("cmd+v",false)?)=="paste"
+    assert editing_command(dispatch_key("cmd+x",true)?)=="cut"
+    assert editing_command(dispatch_key("ctrl+z",true)?)=="undo"
+    assert editing_command(dispatch_key("ctrl+shift+z",true)?)==""
+}
+
+test "scroll resolution distinguishes document element and explicit point" {
+    let obs = parse_snapshot(sample())?
+    assert scroll_js(obs,.None)?.contains("root.scrollWidth<=innerWidth)pane=largest(false)")
+    let targeted = scroll_js(obs,.Some(.Element(2u64)))?
+    assert targeted.contains("e=e.parentElement")
+    assert targeted.contains("[scrollX,scrollY,pane.scrollLeft,pane.scrollTop]")
+    assert scroll_js(obs,.Some(.Point { x:1.0,y:2.0 }))?.contains("elementFromPoint")
+    assert (try scroll_js(obs,.Some(.Element(999u64)))) is .Err(_)
+}
+
+test "field readback distinguishes stale nodes and multiple selection preserves previous options" {
+    assert field_result("true")?
+    assert !field_result("false")?
+    assert (try field_result("missing")) is .Err(_)
+    let js = select_js("","")
+    assert js.contains("one?[one]:e.multiple?v.split(/[,|]/)")
+    assert js.contains("o.selected=true") && !js.contains("e.value=")
+    let (x,y,u,v) = text_drag(core.Rect.new(10.0,20.0,100.0,30.0))
+    assert x==12.0 && y==24.0 && u==108.0 && v==46.0
+}
+
+test "body request stops reading at its absolute deadline" {
+    provide { std.sys.Host } {
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        assert !readable(mut poll,std.sys.Clock.now())?
+    }
+}
+
+test "failed cached target is cleared before rediscovery" {
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup } {
+        let pin: std.sync.Shared<std.sync.Mutex<Option<str>>> = std.sync.Shared.new_mutex(.Some("ws://invalid.example/page"))
+        defer std.sync.Shared.release_mutex(move pin)
+        match try open_page(BrowserConfig { cdp_port:0u16 },pin) {
+            .Ok(conn) => { conn.abort(); assert false },
+            .Err(_) => assert std.sync.Shared.with_mutex(pin) { value => value is .None },
+        }
+    }
+}

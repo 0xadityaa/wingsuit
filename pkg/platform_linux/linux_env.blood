@@ -136,6 +136,12 @@ pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11
         obs
     }
     fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        if action is .Type(_) || action is .Key(_) {
+            let win = X11Backend.active()?
+            if is_password_manager(win.wm_class, win.title, win.proc_name) {
+                fail core.WingsuitError.new("refusing keyboard input to password manager")
+            }
+        }
         let ok = match action {
             .Click { target, button, count } => {
                 let (x, y) = point(target, obs)?

@@ -103,15 +103,30 @@ priv fn ceil_i64(v: f64) -> i64 {
     if t.to_f64() < v { t + 1 } else { t }
 }
 
+/// The part of a screen-point rect that is on the image, in pixels as `(x0, y0, x1, y1)`.
+/// Clamped before anything becomes an integer: pages report frames as large as they like.
+/// `.None` when the rect is off the image, empty, or not finite.
+priv fn visible_edges(img: image.Image, rect: core.Rect, scale: f64, origin_x: f64, origin_y: f64) -> Option<(f64, f64, f64, f64)> {
+    for v in [rect.x, rect.y, rect.w, rect.h, origin_x, origin_y] {
+        if !(v - v == 0.0) { return .None }
+    }
+    let inv_scale = if scale > 0.0001 { 1.0 / scale } else { 1.0 }
+    let w = img.w.to_f64()
+    let h = img.h.to_f64()
+    let x0 = std.num.clamp((rect.x - origin_x) * inv_scale, 0.0, w)
+    let y0 = std.num.clamp((rect.y - origin_y) * inv_scale, 0.0, h)
+    let x1 = std.num.clamp((rect.x + rect.w - origin_x) * inv_scale, 0.0, w)
+    let y1 = std.num.clamp((rect.y + rect.h - origin_y) * inv_scale, 0.0, h)
+    // Written so that a NaN from overflow is refused too.
+    if x1 > x0 && y1 > y0 { .Some((x0, y0, x1, y1)) } else { .None }
+}
+
 /// Black out one screen-point rect. Edges round outward so no partially covered pixel leaks.
 priv fn mask_rect_rgba(mut img: image.Image, rect: core.Rect, scale: f64, origin_x: f64, origin_y: f64) {
-    if rect.w <= 0.0 || rect.h <= 0.0 { return }
-    let inv_scale = if scale > 0.0001 { 1.0 / scale } else { 1.0 }
-    let x0 = floor_i64((rect.x - origin_x) * inv_scale)
-    let y0 = floor_i64((rect.y - origin_y) * inv_scale)
-    let x1 = ceil_i64((rect.x + rect.w - origin_x) * inv_scale)
-    let y1 = ceil_i64((rect.y + rect.h - origin_y) * inv_scale)
-    fill_rect_rgba(mut img, x0, y0, x1 - x0, y1 - y0, 0u8, 0u8, 0u8, 255u8)
+    let .Some((left, top, right, bottom)) = visible_edges(img, rect, scale, origin_x, origin_y) else { return }
+    let x0 = floor_i64(left)
+    let y0 = floor_i64(top)
+    fill_rect_rgba(mut img, x0, y0, ceil_i64(right) - x0, ceil_i64(bottom) - y0, 0u8, 0u8, 0u8, 255u8)
 }
 
 /// Black out sensitive regions (`secure == true` elements + password-manager rects) before encoding/sending.
@@ -154,25 +169,21 @@ pub fn draw_coord_ruler(mut img: image.Image, step: i64) {
 /// Annotate interactive UI elements with crisp Set-of-Marks `[id]` pill badges + coordinate ruler.
 pub fn annotate_som(mut img: image.Image, obs: core.Observation, max_badges: u64) {
     mask_secure_elements(mut img, obs)
-    let inv_scale = if obs.image_scale > 0.0001 { 1.0 / obs.image_scale } else { 1.0 }
     let drawn = 0u64
     for e in obs.elements {
         if drawn >= max_badges { break }
         if e.role == "text" || e.role == "heading" || e.role == "image" || e.role == "cell" { continue }
         if e.frame.w < 4.0 || e.frame.h < 4.0 || e.secure { continue }
-        let x0 = ((e.frame.x - obs.image_origin_x) * inv_scale).to_i64()
-        let y0 = ((e.frame.y - obs.image_origin_y) * inv_scale).to_i64()
-        let rw = (e.frame.w * inv_scale).to_i64()
-        let rh = (e.frame.h * inv_scale).to_i64()
-        if x0 + rw < 0 || y0 + rh < 0 || x0 >= img.w.to_i64() || y0 >= img.h.to_i64() { continue }
-        stroke_rect_rgba(mut img, x0, y0, rw, rh, 1, 14u8, 165u8, 233u8)
+        let .Some((left, top, right, bottom)) = visible_edges(img, e.frame, obs.image_scale, obs.image_origin_x, obs.image_origin_y) else { continue }
+        let x0 = left.to_i64()
+        let y0 = top.to_i64()
+        stroke_rect_rgba(mut img, x0, y0, right.to_i64() - x0, bottom.to_i64() - y0, 1, 14u8, 165u8, 233u8)
         let digits = "${e.id}".len().to_i64()
         let bw = digits * 6 + 4
         let bh = 11
-        let bx = if x0 < 0 { 0 } else { x0 }
         let by = if y0 >= bh { y0 - bh } else { y0 }
-        fill_rect_rgba(mut img, bx, by, bw, bh, 2u8, 132u8, 199u8, 255u8)
-        draw_number_rgba(mut img, e.id, bx + 2, by + 2, 1, 255u8, 255u8, 255u8)
+        fill_rect_rgba(mut img, x0, by, bw, bh, 2u8, 132u8, 199u8, 255u8)
+        draw_number_rgba(mut img, e.id, x0 + 2, by + 2, 1, 255u8, 255u8, 255u8)
         drawn += 1u64
     }
     draw_coord_ruler(mut img, 100)

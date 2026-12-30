@@ -77,29 +77,6 @@ priv fn default_model() -> str needs { std.sys.Env, std.sys.Fs } fails { core.Wi
     fail core.WingsuitError.new("no model is set up: install Claude Code or Codex and sign in, or set an API key and pass --model provider:model")
 }
 
-/// The whole conversation as one message with the newest picture. The Claude CLI is started afresh
-/// for every reply and is sent only the last message, which after the first turn names no task.
-priv fn fold_conversation(messages: [core.ChatMessage]) -> core.ChatMessage {
-    let text = ""
-    let picture: Option<Vec<u8>> = .None
-    for m in messages {
-        if !text.is_empty() { text.push("\n\n") }
-        if messages.len() > 1u64 { text.push(if m.role == .User { "[screen and results]\n" } else { "[your earlier actions]\n" }) }
-        text.push(m.text)
-        if m.image_jpeg is .Some(jpeg) { picture = .Some(jpeg.clone()) }
-    }
-    core.ChatMessage { role: .User, text, image_jpeg: picture }
-}
-
-/// Sends the Claude CLI the whole conversation every time.
-pub layer WholeConversation: core.Planner needs { core.Planner } {
-    fn name() -> str { core.Planner.name() }
-    fn warm(system: str) { core.Planner.warm(system) }
-    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
-        core.Planner.stream(system, [fold_conversation(messages)], on_chunk)?
-    }
-}
-
 /// Stands in when no model is set up; every use fails with `reason`.
 pub layer NoPlanner(reason: str): core.Planner {
     fn name() -> str { "none" }

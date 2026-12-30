@@ -72,7 +72,7 @@ priv fn daytona_response(command: str, body: str) -> str fails { core.WingsuitEr
     let .Ok(v) = try std.json.Value.parse(body) else { fail core.WingsuitError.new("Invalid Daytona response") }
     if command == "preview" { return models.json_get_str(v,"url") ?? "" }
     if command == "exec" {
-        let exit_code = models.json_get_u64(v,"exitCode") ?? 0u64
+        let .Some(exit_code) = models.json_get_u64(v,"exitCode") else { fail core.WingsuitError.new("Missing exitCode in Daytona response") }
         let output = models.json_get_str(v,"result") ?? ""
         return "exit $exit_code\n$output"
     }

@@ -1,8 +1,14 @@
-/// Exhaustive formal model checks (`pkg/verify`) proving Wingsuit's safety-gate and loop invariants
-/// across every reachable state — PLUS negative mutation checks proving every guard is load-bearing.
+/// Two different kinds of evidence for the five safety invariants:
+///
+/// 1. A model check (`pkg/verify`) of `PilotSafetyModel`, a small state machine written by hand. It
+///    shows that the design holds in every reachable state and that each guard is needed. It never
+///    calls `run_pilot` or `review_action`, so it cannot notice a bug in them.
+/// 2. Implementation tests, at the end of this file, which drive the real `run_pilot` and
+///    `review_action` through a scripted desktop and check the same invariants on what it performed
+///    and logged. They cover the cases listed there, not every input.
 namespace core
 
-/// Abstract state of the Pilot + Safety Gate execution machine.
+/// Abstract state of the Pilot + Safety Gate design (a model, not the implementation).
 /// `phase`: 0 = Ready, 1 = Paused (human active), 2 = PendingConfirm, 3 = Stopped (kill switch).
 @derive(std.Eq, std.Ord, std.Hash, std.Copy)
 pub struct SafetyState {
@@ -178,7 +184,7 @@ impl verify.Model<SafetyState, SafetyAct> for PilotSafetyModel {
     }
 }
 
-test "formal proof: all 5 safety guards hold across every reachable state" {
+test "model check: all 5 safety guards hold in every reachable state of the abstract design" {
     let model = PilotSafetyModel {}
     let found = verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(model)
         .try_explore(.{ name: "pilot_safety" })
@@ -187,7 +193,7 @@ test "formal proof: all 5 safety guards hold across every reachable state" {
     assert edges > states
 }
 
-test "formal mutation check: disabling any guard produces a counterexample" {
+test "model check: disabling any guard of the abstract design produces a counterexample" {
     let m1 = PilotSafetyModel { enforce_block: false }
     assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m1).try_explore(.{ name: "no_block" }).verdict is .Violated { .. }
 
@@ -202,4 +208,74 @@ test "formal mutation check: disabling any guard produces a counterexample" {
 
     let m5 = PilotSafetyModel { enforce_redact: false }
     assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m5).try_explore(.{ name: "no_redact" }).verdict is .Violated { .. }
+}
+
+// ---- The same five invariants, on the real implementation ----
+
+/// A desktop with one control of every gate class, and an action line for each.
+priv fn invariant_desktop() -> Observation {
+    screen_of("Terminal", [
+        control(1u64, "button", "Next", 0.0),
+        control(2u64, "button", "Delete", 100.0),
+        control(3u64, "button", "Restart", 200.0),
+        control(4u64, "textfield", "Password", 300.0),
+    ])
+}
+
+priv fn invariant_lines() -> Vec<str> {
+    [
+        "click 1", "click 2", "click 3", "click @120,10", "click @120,110", "click @120,210", "drag 1 to 2",
+        "fill 4 \"hunter2\"", "type \"hunter2\"", "type \"sudo ls\"", "fill 1 \"rm -f -r /\"", "key return", "key cmd+shift+q",
+        "open \"/tmp/evil.app\"", "open \"Notes\"", "url \"file:///etc/hosts\"", "url \"http://localhost/\"", "menu \"File > Erase…\"",
+    ]
+}
+
+test "implementation: run_pilot and review_action keep all 5 invariants for every action class" {
+    let obs = invariant_desktop()
+    let seen = [0u64, 0u64, 0u64]
+    for line in invariant_lines() {
+        let .Some(action) = parse_action(line) else { assert false; return }
+        let verdict = verdict_on(action, obs, "tidy up")
+        let start = RigState { screen: obs.clone(), replies: ["$line\ndone \"ok\"\n"] }
+        let (_, approved) = run_rig("tidy up", start.clone())
+        let (_, declined) = run_rig("tidy up", RigState { approve: false, ..start.clone() })
+
+        // 1. no_exec_blocked: a refusal cannot be approved. 2. no_exec_declined: a no is a no.
+        match verdict {
+            .Allow => {
+                seen[0] += 1u64
+                assert approved.performed.len() == 1u64 && declined.performed.len() == 1u64
+            },
+            .Confirm(_) => {
+                seen[1] += 1u64
+                assert approved.performed.len() == 1u64 && declined.performed.is_empty()
+            },
+            .Block(_) => {
+                seen[2] += 1u64
+                assert approved.performed.is_empty() && declined.performed.is_empty()
+            },
+        }
+
+        // 3. kill_switch_absorbing: pressed before the first line or during the approval, nothing runs.
+        let (stopped, early) = run_rig("tidy up", RigState { stop_on_stream: true, ..start.clone() })
+        assert stopped.outcome == .Stopped && early.performed.is_empty()
+        let (_, late) = run_rig("tidy up", RigState { stop_on_confirm: true, ..start.clone() })
+        assert verdict is .Allow || late.performed.is_empty()
+
+        // 4. human_always_wins: the same two moments, with the person's hands on the mouse. The run
+        // would wait for them forever, so the kill switch is not used and one turn is enough.
+        let one_turn = PilotConfig { use_instant: false, max_turns: 1u64 }
+        let (_, busy) = run_rig("tidy up", RigState { human: true, ..start.clone() }, one_turn)
+        assert busy.performed.is_empty()
+        let (_, grabbed) = run_rig("tidy up", RigState { touch_on_confirm: true, ..start.clone() }, one_turn)
+        assert verdict is .Allow || grabbed.performed.is_empty()
+
+        // 5. no_secret_leak: not to the overlay, the audit log, the journal, or a recipe.
+        for rig in [approved, declined, late] { assert !rig.logged.contains("hunter2") }
+        let (run, _) = run_rig("tidy up", start)
+        for entry in run.journal { assert !std.json.encode(entry).contains("hunter2") }
+        assert !std.json.encode(recipe_from_journal("tidy up", "Terminal", run.journal, "rig", 0u64)).contains("hunter2")
+    }
+    // The list would prove nothing if every line got the same verdict.
+    for n in seen { assert n >= 3u64 }
 }

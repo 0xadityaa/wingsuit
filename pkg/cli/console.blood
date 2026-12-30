@@ -2,9 +2,12 @@
 /// only results (and, for `mcp`, only protocol messages).
 namespace cli
 
-/// Text without control characters. Labels and window titles come from the screen, and an escape
-/// sequence in one could redraw an approval question.
-pub fn printable(text: str) -> str {
+/// `text` on one line without control characters. Labels and window titles come from the screen: an
+/// escape sequence in one could redraw an approval question, and a line break could forge a line.
+pub fn printable(text: str) -> str { without_controls(text.replace("\r", " ").replace("\n", " ")) }
+
+/// The same, but keeps line breaks.
+priv fn without_controls(text: str) -> str {
     let out = std.bytes.Bytes.with_capacity(text.len())
     for i in 0u64..text.len() {
         let b = text.byte(i)
@@ -20,12 +23,14 @@ pub fn printable(text: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+/// Print a result, which may have several lines.
 pub fn print_line(text: str) needs { std.sys.Stdio } fails { core.WingsuitError } {
-    let line = printable(text)
+    let line = without_controls(text)
     line.push("\n")
     try { std.sys.Stdio.write_out(line)? } catch { _ => fail core.WingsuitError.new("could not write to standard output") }
 }
 
+/// Print one line of progress.
 pub fn print_note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(printable(text)) }
 
 /// The progress line for an event, or `.None` when there is nothing worth a line.

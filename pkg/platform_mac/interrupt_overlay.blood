@@ -38,11 +38,22 @@ pub layer MacOverlay(cfg: MacOverlayConfig): core.OverlaySvc needs { MacShim } {
     }
     fn confirm(action: core.Action, reason: str) -> bool {
         // The question is shown even when captions are off: an unseen question cannot be answered.
-        show_caption("${core.clip_text(action.line(), 60u64)}: ${core.clip_text(reason, 60u64)}.  ⌥Y yes  esc no")
+        show_caption(approval_caption(action, reason))
         let yes = MacShim.watchdog_await_approval(to_c_int(cfg.approval_timeout_ms)) == 1i32
         show_caption("")
         yes
     }
+}
+
+/// The whole question, never cut: what a cut would hide is what the person is approving. The keys
+/// come first so that no text on screen can push them away.
+pub fn approval_caption(action: core.Action, reason: str) -> str {
+    "⌥Y yes  esc no:  ${one_line(action.line())}  (${one_line(reason)})"
+}
+
+/// Show line breaks as `\\n` and `\\r`, so text cannot draw caption lines of its own.
+priv fn one_line(text: str) -> str {
+    text.replace("\r", "\\r").replace("\n", "\\n").replace("\u{0085}", "\\n").replace("\u{2028}", "\\n").replace("\u{2029}", "\\n")
 }
 
 priv fn show_caption(text: str) needs { MacShim } {
@@ -55,10 +66,10 @@ priv fn show_caption(text: str) needs { MacShim } {
 pub fn caption_for(event: core.PilotEvent) -> Option<str> {
     match event {
         .Turn(_) => .Some("thinking…"),
-        .ActionLine(line) => .Some(core.clip_text(line, 90u64)),
-        .Note(text) => .Some(core.clip_text(text, 90u64)),
-        .Said(text) => .Some(core.clip_text(text, 120u64)),
-        .Blocked { reason, .. } => .Some("blocked: ${core.clip_text(reason, 90u64)}"),
+        .ActionLine(line) => .Some(core.clip_text(one_line(line), 90u64)),
+        .Note(text) => .Some(core.clip_text(one_line(text), 90u64)),
+        .Said(text) => .Some(core.clip_text(one_line(text), 120u64)),
+        .Blocked { reason, .. } => .Some("blocked: ${core.clip_text(one_line(reason), 90u64)}"),
         .Paused => .Some("paused while you work"),
         .Resumed => .Some(""),
         _ => .None,

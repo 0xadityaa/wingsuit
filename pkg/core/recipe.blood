@@ -112,7 +112,13 @@ pub fn recipe_from_journal(
     let clean = true
     let steps: Vec<RecipeStep> = []
     for entry in journal {
-        if !entry.ok || entry.secret {
+        // A step that changes nothing, such as an `expect` that did not match, is never replayed,
+        // so its failure says nothing about the steps that are.
+        let mutating = match parse_action(entry.line) {
+            .Some(action) => action.is_mutating(),
+            .None => true,
+        }
+        if entry.secret || (!entry.ok && mutating) {
             clean = false
         }
         if entry.ok && !entry.line.starts_with("wait ") && !entry.line.starts_with("expect ") && !entry.line.starts_with("note ") {

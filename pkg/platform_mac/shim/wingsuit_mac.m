@@ -177,7 +177,7 @@ int32_t ws_mac_open_app(const char *name, int32_t background) {
         task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
         task.standardError = NSFileHandle.fileHandleWithNullDevice;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        task.terminationHandler = ^(NSTask *finished) { dispatch_semaphore_signal(done); };
+        task.terminationHandler = ^(__unused NSTask *finished) { dispatch_semaphore_signal(done); };
         if (![task launchAndReturnError:NULL]) return WS_ERR_FAILED;
         if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC))) return WS_ERR_TIMEOUT;
         return task.terminationStatus == 0 ? WS_OK : WS_ERR_NOT_FOUND;
@@ -436,7 +436,7 @@ static int32_t ws_snapshot_write(WSSnapshot *snap, char *out, int32_t cap) {
               ws_finite(c.size.height), ws_finite(a.size.width), ws_finite(a.size.height)];
     } else [head appendString:@"null"];
     [head appendString:@",\"secure_frames\":["];
-    [snap.secureFrames enumerateObjectsUsingBlock:^(NSValue *v, NSUInteger i, BOOL *stop) {
+    [snap.secureFrames enumerateObjectsUsingBlock:^(NSValue *v, NSUInteger i, __unused BOOL *stop) {
         if (i) [head appendString:@","];
         ws_json_rect(head, v.rectValue);
     }];
@@ -1026,7 +1026,7 @@ static NSString *ws_plain(NSString *s) {
 static NSUInteger ws_characters(NSString *s) {
     __block NSUInteger n = 0;
     [s enumerateSubstringsInRange:NSMakeRange(0, s.length) options:NSStringEnumerationByComposedCharacterSequences
-                       usingBlock:^(NSString *part, NSRange a, NSRange b, BOOL *stop) { n++; }];
+                       usingBlock:^(__unused NSString *part, __unused NSRange a, __unused NSRange b, __unused BOOL *stop) { n++; }];
     return n;
 }
 
@@ -1269,8 +1269,12 @@ static NSArray<WSCommand *> *ws_menu_commands(pid_t pid, BOOL refresh) {
     return found;
 }
 
+/// A menu title without case or the one ellipsis that may end it. Dots anywhere else are kept:
+/// "Del...ete" must not name "Delete", since the safety gate judged it as other words.
 static NSString *ws_menu_title(NSString *title) {
-    NSString *s = [[title.lowercaseString stringByReplacingOccurrencesOfString:@"…" withString:@""] stringByReplacingOccurrencesOfString:@"..." withString:@""];
+    NSString *s = [title.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    for (NSString *end in @[ @"…", @"..." ])
+        if ([s hasSuffix:end]) { s = [s substringToIndex:s.length - end.length]; break; }
     return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 }
 
@@ -1434,7 +1438,7 @@ static id ws_bounded(double seconds, void (^work)(void (^done)(id value))) {
 static SCShareableContent *ws_shareable(double seconds) {
     return ws_bounded(seconds, ^(void (^done)(id)) {
         [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
-                                                     completionHandler:^(SCShareableContent *content, NSError *error) { done(content); }];
+                                                     completionHandler:^(SCShareableContent *content, __unused NSError *error) { done(content); }];
     });
 }
 
@@ -1452,7 +1456,7 @@ static SCDisplay *ws_pick_display(SCShareableContent *content) {
 
 static void ws_stop_stream(SCStream *stream, double seconds) {
     if (!stream) return;
-    ws_bounded(seconds, ^(void (^done)(id)) { [stream stopCaptureWithCompletionHandler:^(NSError *error) { done(@YES); }]; });
+    ws_bounded(seconds, ^(void (^done)(id)) { [stream stopCaptureWithCompletionHandler:^(__unused NSError *error) { done(@YES); }]; });
 }
 
 int32_t ws_mac_screen_start(int32_t max_long_edge) {
@@ -1579,7 +1583,7 @@ int32_t ws_mac_window_capture_rgba(int32_t pid, double *x, double *y, double *w,
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:best];
         id picture = ws_bounded(3, ^(void (^done)(id)) {
             [SCScreenshotManager captureImageWithFilter:filter configuration:config
-                                      completionHandler:^(CGImageRef image, NSError *error) { done((__bridge id)image); }];
+                                      completionHandler:^(CGImageRef image, __unused NSError *error) { done((__bridge id)image); }];
         });
         if (!picture) return WS_ERR_TIMEOUT;
         CGImageRef image = (__bridge CGImageRef)picture;
@@ -1632,15 +1636,17 @@ static BOOL ws_watch(CGEventType type, CGEventRef event, int64_t now) {
             if (last && now - last < 600) atomic_store(&g_stopped, 1);
             if (ws_answer(APPROVAL_NO)) return YES;
         } else if (code == 16 && (flags & kCGEventFlagMaskAlternate) && !(flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl))) {
+            // Only a key on a real keyboard says yes: those come from no process. Another program
+            // posting this key could otherwise approve on the person's behalf. Anyone may decline.
             // The answer to a question is not the person taking over.
-            if (ws_answer(APPROVAL_YES)) return YES;
+            if (CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == 0 && ws_answer(APPROVAL_YES)) return YES;
         }
     }
     atomic_store(&g_human_ms, now);
     return NO;
 }
 
-static CGEventRef ws_tap_callback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *context) {
+static CGEventRef ws_tap_callback(__unused CGEventTapProxy proxy, CGEventType type, CGEventRef event, __unused void *context) {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         @synchronized(WSRecord.class) { if (g_tap) CGEventTapEnable(g_tap, true); }
         return event;
@@ -1726,6 +1732,32 @@ int32_t ws_mac_watchdog_await_approval(int32_t timeout_ms) {
 
 // MARK: - Overlay
 
+/// Lay a caption out over as many lines as it needs. It may be the question behind an approval, so
+/// it shrinks before anything is cut, and a cut says how much is missing.
+static NSAttributedString *ws_caption_layout(NSString *caption, NSSize screen, NSRect *box) {
+    static const CGFloat BOTTOM = 64;
+    NSSize room = NSMakeSize(screen.width * 0.8 - 20, screen.height - 2 * BOTTOM - 10);
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = NSLineBreakByWordWrapping;
+    NSString *text = caption;
+    NSUInteger keep = caption.length;
+    NSAttributedString *string;
+    NSRect used;
+    for (CGFloat size = 14;;) {
+        string = [[NSAttributedString alloc] initWithString:text attributes:@{
+            NSFontAttributeName : [NSFont systemFontOfSize:size weight:NSFontWeightMedium], NSForegroundColorAttributeName : NSColor.whiteColor, NSParagraphStyleAttributeName : style }];
+        used = [string boundingRectWithSize:NSMakeSize(room.width, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin];
+        if (used.size.height <= room.height || keep == 0) break;
+        if (size > 9) { size -= 1; continue; }
+        keep = MIN(keep - 1, (NSUInteger)(keep * room.height / used.size.height));
+        if (keep) keep = [caption rangeOfComposedCharacterSequenceAtIndex:keep].location;
+        text = [[caption substringToIndex:keep] stringByAppendingFormat:@"… [%lu more characters not shown]", (unsigned long)(caption.length - keep)];
+    }
+    CGFloat width = ceil(used.size.width) + 20;
+    *box = NSMakeRect((screen.width - width) / 2, BOTTOM, width, ceil(used.size.height) + 10);
+    return string;
+}
+
 @interface WSCanvas : NSView
 @property NSPoint ring;
 @property BOOL hasRing;
@@ -1745,15 +1777,22 @@ int32_t ws_mac_watchdog_await_approval(int32_t timeout_ms) {
         [path fill];
         if (self.ringLabel.length) [self pill:ws_clip(self.ringLabel, 40) size:12 left:self.ring.x + 26 y:self.ring.y - 10];
     }
-    if (self.caption.length) [self pill:ws_clip(self.caption, 140) size:14 left:-1 y:64];
+    if (self.caption.length) {
+        NSRect box;
+        NSAttributedString *text = ws_caption_layout(self.caption, self.bounds.size, &box);
+        [[NSColor colorWithCalibratedWhite:0.08 alpha:0.88] setFill];
+        CGFloat radius = MIN(box.size.height / 2, 16);
+        [[NSBezierPath bezierPathWithRoundedRect:box xRadius:radius yRadius:radius] fill];
+        [text drawWithRect:NSInsetRect(box, 10, 5) options:NSStringDrawingUsesLineFragmentOrigin];
+    }
 }
 
-/// A rounded label. `left` < 0 centers it.
+/// A rounded one-line label.
 - (void)pill:(NSString *)text size:(CGFloat)size left:(CGFloat)left y:(CGFloat)y {
     NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName : [NSFont systemFontOfSize:size weight:NSFontWeightMedium], NSForegroundColorAttributeName : NSColor.whiteColor }];
     NSSize measured = string.size;
-    NSRect rect = NSMakeRect(left < 0 ? (self.bounds.size.width - measured.width - 20) / 2 : left, y, measured.width + 20, measured.height + 10);
+    NSRect rect = NSMakeRect(left, y, measured.width + 20, measured.height + 10);
     [[NSColor colorWithCalibratedWhite:0.08 alpha:0.88] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:rect.size.height / 2 yRadius:rect.size.height / 2] fill];
     [string drawAtPoint:NSMakePoint(rect.origin.x + 10, rect.origin.y + 5)];
@@ -1767,7 +1806,7 @@ static void ws_screen_refresh_filter(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         SCShareableContent *content = ws_shareable(3);
         SCDisplay *display = ws_pick_display(content);
-        if (display) [screen.stream updateContentFilter:ws_display_filter(content, display) completionHandler:^(NSError *error) {}];
+        if (display) [screen.stream updateContentFilter:ws_display_filter(content, display) completionHandler:^(__unused NSError *error) {}];
     });
 }
 
@@ -1893,7 +1932,7 @@ static void ws_mic_append(AVAudioPCMBuffer *buffer, AVAudioConverter *converter)
     AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:converter.outputFormat frameCapacity:capacity];
     if (!out) return;
     __block BOOL fed = NO;
-    AVAudioConverterOutputStatus status = [converter convertToBuffer:out error:NULL withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count, AVAudioConverterInputStatus *input) {
+    AVAudioConverterOutputStatus status = [converter convertToBuffer:out error:NULL withInputFromBlock:^AVAudioBuffer *(__unused AVAudioPacketCount count, AVAudioConverterInputStatus *input) {
         *input = fed ? AVAudioConverterInputStatus_NoDataNow : AVAudioConverterInputStatus_HaveData;
         if (fed) return nil;
         fed = YES;
@@ -1932,7 +1971,7 @@ int32_t ws_mac_mic_start(void) {
             AVAudioFormat *target = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:WS_RATE channels:1 interleaved:NO];
             AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:format toFormat:target];
             if (!converter) return WS_ERR_FAILED;
-            [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) { ws_mic_append(buffer, converter); }];
+            [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, __unused AVAudioTime *when) { ws_mic_append(buffer, converter); }];
             [mic.engine prepare];
             @synchronized(WSMic.class) {
                 if (!g_ring.data) g_ring.data = calloc(WS_RING, sizeof(float));
@@ -1946,7 +1985,7 @@ int32_t ws_mac_mic_start(void) {
         }
         // Plugging in headphones stops the engine. Say so, and let the caller start again.
         __weak WSMic *weak = mic;
-        mic.observer = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:mic.engine queue:nil usingBlock:^(NSNotification *note) {
+        mic.observer = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:mic.engine queue:nil usingBlock:^(__unused NSNotification *note) {
             WSMic *gone = weak;
             @synchronized(WSMic.class) { if (!gone || g_mic != gone) return; g_mic = nil; }
             // Not from inside the engine's own notification, which can deadlock.
@@ -2023,15 +2062,21 @@ int32_t ws_mac_ax_fixture(char *out_json, int32_t cap) {
 }
 
 /// Built and inspected, never posted.
-static BOOL ws_test_key(CGEventType type, CGKeyCode code, CGEventFlags flags, int64_t tag, int64_t now) {
+static BOOL ws_test_key_from(int64_t pid, CGEventType type, CGKeyCode code, CGEventFlags flags, int64_t tag, int64_t now) {
     CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, true);
     if (!event) return NO;
     CGEventSetType(event, type);
     CGEventSetFlags(event, flags);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, tag);
+    CGEventSetIntegerValueField(event, kCGEventSourceUnixProcessID, pid);
     BOOL swallowed = ws_watch(type, event, now);
     CFRelease(event);
     return swallowed;
+}
+
+/// A key on the real keyboard.
+static BOOL ws_test_key(CGEventType type, CGKeyCode code, CGEventFlags flags, int64_t tag, int64_t now) {
+    return ws_test_key_from(0, type, code, flags, tag, now);
 }
 
 static int32_t ws_selftest_watchdog(void) {
@@ -2044,6 +2089,11 @@ static int32_t ws_selftest_watchdog(void) {
     if (ws_test_key(kCGEventKeyDown, 16, 0, 0, 5020) || atomic_load(&g_approval) != APPROVAL_WAITING) return 13;
     if (atomic_load(&g_human_ms) != 5020) return 14;
     if (!ws_test_key(kCGEventKeyDown, 16, kCGEventFlagMaskAlternate, 0, 5030) || atomic_load(&g_approval) != APPROVAL_YES) return 15;
+    // The same key posted by another program is not an answer, though its Escape is.
+    atomic_store(&g_approval, APPROVAL_WAITING);
+    if (ws_test_key_from(4242, kCGEventKeyDown, 16, kCGEventFlagMaskAlternate, 0, 5040) || atomic_load(&g_approval) != APPROVAL_WAITING) return 22;
+    if (!ws_test_key_from(4242, kCGEventKeyDown, 53, 0, 0, 5050) || atomic_load(&g_approval) != APPROVAL_NO) return 23;
+    atomic_store(&g_escape_ms, 0);
     // One Escape declines; a second within 600 ms stops; a slow second does not.
     atomic_store(&g_approval, APPROVAL_WAITING);
     if (!ws_test_key(kCGEventKeyDown, 53, 0, 0, 6000) || atomic_load(&g_approval) != APPROVAL_NO || atomic_load(&g_stopped)) return 16;
@@ -2084,6 +2134,16 @@ static int32_t ws_selftest_text(void) {
     if (ws_combo_parts(@"cmd") || ws_combo_parts(@"a+b") || ws_combo_parts(@"cmd+nope") || ws_combo_parts(@"")) return 44;
     if (![ws_combo_parts(@"cmd++") isEqual:@[ @"cmd", @"=" ]]) return 45;
     if (![ws_menu_key(@[ @"File ", @" Save As…" ]) isEqual:ws_menu_key(@[ @"file", @"save as..." ])]) return 46;
+    if ([ws_menu_title(@"Del...ete") isEqual:@"delete"] || [ws_menu_title(@"Del…ete") isEqual:@"delete"] || [ws_menu_title(@"…Delete") isEqual:@"delete"]) return 48;
+    // A caption is shown whole over several lines, and a cut one says so.
+    NSSize screen = NSMakeSize(1280, 800);
+    NSRect one, many;
+    NSString *question = [@"" stringByPaddingToLength:900 withString:@"delete the shared folder, " startingAtIndex:0];
+    ws_caption_layout(@"ok", screen, &one);
+    if (![ws_caption_layout(question, screen, &many).string isEqual:question] || many.size.height < 3 * one.size.height) return 55;
+    if (many.origin.x < 0 || NSMaxX(many) > screen.width || NSMaxY(many) > screen.height) return 56;
+    NSString *flood = [@"" stringByPaddingToLength:60000 withString:question startingAtIndex:0];
+    if (![ws_caption_layout(flood, screen, &many).string hasSuffix:@"more characters not shown]"] || NSMaxY(many) > screen.height) return 57;
     char small[4];
     if (ws_write(@"aéé", small, 4) != 3 || strcmp(small, "aé")) return 47;
     return 0;

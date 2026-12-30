@@ -3,13 +3,14 @@ namespace platform_linux
 pub fn stopfile_present(home: str) -> bool needs { std.sys.Fs } {
     if home.is_empty() { return false }
     let dir = "$home/.wingsuit"
-    if (try std.sys.Fs.lstat(dir)) is .Ok(parent) {
-        if parent.kind != .Dir { return false }
-        if (try std.sys.Fs.lstat("$dir/stop")) is .Ok(entry) {
-            return entry.kind == .File
-        }
+    match try std.sys.Fs.lstat(dir) {
+        .Err(e) => return e.kind != .NotFound,
+        .Ok(parent) => if parent.kind != .Dir { return true },
     }
-    false
+    match try std.sys.Fs.lstat("$dir/stop") {
+        .Ok(_) => true,
+        .Err(e) => e.kind != .NotFound,
+    }
 }
 
 @derive(std.Copy)

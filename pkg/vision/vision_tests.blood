@@ -195,3 +195,38 @@ test "scroll verifier finds shifts that are not multiples of four" {
     let still = verify_vertical_scroll(before.pixels.view_of(), before.pixels.view_of(), 80u64, 120u64, true, 32)
     assert !still.moved
 }
+
+test "huge and non-finite rects are clipped or skipped, never overflow" {
+    let huge = core.Rect.new(-1e18, -1e18, 2e18, 2e18)
+    let far = core.Rect.new(1e18, 1e18, 1e18, 1e18)
+    let edge = core.Rect.new(30.0, 0.0, 1e18, 10.0)
+    let bad = [
+        core.Rect.new(std.f64.NAN, 0.0, 10.0, 10.0),
+        core.Rect.new(0.0, 0.0, std.f64.NAN, 10.0),
+        core.Rect.new(0.0, 0.0, std.f64.INFINITY, 10.0),
+        core.Rect.new(-1e308, 0.0, 1e308, 10.0),
+    ]
+    let img = make_solid_image(40u32, 40u32, 200u8, 200u8, 200u8)
+    let before = img.pixels.clone()
+    mask_rects_rgba(mut img, bad, 0.001, 0.0, 0.0)
+    mask_rects_rgba(mut img, [far], 1.0, 0.0, 0.0)
+    assert img.pixels == before
+
+    mask_rects_rgba(mut img, [edge], 1.0, 0.0, 0.0)
+    assert img.pixels[30u64 * 4u64] == 0u8 && img.pixels[39u64 * 4u64] == 0u8
+    assert img.pixels[29u64 * 4u64] == 200u8 && img.pixels[(10u64 * 40u64 + 30u64) * 4u64] == 200u8
+
+    mask_rects_rgba(mut img, [huge], 1.0, 0.0, 0.0)
+    assert img.pixels[0] == 0u8 && img.pixels[(39u64 * 40u64 + 39u64) * 4u64] == 0u8
+
+    let elements: Vec<core.UIElement> = []
+    for frame in [huge, far, edge, bad[0], bad[1], bad[2], bad[3]] {
+        elements.push(core.UIElement { id: elements.len() + 1u64, role: "button", label: "x", frame })
+        elements.push(core.UIElement { id: elements.len() + 1u64, role: "textfield", label: "x", frame, secure: true })
+    }
+    let obs = core.Observation { elements }
+    let canvas = make_solid_image(40u32, 40u32, 200u8, 200u8, 200u8)
+    annotate_som(mut canvas, obs, 50u64)
+    // The secure element that covers everything still hides everything.
+    assert canvas.pixels[(20u64 * 40u64 + 20u64) * 4u64] == 0u8
+}

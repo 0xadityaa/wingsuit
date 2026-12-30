@@ -1,0 +1,130 @@
+/// Text folding for the safety gate: labels that look the same to a person must compare the same,
+/// whatever accents, invisible characters, or punctuation the page put in them.
+namespace core
+
+/// Turn every line break a target app could treat as Return into `\n`.
+/// The gate and `Environment.perform` must both see this form, never the raw text.
+pub fn normalize_newlines(s: str) -> str {
+    s.replace("\r\n", "\n").replace("\r", "\n").replace("\u{0085}", "\n").replace("\u{2028}", "\n").replace("\u{2029}", "\n")
+}
+
+/// How one character folds.
+priv enum Fold {
+    /// Kept as it is: scripts matched by substring, such as CJK.
+    Keep,
+    /// Punctuation, symbols, emoji, and icon-font glyphs.
+    Space,
+    /// Drawn with no width, so it can split a word invisibly.
+    Invisible,
+    /// Combining accents and variation selectors.
+    Drop,
+    Letters(str),
+}
+
+priv fn within(u: u32, lo: u32, hi: u32) -> bool { u >= lo && u <= hi }
+
+/// Base letter of an accented Latin letter (Latin-1 and Latin Extended-A).
+priv fn latin_base(u: u32) -> Option<str> {
+    let low = if within(u, 0xc0u32, 0xdeu32) && u != 0xd7u32 { u + 0x20u32 } else { u }
+    if within(low, 0xe0u32, 0xffu32) {
+        return if low <= 0xe5u32 { .Some("a") }
+            else if low == 0xe6u32 { .Some("ae") }
+            else if low == 0xe7u32 { .Some("c") }
+            else if low <= 0xebu32 { .Some("e") }
+            else if low <= 0xefu32 { .Some("i") }
+            else if low == 0xf1u32 { .Some("n") }
+            else if within(low, 0xf2u32, 0xf6u32) || low == 0xf8u32 { .Some("o") }
+            else if within(low, 0xf9u32, 0xfcu32) { .Some("u") }
+            else if low == 0xfdu32 || low == 0xffu32 { .Some("y") }
+            else { .None }
+    }
+    if u == 0xdfu32 { return .Some("ss") }
+    // Last code point of each run, in order from U+0100.
+    let runs: [(u32, str)] = [
+        (0x105u32, "a"), (0x10du32, "c"), (0x111u32, "d"), (0x11bu32, "e"), (0x123u32, "g"), (0x127u32, "h"),
+        (0x131u32, "i"), (0x133u32, "ij"), (0x135u32, "j"), (0x138u32, "k"), (0x142u32, "l"), (0x14bu32, "n"),
+        (0x151u32, "o"), (0x153u32, "oe"), (0x159u32, "r"), (0x161u32, "s"), (0x167u32, "t"), (0x173u32, "u"),
+        (0x175u32, "w"), (0x178u32, "y"), (0x17eu32, "z"), (0x17fu32, "s"),
+    ]
+    if !within(u, 0x100u32, 0x17fu32) { return .None }
+    for run in runs {
+        let (last, base) = run
+        if u <= last { return .Some(base.clone()) }
+    }
+    .None
+}
+
+priv fn fold_char(raw: u32) -> Fold {
+    // Full-width forms are ASCII drawn wide.
+    let u = if within(raw, 0xff01u32, 0xff5eu32) { raw - 0xfee0u32 } else { raw }
+    if u < 0x80u32 {
+        let b = u.to_u8()
+        let low = if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+        if (low >= 'a' && low <= 'z') || (low >= '0' && low <= '9') {
+            return .Letters(std.text.from_scalar(low.to_u32()))
+        }
+        return .Space
+    }
+    if u == 0xadu32 || within(u, 0x200bu32, 0x200fu32) || within(u, 0x202au32, 0x202eu32)
+        || within(u, 0x2060u32, 0x206fu32) || u == 0xfeffu32 { return .Invisible }
+    if within(u, 0x300u32, 0x36fu32) || within(u, 0xfe00u32, 0xfe0fu32) { return .Drop }
+    if latin_base(u) is .Some(base) { return .Letters(base) }
+    // Latin-1 signs, spaces, smart punctuation, arrows, math, dingbats, CJK punctuation, icon fonts, emoji.
+    if u < 0xc0u32 || u == 0xd7u32 || u == 0xf7u32 || within(u, 0x2000u32, 0x2bffu32) || within(u, 0x3000u32, 0x3004u32)
+        || within(u, 0x3008u32, 0x3020u32) || u == 0x30fbu32 || within(u, 0xe000u32, 0xf8ffu32) || within(u, 0x1f000u32, 0x1faffu32) {
+        return .Space
+    }
+    .Keep
+}
+
+priv fn fold_with(s: str, invisible_splits: bool) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        let u: u32 = c
+        let piece = match fold_char(u) {
+            .Drop => continue,
+            .Invisible => {
+                if invisible_splits { gap = true }
+                continue
+            },
+            .Space => { gap = true; continue },
+            .Letters(base) => base,
+            .Keep => std.text.from_scalar(u),
+        }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push(piece)
+    }
+    out
+}
+
+/// Lowercase words separated by single spaces: accents, invisible characters, and punctuation gone.
+/// `"LÖSCHEN…"` becomes `"loschen"` and `"api_key"` becomes `"api key"`.
+pub fn fold_text(s: str) -> str { fold_with(s, false) }
+
+priv fn find_folded(clean: str, words: [str]) -> Option<str> {
+    let padded = " $clean "
+    for w in words {
+        // CJK is written without spaces, so those words match anywhere.
+        let has_non_ascii = for i in 0..w.len() {
+            if w.byte(i) >= 128u8 { break true }
+        } else { false }
+        if has_non_ascii {
+            if clean.contains(w) { return .Some(w.clone()) }
+        } else if padded.contains(" $w ") {
+            return .Some(w.clone())
+        }
+    }
+    .None
+}
+
+/// First of `words` that appears in `text` as a whole word or phrase. `words` must be folded already.
+priv fn contains_word(text: str, words: [str]) -> Option<str> {
+    let clean = fold_text(text)
+    if find_folded(clean, words) is .Some(w) { return .Some(w) }
+    // "Buy<ZWSP>now" is two words and "De<ZWSP>lete" is one, so try both readings.
+    let split = fold_with(text, true)
+    if split == clean { return .None }
+    find_folded(split, words)
+}

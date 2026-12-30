@@ -30,8 +30,10 @@ pub struct ActiveWindow {
 }
 
 pub fn is_password_manager(wm_class: str, title: str, proc_name: str) -> bool {
+    // The shim suppresses titles even when only the title or resource name matched.
+    if title=="[redacted]" { return true }
     let s = std.text.ascii_lower_str("$wm_class\n$title\n$proc_name")
-    for name in ["keepassxc", "1password", "bitwarden", "seahorse", "kde wallet", "kwallet", "gnome-keyring"] {
+    for name in ["keepassxc", "1password", "bitwarden", "seahorse", "kde wallet", "kwallet", "gnome-keyring", "keepass", "pinentry", "gcr-prompter", "lastpass", "enpass", "proton pass", "protonpass"] {
         if s.contains(name) { return true }
     }
     false

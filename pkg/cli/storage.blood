@@ -17,8 +17,10 @@ pub fn DataDir.audit_path(d: DataDir) -> str { std.path.join(d.root, "audit.json
 
 pub fn DataDir.recipes_path(d: DataDir) -> str { std.path.join(d.root, "recipes.json") }
 
-/// Only the owner may read a new file: the log quotes tasks and typed text.
+/// 0600. Only the owner may read a file: the log and recipes quote tasks and typed text.
 priv const OWNER_ONLY: u32 = 384u32
+/// 0700, for the directory.
+priv const OWNER_ONLY_DIR: u32 = 448u32
 
 priv fn io_failure(what: str, e: std.sys.IoError) -> core.WingsuitError {
     core.WingsuitError.new("could not $what ${e.path}: ${e.kind}")
@@ -28,6 +30,26 @@ priv fn make_parent(path: str) needs { std.sys.Fs } fails { core.WingsuitError }
     let .Ok(dir) = try std.path.parent(path) else { return }
     if dir.is_empty() { return }
     try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail io_failure("create", e) }
+}
+
+/// Make the directory that holds `path` one that only the owner can enter, also when an older
+/// wingsuit made it with wider permissions.
+priv fn make_private_parent(path: str) needs { std.sys.Fs } fails { core.WingsuitError } {
+    let .Ok(dir) = try std.path.parent(path) else { return }
+    if dir.is_empty() { return }
+    make_parent(dir)?
+    if (try std.sys.Fs.create_dir_mode(dir, OWNER_ONLY_DIR)) is .Err(e) {
+        if e.kind != .Exists { fail io_failure("create", e) }
+    }
+    try {
+        // 0 is a file system that has no permissions.
+        let mode = std.sys.Fs.stat(dir)?.mode
+        if mode != 0u16 && (mode & 0o77u16) != 0u16 {
+            let fd = std.sys.Fs.open(dir, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.set_file_mode(fd, OWNER_ONLY_DIR)?
+        }
+    } catch { std.sys.IoError { kind, .. } => fail io_failure("protect", std.sys.IoError { kind, path: dir.clone() }) }
 }
 
 /// The file's text, or `.None` if there is no such file.
@@ -54,7 +76,7 @@ priv fn is_sha256_log(content: str) -> bool {
 /// Get the log at `path` ready to append to, and fail if it cannot be written. A log from wingsuit
 /// 0.1 uses another hash, so it is moved aside unchanged and its new path is returned.
 pub fn prepare_audit(path: str) -> Option<str> needs { std.sys.Fs } fails { core.WingsuitError } {
-    make_parent(path)?
+    make_private_parent(path)?
     let moved: Option<str> = .None
     if read_optional(path)? is .Some(content) {
         if is_sha256_log(content) {
@@ -180,7 +202,7 @@ pub fn show_audit(path: str) -> str needs { std.sys.Fs } fails { core.WingsuitEr
         match body {
             .Some(b) => {
                 let target = if b.target is .Some(t) { " ($t)" } else { "" }
-                out.push("${b.app}: ${b.action}$target  [${b.verdict}] -> ${b.result}  | ${b.task}")
+                out.push(printable("${b.app}: ${b.action}$target  [${b.verdict}] -> ${b.result}  | ${b.task}"))
             },
             .None => out.push(line.clone()),
         }
@@ -211,7 +233,7 @@ pub fn find_recipe(recipes: [core.Recipe], app: str, task: str) -> Option<core.R
 
 /// Save `recipe`, replacing the one for the same app and task.
 pub fn save_recipe(path: str, recipe: core.Recipe) needs { std.sys.Fs } fails { core.WingsuitError } {
-    make_parent(path)?
+    make_private_parent(path)?
     let id = core.recipe_filename(recipe.app, recipe.task)
     try {
         std.sys.Fs.with_lock("$path.lock", .Exclusive) {
@@ -227,11 +249,21 @@ pub fn save_recipe(path: str, recipe: core.Recipe) needs { std.sys.Fs } fails { 
     }
 }
 
-/// Replace the whole file at once, so a crash cannot leave half of it.
+/// Replace the whole file at once, so a crash cannot leave half of it. The new file is always 0600;
+/// `Fs.write` would keep the wider permissions of an older one.
 pub fn save_recipes(path: str, recipes: [core.Recipe]) needs { std.sys.Fs } fails { core.WingsuitError } {
-    make_parent(path)?
+    make_private_parent(path)?
     let text = std.json.encode(recipes.to_vec())
-    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { e => fail io_failure("write", e) }
+    try {
+        let file = std.sys.AtomicFile.create(path, OWNER_ONLY)?
+        match try file.write_all(std.bytes.of_str(text)) {
+            .Ok(_) => file.commit()?,
+            .Err(e) => {
+                file.abort()
+                fail e
+            },
+        }
+    } catch { e => fail io_failure("write", e) }
 }
 
 /// Delete every saved recipe, readable or not. Returns whether there was a file.
@@ -248,7 +280,7 @@ pub fn clear_recipes(path: str) -> bool needs { std.sys.Fs } fails { core.Wingsu
 pub fn describe_recipes(recipes: [core.Recipe]) -> str {
     if recipes.is_empty() { return "no saved recipes yet; one is saved after a task succeeds" }
     let out: Vec<str> = []
-    for r in recipes { out.push("${r.app}: ${r.task}  (${r.steps.len()} steps, from ${r.recorded_with})") }
+    for r in recipes { out.push(printable("${r.app}: ${r.task}  (${r.steps.len()} steps, from ${r.recorded_with})")) }
     std.text.join(out, "\n")
 }
 

@@ -7,6 +7,8 @@ test "vault classification covers class title and process" {
     assert is_password_manager("Seahorse", "", "")
     assert is_password_manager("", "KDE Wallet", "")
     assert is_password_manager("", "", "gnome-keyring-daemon")
+    for name in ["keepass", "pinentry", "gcr-prompter", "lastpass", "enpass", "proton pass", "protonpass"] { assert is_password_manager("", name, "") }
+    assert is_password_manager("Dialog", "[redacted]", "helper")
     assert !is_password_manager("Firefox", "Password reset", "firefox")
     assert !is_password_manager("", "", "")
 }
@@ -42,17 +44,21 @@ priv fn check_stopfile() needs { std.sys.Fs } fails { std.sys.IoError } {
     assert stopfile_present(home)
     std.sys.Fs.rename("$dir/stop", "$dir/real")?
     std.sys.Fs.symlink("$dir/real", "$dir/stop")?
-    assert !stopfile_present(home)
+    assert stopfile_present(home)
+    std.sys.Fs.rename("$dir/stop", "$dir/link")?
+    std.sys.Fs.make_dir_all("$dir/stop")?
+    assert stopfile_present(home)
+    assert stopfile_present("$dir/real")
 }
 
-test "stopfile must be a regular file" {
+test "stopfile fails closed for symlinks directories and invalid paths" {
     provide { std.sys.SystemFs } { assert (try check_stopfile()) is .Ok(_) }
 }
 
-priv layer FakeX11: X11Backend {
+priv layer FakeX11(app: str): X11Backend {
     let signal: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(true)
     fn active() -> ActiveWindow fails { core.WingsuitError } {
-        ActiveWindow { wm_class: "Editor", title: "Test" }
+        ActiveWindow { wm_class: app.clone(), title: "Test" }
     }
     fn capture() -> image.Image fails { core.WingsuitError } {
         image.Image { w: 96u32, h: 96u32, pixels: Vec.filled(36864u64, 255u8) }
@@ -110,13 +116,13 @@ priv fn exercise() needs { core.Environment } fails { core.WingsuitError } {
 
 test "Linux environment masks and dispatches through injected X11" {
     let cfg = LinuxEnvConfig { elements: [core.UIElement { id: 7u64, secure: true, frame: core.Rect.new(48.0, 48.0, 32.0, 32.0) }] }
-    provide { TestClock, FakeX11, LinuxEnvironment(cfg) } {
+    provide { TestClock, FakeX11("Editor"), LinuxEnvironment(cfg) } {
         assert (try exercise()) is .Ok(_)
     }
 }
 
 test "interrupt combines signal stop reset and sampled activity" {
-    provide { std.sys.SystemFs, TestClock, FakeX11, LinuxInterrupt("") } {
+    provide { std.sys.SystemFs, TestClock, FakeX11("Editor"), LinuxInterrupt("") } {
         assert core.InterruptSvc.is_stopped()
         assert core.InterruptSvc.human_active(50u64)
         X11Backend.clear_interrupt()
@@ -130,5 +136,13 @@ test "interrupt combines signal stop reset and sampled activity" {
         assert core.InterruptSvc.is_stopped()
         core.InterruptSvc.reset()
         assert !core.InterruptSvc.human_active(50u64)
+    }
+}
+
+test "Linux refuses keyboard input when focus moves to a vault" {
+    provide { TestClock, FakeX11("PinEntry"), LinuxEnvironment(LinuxEnvConfig {}) } {
+        let obs = core.Observation { app:"Editor" }
+        assert (try core.Environment.perform(.Type("hi"), obs)) is .Err(_)
+        assert (try core.Environment.perform(.Key("Control+A"), obs)) is .Err(_)
     }
 }

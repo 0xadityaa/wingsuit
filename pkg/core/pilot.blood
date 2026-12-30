@@ -46,7 +46,7 @@ priv fn collect_texts(obs: Observation) -> Map<str, bool> {
 }
 
 priv fn is_editable_role(role: str) -> bool {
-    role == "textfield" || role == "textarea" || role == "combobox" || role == "searchbox"
+    role == "textfield" || role == "textbox" || role == "textarea" || role == "combobox" || role == "searchbox"
 }
 
 priv fn wait_for_human(cfg: PilotConfig) needs { InterruptSvc, OverlaySvc, ClockSvc } {
@@ -106,6 +106,47 @@ priv fn record_journal(
     s.journal.push(entry)
 }
 
+/// Wait briefly for the person to let go. Answering a prompt can itself be a key press, so input
+/// just after an approval is not a takeover unless it goes on.
+priv fn person_let_go(cfg: PilotConfig) -> bool needs { InterruptSvc, ClockSvc } {
+    let waited = 0u64
+    loop {
+        if InterruptSvc.is_stopped() || !InterruptSvc.human_active(cfg.human_quiet_ms) { return true }
+        if waited >= cfg.human_quiet_ms + 500u64 { return false }
+        ClockSvc.sleep_ms(50u64)
+        waited += 50u64
+    }
+}
+
+/// Within the rounding of a captured picture's edges.
+priv fn close_to(a: f64, b: f64) -> bool { a - b < 1.5 && b - a < 1.5 }
+
+/// An approval covers what was on screen when it was asked for. Read the screen again and say why
+/// the action must not run, or `.None` when it still means the same thing.
+priv fn recheck_after_approval(cfg: PilotConfig, action: Action, mut s: TurnState) -> Option<str>
+needs { Environment, InterruptSvc, ClockSvc } {
+    if !person_let_go(cfg) { return .Some("the person took control") }
+    let .Ok(fresh) = try Environment.observe(.Never, false) else {
+        return .Some("could not re-read the screen after approval")
+    }
+    let old = s.current.clone()
+    // Coordinates came from the old picture, so they must still be measured the old way.
+    let moved = !close_to(fresh.image_origin_x, old.image_origin_x) || !close_to(fresh.image_origin_y, old.image_origin_y)
+    fresh.image_scale = old.image_scale
+    fresh.image_origin_x = old.image_origin_x
+    fresh.image_origin_y = old.image_origin_y
+    let vanished = match action.element_id() {
+        .Some(id) => fresh.find_element(id) is .None,
+        .None => moved && action is .Click { .. } | .Drag { .. },
+    }
+    if vanished || fresh.app != old.app || fresh.window != old.window || (fresh.has_modal && !old.has_modal)
+        || action_subject(action, fresh) != action_subject(action, old) {
+        return .Some("screen changed during approval")
+    }
+    s.current = fresh
+    .None
+}
+
 /// Process one DSL line. Returns `true` when the current turn should stop immediately.
 priv fn step_line(
     cfg: PilotConfig,
@@ -123,7 +164,9 @@ priv fn step_line(
         OverlaySvc.emit(.Note(trimmed[1..trimmed.len()].trim()))
         return false
     }
-    let .Some(action) = parse_action(trimmed) else { return false }
+    let .Some(parsed) = parse_action(trimmed) else { return false }
+    // One form from here on, so what the gate judges is exactly what is performed.
+    let action = normalize_action(parsed)
     let now = ClockSvc.now_ms()
     if !s.saw_action {
         s.saw_action = true
@@ -290,12 +333,12 @@ priv fn step_line(
 
     // Two-tier safety gate check.
     let gate_start = ClockSvc.now_ms()
-    let meaning = Environment.meaning(action.clone())
-    let verdict = review_action(gate_cfg, action.clone(), s.current, s.task, meaning)
+    let meaning = Environment.meaning(action)
+    let verdict = review_action(gate_cfg, action, s.current, s.task, meaning)
     let gate_end = ClockSvc.now_ms()
     trace.record("gate", gate_start, gate_end)
 
-    let (shown_action, _) = redact_action(action.clone(), s.current)
+    let (shown_action, _) = redact_action(action, s.current)
     let verdict_text = "allow"
     let approved: Option<bool> = .None
     match verdict {
@@ -312,12 +355,22 @@ priv fn step_line(
             OverlaySvc.emit(.Confirm { line: shown_action.line(), reason: reason.clone() })
             verdict_text = "confirm: $reason"
             let ap_start = ClockSvc.now_ms()
-            let ok_ap = OverlaySvc.confirm(shown_action.clone(), reason.clone())
+            let ok_ap = OverlaySvc.confirm(shown_action, reason)
             trace.record("approval", ap_start, ClockSvc.now_ms())
             approved = .Some(ok_ap)
             if !ok_ap {
                 s.results.push("${shown_action.line()} -> not run: declined by user")
                 record_journal(mut s, trace.turn, action, verdict_text, .Some(false), "declined", false, gate_start, ClockSvc.now_ms())
+                s.failed = true
+                return true
+            }
+            if InterruptSvc.is_stopped() {
+                s.outcome = .Some(.Stopped)
+                return true
+            }
+            if recheck_after_approval(cfg, action, mut s) is .Some(why) {
+                s.results.push("${shown_action.line()} -> not run: $why")
+                record_journal(mut s, trace.turn, action, verdict_text, approved, why, false, gate_start, ClockSvc.now_ms())
                 s.failed = true
                 return true
             }
@@ -332,7 +385,7 @@ priv fn step_line(
 
     OverlaySvc.emit(.ActionLine(shown_action.line()))
     let act_start = ClockSvc.now_ms()
-    match try Environment.perform(action.clone(), s.current) {
+    match try Environment.perform(action, s.current) {
         .Ok(note) => {
             let act_end = ClockSvc.now_ms()
             trace.record("act", act_start, act_end, shown_action.line())
@@ -543,7 +596,7 @@ pub fn run_pilot(
     if cfg.use_instant {
         let obs_probe_opt: Option<Observation> = try Environment.observe(.Never, false)
         let obs_probe = obs_probe_opt ?? Observation {}
-        if match_instant(task, obs_probe.clone(), cfg.platform, mut repeat, ClockSvc.now_ms()) is .Some(instant_acts) {
+        if match_instant(task, obs_probe, cfg.platform, mut repeat, ClockSvc.now_ms()) is .Some(instant_acts) {
             OverlaySvc.emit(.InstantMatched(task.clone()))
             let istate = TurnState {
                 task: task.clone(),
@@ -554,7 +607,6 @@ pub fn run_pilot(
                 source: "instant",
                 cap: instant_acts.len() + 1u64,
             }
-            let failed = false
             for act in instant_acts {
                 let _ = step_line(cfg, gate_cfg, act.line(), mut istate, mut trace, mut asks_answered)
                 if istate.outcome is .Some(out) {
@@ -566,9 +618,9 @@ pub fn run_pilot(
                         source: "instant", trace, journal: all_journal,
                     }
                 }
-                if istate.failed { failed = true; break }
+                if istate.failed { break }
             }
-            if !failed {
+            if !istate.failed {
                 for je in istate.journal { all_journal.push(je.clone()) }
                 return RunResult {
                     outcome: .Done("Completed instant command"),
@@ -584,6 +636,7 @@ pub fn run_pilot(
 
     // Phase 2: Streaming interleaved model loop
     let sys_prompt = cfg.system_prompt_override ?? system_prompt()
+    Planner.warm(sys_prompt)
     let messages: Vec<ChatMessage> = []
     let previous: Option<Observation> = .None
     let results: Vec<str> = []
@@ -594,6 +647,9 @@ pub fn run_pilot(
     let last_fp = 0u64
     let stall_count = 0u64
     let extra_hint: Option<str> = .None
+    // Text that was there before the model did anything. Kept for the whole run: a result that
+    // appears between turns is still news to `expect`.
+    let initial_baseline: Option<Map<str, bool>> = .None
     let max_turns = if cfg.max_turns < 1u64 { 1u64 } else { cfg.max_turns }
 
     for turn in 1..=max_turns {
@@ -683,13 +739,16 @@ pub fn run_pilot(
         }
         previous = .Some(obs.clone())
 
+        let baseline = initial_baseline ?? collect_texts(obs)
+        initial_baseline = .Some(baseline.clone())
+
         // 2. Plan & act, interleaved as lines arrive from the model stream.
         let state = TurnState {
             task: task.clone(),
             current: obs.clone(),
             modal_at_start: obs.has_modal,
             cap: cfg.max_actions_per_turn,
-            baseline: collect_texts(obs),
+            baseline,
             plan_start_ms: ClockSvc.now_ms(),
             notes: notes.clone(),
             source: "model",

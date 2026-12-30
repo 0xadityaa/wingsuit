@@ -475,7 +475,7 @@ needs {
             let effort = std.sys.Env.var_non_empty("WINGSUIT_REASONING_EFFORT")
             provide { models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } { do_planned(job, platform)? }
         },
-        .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model), WholeConversation } { do_planned(job, platform)? },
+        .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { do_planned(job, platform)? },
         .CodexCli(model) => provide { models.CodexCliPlanner(model) } { do_planned(job, platform)? },
         .Unavailable(reason) => provide { NoPlanner(reason) } { do_planned(job, platform)? },
     }

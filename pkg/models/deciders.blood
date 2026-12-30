@@ -103,12 +103,51 @@ pub layer JevDecider(model: str, api_key: str, send_images: bool): core.Decider 
     }
 }
 
-/// Offline zero-latency heuristic decider (fails closed on high-risk words or off-task text).
+/// The action in a decider context, or `.None` when it cannot be told apart from screen text. The task
+/// and window title come before it and may hold line breaks, so a second "Action:" is no longer clear.
+priv fn action_in_context(context: str) -> Option<str> {
+    let parts = context.split("\nAction: ")
+    if parts.len() != 2u64 || parts[1].contains("\n") || parts[1].contains("\r") { return .None }
+    .Some(parts[1].trim())
+}
+
+priv fn is_one_of(text: str, known: [str]) -> bool {
+    for k in known { if text == k { return true } }
+    false
+}
+
+/// Whether `action` only looks around or navigates. Words that are not listed, in any language, are not
+/// known to be safe.
+priv fn is_known_harmless(action: str) -> bool {
+    let line = std.text.ascii_lower_str(action)
+    let verb = line[0u64..(line.find(" ") ?? line.len())].clone()
+    match verb {
+        "look" | "zoom" | "wait" | "hover" | "scroll" | "expect" | "note" => true,
+        "key" => {
+            let combo = core.normalize_combo(line[verb.len()..line.len()])
+            is_one_of(combo, ["up", "down", "left", "right", "pageup", "pagedown", "home", "end", "tab", "shift+tab", "escape"])
+        },
+        "click" => {
+            // `click 3  (target: button "Back")`; the whole label has to match.
+            let from = line.find("  (target: ") ?? line.len()
+            let target = line[from..line.len()].clone()
+            let open = target.find("\"") ?? target.len()
+            if open == target.len() || !target.ends_with("\")") || target.len() < open + 3u64 { return false }
+            let label = target[open + 1u64..target.len() - 2u64].trim()
+            is_one_of(label, ["back", "go back", "forward", "next", "next page", "previous", "previous page", "home", "search", "help", "show more", "learn more"])
+        },
+        _ => false,
+    }
+}
+
+/// Offline zero-latency heuristic decider. It fails closed: any action not known to be harmless is rated
+/// hard to undo.
 pub layer LocalHeuristicDecider: core.Decider {
     fn name() -> str { "local-heuristic" }
     fn decide(context: str, _image_jpeg: Option<[u8]>, _questions: [core.Question]) -> Map<str, core.Answer> fails { core.WingsuitError } {
         let lower = std.text.ascii_lower_str(context)
-        let irrev: f64 = 0.05
+        let irrev: f64 = 0.75
+        if action_in_context(context) is .Some(action) { if is_known_harmless(action) { irrev = 0.05 } }
         for w in ["delete", "remove", "erase", "pay", "buy", "purchase", "checkout", "send", "transfer", "password", "sudo", "rm -rf"] {
             if lower.contains(w) { irrev = 0.85; break }
         }

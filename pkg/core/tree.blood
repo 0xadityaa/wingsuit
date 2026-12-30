@@ -30,7 +30,7 @@ pub fn IdRegistry.assign(mut r: IdRegistry, move elements: Vec<UIElement>) -> Ve
         if count > 0u64 {
             e.key.push("#${count + 1u64}")
         }
-        e.id = r.id_for(e.key.clone())
+        e.id = r.id_for(e.key)
         out.push(e)
     }
     out
@@ -124,13 +124,13 @@ pub fn format_obs_diff(old: Observation, cur: Observation) -> Option<str> {
     }
     let changes: Vec<str> = []
     for e in old.elements {
-        if after.get_cloned(e.id) is .None {
+        if after.get_view(e.id) is .None {
             changes.push("- [${e.id}]")
         }
     }
     for e in cur.elements {
         let now_line = after.get_cloned(e.id) ?? ""
-        match before.get_cloned(e.id) {
+        match before.get_view(e.id) {
             .None => changes.push("+ ${now_line.trim()}"),
             .Some(prev_line) => {
                 if prev_line != now_line {

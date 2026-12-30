@@ -46,7 +46,8 @@ static int trap(Display *display, XErrorEvent *event) {
     return 0;
 }
 
-int32_t ws_linux_input_changed(void) {
+static int input_dirty = 0;
+static int sample_input(void) {
     static int px, py;
     static unsigned mask;
     static char keys[32];
@@ -63,6 +64,13 @@ int32_t ws_linux_input_changed(void) {
     py = y;
     mask = state;
     have_sample = 1;
+    return changed;
+}
+
+int32_t ws_linux_input_changed(void) {
+    input_dirty |= sample_input();
+    int changed = input_dirty;
+    input_dirty = 0;
     return changed;
 }
 
@@ -85,7 +93,7 @@ int32_t ws_linux_display_open(const char *name) {
     root = DefaultRootWindow(d);
     try_shm = XShmQueryExtension(d);
     have_test = XTestQueryExtension(d, &ev, &err, &major, &minor);
-    ws_linux_input_changed();
+    sample_input();
     return 1;
 }
 
@@ -149,7 +157,8 @@ static unsigned long number(Window win, const char *key, Atom type) {
 }
 static int vault(const char *s) {
     static const char *names[] = {"keepassxc",  "1password", "bitwarden",     "seahorse",
-                                  "kde wallet", "kwallet",   "gnome-keyring", NULL};
+                                  "kde wallet", "kwallet",   "gnome-keyring",
+                                  "keepass", "pinentry", "gcr-prompter", "lastpass", "enpass", "proton pass", "protonpass", NULL};
     if (!s)
         return 0;
     for (; *s; ++s)
@@ -233,17 +242,24 @@ int32_t ws_linux_list_vault_rects(char *out, int32_t cap) {
     xerr = 0;
     unsigned long n;
     Window *wins = (Window *)property(root, "_NET_CLIENT_LIST", XA_WINDOW, 32, &n);
-    if (!n) {
+    Window r, parent, *children = NULL;
+    unsigned count;
+    if (!XQueryTree(d, root, &r, &parent, &children, &count)) {
         XFree(wins);
-        Window r, parent;
-        unsigned count;
-        if (!XQueryTree(d, root, &r, &parent, &wins, &count))
-            return 0;
-        n = count;
+        return 0;
     }
     append(&j, "[");
     for (unsigned long i = 0; i < n && !xerr && j.n > 0; ++i)
         describe(wins[i], &j, 1);
+    // Override-redirect prompts may be absent from the managed client list.
+    for (unsigned i = 0; i < count && !xerr && j.n > 0; ++i) {
+        unsigned long k = 0;
+        while (k < n && wins[k] != children[i])
+            ++k;
+        if (k == n)
+            describe(children[i], &j, 1);
+    }
+    XFree(children);
     XFree(wins);
     append(&j, "]");
     return !xerr && j.n > 0 ? j.n : 0;
@@ -332,11 +348,15 @@ int32_t ws_linux_capture_rgba(uint8_t *out, int32_t cap, int32_t *w, int32_t *h)
 
 static int begin(void) {
     xerr = 0;
-    return d && have_test && !fired;
+    if (!d || !have_test || fired)
+        return 0;
+    // Preserve activity since the last poll before resampling after XTest.
+    input_dirty |= sample_input();
+    return 1;
 }
 static int finish(int ok) {
     XSync(d, False);
-    ws_linux_input_changed();
+    sample_input();
     return ok && !xerr;
 }
 static int motion(double x, double y, int delay) {
@@ -372,11 +392,11 @@ int32_t ws_linux_scroll(double x, double y, int32_t has_point, int32_t dx, int32
                   taps(dy < 0 ? 4 : 5, dy < 0 ? -dy : dy));
 }
 
-static int stroke(KeySym sym, KeySym *mods, int n) {
+static int stroke(KeySym sym, KeySym *mods, int n, int group) {
     KeyCode key = XKeysymToKeycode(d, sym), held[5];
     if (!key || fired)
         return 0;
-    int shift = XkbKeycodeToKeysym(d, key, 0, 0) != sym && XkbKeycodeToKeysym(d, key, 0, 1) == sym;
+    int shift = XkbKeycodeToKeysym(d, key, group, 0) != sym && XkbKeycodeToKeysym(d, key, group, 1) == sym;
     if (shift) {
         for (int i = 0; i < n; ++i)
             if (mods[i] == XK_Shift_L)
@@ -458,20 +478,9 @@ int32_t ws_linux_key_combo(const char *combo) {
         s = sep + 1;
     }
     KeySym sym = named(s);
-    return sym && finish(stroke(sym, mods, n));
+    return sym && finish(stroke(sym, mods, n, 0));
 }
 // GTK/IBus Unicode entry for characters absent from the keyboard layout.
-static int unicode_entry(unsigned cp) {
-    KeySym mods[5] = {XK_Control_L, XK_Shift_L};
-    if (!stroke(XK_u, mods, 2))
-        return 0;
-    char hex[9];
-    snprintf(hex, sizeof hex, "%x", cp);
-    for (char *p = hex; *p; ++p)
-        if (!stroke(*p, mods, 0))
-            return 0;
-    return stroke(XK_Return, mods, 0);
-}
 int32_t ws_linux_type_text(const char *utf8) {
     if (!begin() || !utf8)
         return 0;
@@ -494,10 +503,14 @@ int32_t ws_linux_type_text(const char *utf8) {
                 return finish(0);
         }
         KeySym sym = cp == '\n' || cp == '\r' ? XK_Return : cp == '\t' ? XK_Tab : cp;
-        if (cp >= 128 || !XKeysymToKeycode(d, sym)) {
-            if (!unicode_entry(cp))
-                return finish(0);
-        } else if (!stroke(sym, mods, 0))
+        if (cp > 255)
+            sym = 0x01000000UL | cp;
+        KeyCode code = XKeysymToKeycode(d, sym);
+        XkbStateRec state;
+        if (!code || XkbGetState(d, XkbUseCoreKbd, &state) != Success ||
+            (XkbKeycodeToKeysym(d, code, state.group, 0) != sym &&
+             XkbKeycodeToKeysym(d, code, state.group, 1) != sym) ||
+            !stroke(sym, mods, 0, state.group))
             return finish(0);
     }
     return finish(1);

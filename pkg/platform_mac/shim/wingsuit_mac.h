@@ -99,7 +99,7 @@ void ws_mac_watchdog_stop(void);
 void ws_mac_watchdog_reset(void);
 /// Remove the event tap.
 void ws_mac_watchdog_shutdown(void);
-/// 1 only for Option+Y. Escape, a stop, a timeout, or no event tap is 0.
+/// 1 only for Option+Y on a real keyboard, not posted by a program. Escape, a stop, a timeout, or no event tap is 0.
 int32_t ws_mac_watchdog_await_approval(int32_t timeout_ms);
 int32_t ws_mac_watchdog_ptt_down(void);
 

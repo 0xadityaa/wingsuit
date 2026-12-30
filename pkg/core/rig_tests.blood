@@ -1,0 +1,139 @@
+/// A scripted desktop that records what really ran, for tests of `run_pilot` itself.
+namespace core
+
+priv struct RigState {
+    screen: Observation,
+    /// Screen after the first performed action.
+    after_action: Option<Observation> = .None,
+    /// Screen once an approval has been answered.
+    after_confirm: Option<Observation> = .None,
+    /// Model replies, one per turn.
+    replies: Vec<str>,
+    approve: bool = true,
+    /// Press the kill switch / touch the mouse while the approval is open.
+    stop_on_confirm: bool = false,
+    touch_on_confirm: bool = false,
+    /// Press the kill switch as the model starts answering.
+    stop_on_stream: bool = false,
+    stopped: bool = false,
+    /// The person takes over once the model starts answering.
+    human: bool = false,
+    human_now: bool = false,
+    meaning: Option<str> = .None,
+
+    turn: u64 = 0u64,
+    clock_ms: u64 = 1000u64,
+    performed: Vec<str> = [],
+    /// `warm`, `observe`, and `stream`, in the order they happened.
+    calls: Vec<str> = [],
+    /// Everything written to the audit sink or shown on the overlay.
+    logged: str = "",
+}
+
+priv service Rig {
+    fn read() -> RigState
+    fn write(move next: RigState)
+}
+
+priv layer RigMem(move initial: RigState): Rig {
+    let cell: std.sync.Shared<std.sync.Mutex<RigState>> = std.sync.Shared.new_mutex(move initial)
+    fn read() -> RigState { std.sync.Shared.with_mutex(cell) { st => st.clone() } }
+    fn write(move next: RigState) { std.sync.Shared.with_mutex(cell) { st => st = next.clone() } }
+}
+
+priv layer RigEnv: Environment needs { Rig } {
+    fn observe(_image: ImagePolicy, _som: bool) -> Observation fails { WingsuitError } {
+        let st = Rig.read()
+        let seen = st.screen.clone()
+        st.calls.push("observe")
+        Rig.write(move st)
+        seen
+    }
+    fn perform(action: Action, _obs: Observation) -> str fails { WingsuitError } {
+        let st = Rig.read()
+        st.performed.push(action.line())
+        if st.after_action is .Some(next) { st.screen = next.clone() }
+        Rig.write(move st)
+        "ok"
+    }
+    fn settle(_timeout_ms: u64, _quick: bool) -> SettleResult { SettleResult { changed: true } }
+    fn meaning(_action: Action) -> Option<str> { Rig.read().meaning.clone() }
+    fn zoom(_target: Target, _obs: Observation) -> Option<Vec<u8>> { .None }
+}
+
+priv layer RigPlanner: Planner needs { Rig } {
+    fn name() -> str { "rig" }
+    fn warm(_system: str) {
+        let st = Rig.read()
+        st.calls.push("warm")
+        Rig.write(move st)
+    }
+    fn stream(_system: str, _messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
+        let st = Rig.read()
+        if st.turn >= st.replies.len() { fail WingsuitError.new("script exhausted") }
+        let reply = st.replies[st.turn].clone()
+        st.calls.push("stream")
+        st.turn += 1u64
+        if st.human { st.human_now = true }
+        if st.stop_on_stream { st.stopped = true }
+        Rig.write(move st)
+        let _ = on_chunk(.Text(reply))
+    }
+}
+
+priv layer RigInterrupt: InterruptSvc needs { Rig } {
+    fn is_stopped() -> bool { Rig.read().stopped }
+    fn human_active(_within_ms: u64) -> bool { Rig.read().human_now }
+    fn stop() {}
+    fn reset() {}
+}
+
+priv layer RigOverlay: OverlaySvc needs { Rig } {
+    fn emit(event: PilotEvent) {
+        let shown: str = match event {
+            .ActionLine(line) | .Result(line) | .Said(line) => line.clone(),
+            .Confirm { line, reason } | .Blocked { line, reason } => "$line $reason",
+            _ => return,
+        }
+        let st = Rig.read()
+        st.logged.push("$shown\n")
+        Rig.write(move st)
+    }
+    fn confirm(action: Action, reason: str) -> bool {
+        let st = Rig.read()
+        st.logged.push("${action.line()} $reason\n")
+        if st.after_confirm is .Some(next) { st.screen = next.clone() }
+        if st.stop_on_confirm { st.stopped = true }
+        if st.touch_on_confirm { st.human_now = true }
+        let yes = st.approve
+        Rig.write(move st)
+        yes
+    }
+}
+
+priv layer RigClock: ClockSvc needs { Rig } {
+    fn now_ms() -> u64 { Rig.read().clock_ms }
+    fn sleep_ms(ms: u64) {
+        let st = Rig.read()
+        st.clock_ms += ms
+        Rig.write(move st)
+    }
+}
+
+priv layer RigAudit: AuditSink needs { Rig } {
+    fn append(_task: str, entry: JournalEntry) {
+        let st = Rig.read()
+        st.logged.push("${std.json.encode(entry)}\n")
+        Rig.write(move st)
+    }
+}
+
+/// Run the real pilot against `initial`. Returns its result and what happened to the desktop.
+priv fn run_rig(task: str, move initial: RigState, cfg: PilotConfig = PilotConfig { use_instant: false }) -> (RunResult, RigState) {
+    provide {
+        RigMem(move initial), RigEnv, RigPlanner, RigInterrupt, RigOverlay, RigClock, RigAudit, NoDecider,
+    } {
+        let run = run_pilot(task, cfg, .None, mut RepeatState.new())
+        (run, Rig.read())
+    }
+}
