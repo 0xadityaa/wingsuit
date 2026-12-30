@@ -1,9 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "wingsuit_linux.h"
 
-int32_t ws_linux_ping(void) { return 1; }
-
 #ifdef __linux__
+int32_t ws_linux_ping(void) { return 1; }
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -503,4 +502,76 @@ int32_t ws_linux_type_text(const char *utf8) {
     }
     return finish(1);
 }
+#else
+int32_t ws_linux_ping(void) { return 0; }
+int32_t ws_linux_display_open(const char *name) {
+    (void)name;
+    return 0;
+}
+void ws_linux_display_close(void) {}
+int32_t ws_linux_screen_size(int32_t *w, int32_t *h) {
+    if (w)
+        *w = 0;
+    if (h)
+        *h = 0;
+    return 0;
+}
+int32_t ws_linux_active_window(char *out, int32_t cap) {
+    (void)out;
+    (void)cap;
+    return 0;
+}
+int32_t ws_linux_list_vault_rects(char *out, int32_t cap) {
+    (void)out;
+    (void)cap;
+    return 0;
+}
+int32_t ws_linux_capture_rgba(uint8_t *out, int32_t cap, int32_t *w, int32_t *h) {
+    (void)out;
+    (void)cap;
+    if (w)
+        *w = 0;
+    if (h)
+        *h = 0;
+    return 0;
+}
+int32_t ws_linux_click(double x, double y, int32_t button, int32_t count) {
+    (void)x;
+    (void)y;
+    (void)button;
+    (void)count;
+    return 0;
+}
+int32_t ws_linux_hover(double x, double y) {
+    (void)x;
+    (void)y;
+    return 0;
+}
+int32_t ws_linux_drag(double x, double y, double x1, double y1) {
+    (void)x;
+    (void)y;
+    (void)x1;
+    (void)y1;
+    return 0;
+}
+int32_t ws_linux_scroll(double x, double y, int32_t has_point, int32_t dx, int32_t dy) {
+    (void)x;
+    (void)y;
+    (void)has_point;
+    (void)dx;
+    (void)dy;
+    return 0;
+}
+int32_t ws_linux_type_text(const char *utf8) {
+    (void)utf8;
+    return 0;
+}
+int32_t ws_linux_key_combo(const char *combo) {
+    (void)combo;
+    return 0;
+}
+int32_t ws_linux_install_sigusr1(void) { return 0; }
+int32_t ws_linux_sigusr1_fired(void) { return 0; }
+void ws_linux_sigusr1_clear(void) {}
+int32_t ws_linux_input_changed(void) { return 0; }
 #endif

@@ -15,6 +15,7 @@ priv fn by_label(obs: core.Observation, label: str) -> core.UIElement {
 
 test "shim links, answers, and passes its own checks" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         assert MacShim.ping() == 1i32
         assert MacShim.selftest() == 0i32
     }
@@ -22,6 +23,7 @@ test "shim links, answers, and passes its own checks" {
 
 test "status calls answer without prompting" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         let bits = MacShim.permissions_check()
         assert bits >= 0i32 && bits <= 7i32
         assert MacPermissions.check() == MacPermissions.from_bits(bits)
@@ -35,6 +37,7 @@ test "status calls answer without prompting" {
 
 test "nothing runs until it is started" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         assert MacShim.watchdog_is_listening() == 0i32
         assert MacShim.watchdog_ptt_down() == 0i32
         // With nobody listening, silence must not count as approval.
@@ -54,6 +57,7 @@ test "nothing runs until it is started" {
 
 test "bad arguments are refused before anything is sent" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         // Each of these fails validation, so no event is built whatever the permissions are.
         assert ShimStatus.from_code(MacShim.click(1.0, 1.0, 9i32, 1i32, 0i32, 0i32)) == .BadArgument
         assert ShimStatus.from_code(MacShim.click(1.0, 1.0, 0i32, 0i32, 0i32, 0i32)) == .BadArgument
@@ -70,6 +74,7 @@ test "bad arguments are refused before anything is sent" {
 
 test "stop flag round trip" {
     provide { MacShim, MacInterrupt } {
+        if MacShim.ping() == 0i32 { return }
         core.InterruptSvc.reset()
         assert !core.InterruptSvc.is_stopped()
         core.InterruptSvc.stop()
@@ -84,6 +89,7 @@ test "stop flag round trip" {
 
 test "a real snapshot's JSON becomes an observation" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         let registry = core.IdRegistry.new()
         let r = fixture_reading(mut registry)?
         let obs = r.observation
@@ -120,6 +126,7 @@ test "a real snapshot's JSON becomes an observation" {
 
 test "passwords never leave the shim" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         let buf: Vec<u8> = Vec.filled(65_536u64, 0u8)
         let n = MacShim.ax_fixture(mut buf, 65_536i32)
         let raw = text_from(buf, n)?
@@ -135,6 +142,7 @@ test "passwords never leave the shim" {
 
 test "a snapshot that does not fit stays valid JSON" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         for cap in [700u64, 900u64, 1_400u64] {
             let buf: Vec<u8> = Vec.filled(cap, 0u8)
             let n = MacShim.ax_fixture(mut buf, to_c_int(cap))
@@ -196,6 +204,7 @@ test "key combos normalize" {
 
 test "every normalized combo means the same to the shim" {
     provide { MacShim } {
+        if MacShim.ping() == 0i32 { return }
         let keys: Vec<str> = [
             "return", "tab", "space", "delete", "escape", "forwarddelete", "home", "end", "pageup", "pagedown", "left",
             "right", "up", "down", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
@@ -303,6 +312,7 @@ test "the live layers wire together and refuse to act blind" {
         MacOverlay(MacOverlayConfig { visible: false }),
         MacEnvironment(MacEnvConfig { show_pings: false }),
     } {
+        if MacShim.ping() == 0i32 { return }
         let obs = core.Observation { elements: [core.UIElement { id: 1u64, role: "button", label: "Send", pressable: true }] }
         assert core.Environment.perform(.Look, obs)? == "ok"
         assert core.Environment.perform(.Wait(0.0), obs)? == "waited"

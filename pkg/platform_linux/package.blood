@@ -13,5 +13,9 @@ Package {
             include_dirs: ["shim"]
             libs: ["X11", "Xtst", "Xext"]
         }
+        macos: Link {
+            c_sources: ["shim/wingsuit_linux.c"]
+            include_dirs: ["shim"]
+        }
     }
 }

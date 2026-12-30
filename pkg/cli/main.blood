@@ -1,0 +1,9 @@
+namespace cli
+
+pub fn main() -> u8 {
+    provide { platform_mac.MacShim, platform_linux.LinuxShim } {
+        let _ = platform_mac.MacShim.ping()
+        let _ = platform_linux.LinuxShim.ping()
+    }
+    0u8
+}

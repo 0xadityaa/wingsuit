@@ -8,6 +8,8 @@ Workspace {
         "pkg/browser",
         "pkg/platform_mac",
         "pkg/platform_linux",
+        "pkg/bench",
+        "pkg/cli",
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] },

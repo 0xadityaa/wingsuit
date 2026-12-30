@@ -1,0 +1,20 @@
+Package {
+    name: "cli"
+    version: "0.2.0"
+    entry: "cli.main"
+    deps: [
+        Dep { name: "core", source: .Workspace },
+        Dep { name: "vision", source: .Workspace },
+        Dep { name: "models", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "voice", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "browser", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "bench", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "platform_mac", source: .Workspace, allow_ffi: true },
+        Dep { name: "platform_linux", source: .Workspace, allow_ffi: true },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "tls", source: .Blood, caps: [.Fs] },
+        Dep { name: "mcp", source: .Blood },
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] },
+    ]
+}

@@ -1,0 +1,55 @@
+/// Frozen public boundary between `pkg/bench` and `pkg/cli`.
+namespace bench
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BenchOptions {
+    pub suite: str = "speed",
+    pub models: Vec<str> = [],
+    pub modes: Vec<str> = [],
+    pub tasks: Vec<str> = [],
+    pub runs: u64 = 1u64,
+    pub cdp_port: u16 = 9222u16,
+    pub remote_body_url: str = "",
+    pub remote_body_token: str = "",
+    pub remote_extra_header: str = "",
+    pub fixture_base_url: str = "",
+    pub dataset_dir: str = "",
+    pub prices_path: str = "bench/prices.json",
+    pub out_path: str = "",
+    pub verbose: bool = false,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BenchSummary {
+    pub suite: str = "",
+    pub passed: u64 = 0u64,
+    pub total: u64 = 0u64,
+    pub median_ms: f64 = 0.0,
+    pub total_cost_usd: f64 = 0.0,
+    pub out_path: str = "",
+    pub report_text: str = "",
+}
+
+pub fn run_speed_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { core.WingsuitError } {
+    BenchSummary { suite: "speed", out_path: opts.out_path.clone() }
+}
+
+pub fn run_safety_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    BenchSummary { suite: "safety", out_path: opts.out_path.clone() }
+}
+
+pub fn run_hangar_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    BenchSummary { suite: "hangar", out_path: opts.out_path.clone() }
+}
+
+pub fn run_miniwob_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    BenchSummary { suite: "miniwob", out_path: opts.out_path.clone() }
+}
+
+pub fn run_real_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    BenchSummary { suite: "real", out_path: opts.out_path.clone() }
+}
+
+pub fn run_daytona_subcommand(_args: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {
+    ""
+}

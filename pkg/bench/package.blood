@@ -1,0 +1,14 @@
+Package {
+    name: "bench"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "core", source: .Workspace },
+        Dep { name: "vision", source: .Workspace },
+        Dep { name: "models", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "voice", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "browser", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "tls", source: .Blood, caps: [.Fs] },
+    ]
+}
