@@ -1,59 +1,105 @@
 name: bench
-# Runs the benchmark on a GitHub-hosted Mac instead of a laptop. Started by
-# hand only: on a private repository a Mac runner minute costs ten plan minutes.
-on:
+"on":
   workflow_dispatch:
     inputs:
       suite:
-        description: "Suites, comma separated (web, apps, browser, hangar, miniwob, miniwob-safari)"
-        default: "hangar"
-      modes:
-        description: "Modes, comma separated. `script` needs no model."
-        default: "script"
+        type: choice
+        options: [speed, safety, hangar, miniwob]
+        required: true
+        default: speed
       model:
-        description: "provider:model (needs the CLAUDE_CODE_OAUTH_TOKEN secret for claude-cli)"
-        default: "claude-cli:haiku"
-      runs:
-        description: "Runs per task"
-        default: "1"
+        type: string
+        default: anthropic:claude-haiku-4-5
+        required: true
+      modes:
+        type: string
+        default: classic,wingsuit,replay
+        required: true
       tasks:
-        description: "Only these task ids, comma separated (empty: all in the suites)"
-        default: ""
+        description: Comma-separated task IDs (empty for all)
+        type: string
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
   bench:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
         with:
-          path: .build
-          key: swiftpm-release-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-      - name: Build
+          persist-credentials: false
+      - name: Install dependencies
         run: |
-          swift build -c release --product wingsuit
-          swift build -c release --product hangar
-      - name: Permissions the runner grants
-        # The hosted image pre-approves Accessibility and Screen Recording for
-        # the runner's shell. This prints what wingsuit actually has.
-        run: .build/release/wingsuit doctor
-      - name: Claude Code
-        if: ${{ inputs.modes != 'script' }}
-        run: npm install -g @anthropic-ai/claude-code
-      - name: Benchmark
+          sudo apt-get update
+          sudo apt-get install -y clang libx11-dev libxtst-dev libxext-dev xvfb x11-utils
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Install Blood v0.0.27
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ASSET: blood-0.0.27-linux-x86_64.tar.gz
+          SHA256: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
         run: |
-          mkdir -p out
-          .build/release/wingsuit bench --suite "${{ inputs.suite }}" --modes "${{ inputs.modes }}" \
-            --models "${{ inputs.model }}" --runs "${{ inputs.runs }}" ${{ inputs.tasks && format('--tasks "{0}"', inputs.tasks) || '' }} \
-            --out out/bench.json | tee out/bench.log
-      - name: Screenshot on failure
-        if: failure()
-        run: screencapture -x out/screen.png || true
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.27/$ASSET"
+          echo "$SHA256  $ASSET" | shasum -a 256 -c -
+          mkdir blood-bin
+          tar -xzf "$ASSET" -C blood-bin
+          echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
+      - name: Build release
+        run: |
+          mkdir -p dist
+          blood build cli.main --release -o dist/wingsuit
+      - uses: actions/checkout@v4
+        if: inputs.suite == 'miniwob'
+        with:
+          repository: Farama-Foundation/miniwob-plusplus
+          ref: 9817e4c9618092f2db8962e13690ed718d3f4db8
+          path: miniwob-plusplus
+          persist-credentials: false
+      - name: Start Chromium on Xvfb
+        env:
+          DISPLAY: ":99"
+        run: |
+          Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
+          for i in {1..30}; do xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+          xdpyinfo >/dev/null
+          chromium=$(python3 -c 'from playwright.sync_api import sync_playwright; print(sync_playwright().start().chromium.executable_path)')
+          "$chromium" --headless --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/profile" about:blank &
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:9222/json/version
+      - name: Run benchmark
+        env:
+          DISPLAY: ":99"
+          SUITE: ${{ inputs.suite }}
+          MODEL: ${{ inputs.model }}
+          MODES: ${{ inputs.modes }}
+          TASKS: ${{ inputs.tasks }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          args=(--suite "$SUITE" --models "$MODEL" --modes "$MODES" --cdp 9222 --out dist/bench.json)
+          if [[ -n "$TASKS" ]]; then args+=(--tasks "$TASKS"); fi
+          case "$SUITE" in
+            hangar)
+              root=bench/fixtures
+              fixture=hangar.html ;;
+            miniwob)
+              root=miniwob-plusplus/miniwob/html
+              fixture=miniwob
+              args+=(--dataset-dir "$root/miniwob") ;;
+          esac
+          if [[ -n "${fixture:-}" ]]; then
+            python3 -m http.server 8000 --bind 127.0.0.1 --directory "$root" &
+            url="http://127.0.0.1:8000/$fixture"
+            curl -fsSL --retry 10 --retry-connrefused --retry-delay 1 "$url" -o /dev/null
+            args+=(--fixture-url "$url")
+          fi
+          ./dist/wingsuit bench "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bench-${{ github.run_id }}
-          path: out
+          name: bench-${{ inputs.suite }}-${{ github.run_id }}
+          path: dist/bench.json
+          if-no-files-found: error

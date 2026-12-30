@@ -67,10 +67,14 @@ priv fn is_loopback_host(host: str) -> bool {
 }
 
 priv fn const_time_eq(a: str, b: str) -> bool {
-    if a.len()!=b.len() { return false }
-    let diff = 0u8
-    for i in 0..a.len() { diff = diff | (a.byte(i) ^ b.byte(i)) }
-    diff==0u8
+    let max_len = if a.len() > b.len() { a.len() } else { b.len() }
+    let diff: u8 = if a.len() == b.len() { 0u8 } else { 1u8 }
+    for i in 0..max_len {
+        let ba = if i < a.len() { a.byte(i) } else { 0u8 }
+        let bb = if i < b.len() { b.byte(i) } else { 0u8 }
+        diff = diff | (ba ^ bb)
+    }
+    diff == 0u8
 }
 
 priv fn readable(mut poll: std.sys.Poller, deadline: u64) -> bool needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {

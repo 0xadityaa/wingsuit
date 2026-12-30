@@ -92,7 +92,7 @@ priv fn daytona(args: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clo
     let key = env_value("DAYTONA_API_KEY")
     if key.is_empty() {
         let home = env_value("HOME")
-        let file: Option<str> = try std.sys.Fs.read_text("$home/.config/daytona/hivemind.env")
+        let file: Option<str> = try std.sys.Fs.read_text("$home/.config/daytona/config.env")
         if file is .Some(data) { key = env_assignment(data,"DAYTONA_API_KEY") }
     }
     if key.is_empty() { fail core.WingsuitError.new("Missing DAYTONA_API_KEY") }

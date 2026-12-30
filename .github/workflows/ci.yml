@@ -1,21 +1,66 @@
 name: ci
-on:
-  # Not on every push: on a private repository a Mac runner minute costs ten
-  # plan minutes. Run it by hand or on a pull request.
-  workflow_dispatch:
+"on":
+  push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: blood-0.0.27-linux-x86_64.tar.gz
+            sha256: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+          - os: macos-15
+            asset: blood-0.0.27-macos-arm64.tar.gz
+            sha256: cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Swift version
-        run: swift --version
-      - name: Build
-        run: swift build
-      - name: Unit tests
-        run: swift test
-      # The simulated demo needs no permissions, keys or network, so it runs in CI.
-      - name: Simulated demo
-        run: .build/debug/wingsuit demo
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libx11-dev libxtst-dev libxext-dev xvfb xauth
+      - name: Install Blood v0.0.27
+        env:
+          ASSET: ${{ matrix.asset }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.27/$ASSET"
+          echo "$SHA256  $ASSET" | shasum -a 256 -c -
+          mkdir blood-bin
+          tar -xzf "$ASSET" -C blood-bin
+          echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - name: Reject lint findings
+        run: |
+          report=$(blood lint 2>&1) || { echo "$report"; exit 1; }
+          echo "$report"
+          test "$report" = "ok: 0 lint findings"
+      - run: blood test
+      - name: Check C shims
+        run: |
+          clang -std=c99 -Wall -Wextra -Werror -pedantic -fsyntax-only -Ipkg/platform_linux/shim pkg/platform_linux/shim/wingsuit_linux.c
+          clang -std=c99 -Wall -Wextra -Werror -pedantic -fsyntax-only -Ipkg/platform_mac/shim pkg/platform_mac/shim/wingsuit_mac_stub.c
+      - name: Build release
+        run: |
+          mkdir -p dist
+          blood build cli.main --release -o dist/wingsuit
+      - name: Smoke tests
+        run: |
+          ./dist/wingsuit --version
+          ./dist/wingsuit demo
+          ./dist/wingsuit bench --suite speed --out /tmp/ci-speed.json
+          ./dist/wingsuit bench --suite safety --out /tmp/ci-safety.json
+      - name: Capture the Xvfb display
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" ./dist/wingsuit see --out-image /tmp/ci-xvfb.jpg
+          test -s /tmp/ci-xvfb.jpg
