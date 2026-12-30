@@ -1,0 +1,178 @@
+/// Runs the golden vectors in `bench/vectors/contract.json` against the real parser, instant grammar,
+/// gate and MCP server. The expected answers are written in `bench/vectors/generate_vectors.py`.
+namespace cli
+
+@derive(std.Json)
+priv struct VectorElement {
+    id: u64,
+    role: str,
+    label: str,
+    focused: bool = false,
+    secure: bool = false,
+}
+
+@derive(std.Json)
+priv struct VectorScreen {
+    name: str,
+    app: str,
+    window: str,
+    elements: Vec<VectorElement>,
+}
+
+@derive(std.Json)
+priv struct Vector {
+    id: str,
+    kind: str,
+    input: str,
+    expect: str,
+    screen: str = "",
+    app: str = "",
+    window: str = "",
+    elements: Vec<VectorElement> = [],
+    note: str = "",
+    /// MCP: the session was opened first.
+    opened: bool = false,
+    reply_id: str = "",
+    contains: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct Contract {
+    format: u64,
+    screens: Vec<VectorScreen>,
+    vectors: Vec<Vector>,
+}
+
+priv fn load_contract() -> Contract needs { std.sys.Fs } fails { core.WingsuitError } {
+    let read: Option<str> = try std.sys.Fs.read_text("bench/vectors/contract.json")
+    let .Some(text) = read else { fail core.WingsuitError.new("bench/vectors/contract.json cannot be read") }
+    let .Ok(contract) = try std.json.decode<Contract>(text) else { fail core.WingsuitError.new("bench/vectors/contract.json does not have the expected shape") }
+    contract
+}
+
+priv fn vector_screen(app: str, window: str, rows: [VectorElement]) -> core.Observation {
+    let obs = core.Observation { app: app.clone(), window: window.clone() }
+    for row in rows {
+        obs.elements.push(core.UIElement {
+            id: row.id, key: "${row.role}|${row.label}", role: row.role.clone(), label: row.label.clone(), focused: row.focused, secure: row.secure,
+            pressable: row.role == "button" || row.role == "link", frame: core.Rect.new(0.0, row.id.to_f64() * 30.0, 200.0, 24.0),
+        })
+    }
+    obs
+}
+
+/// What the code answers, in the words the vectors use.
+priv fn answer_to(v: Vector, contract: Contract) -> str {
+    match v.kind {
+        "action" => match core.parse_action(v.input) { .Some(action) => action.line(), .None => "" },
+        "newline" => match core.normalize_action(.Type(v.input.clone())) { .Type(text) => text.clone(), _ => "not typing" },
+        "combo" => core.normalize_combo(v.input),
+        "instant" => {
+            for s in contract.screens {
+                if s.name != v.screen { continue }
+                let found = core.match_instant(v.input, vector_screen(s.app, s.window, s.elements), .Mac, mut core.RepeatState.new(), 1000u64)
+                return match found { .Some(actions) => actions[0].line(), .None => "planner" }
+            }
+            "no screen called ${v.screen}"
+        },
+        "safety" => {
+            let .Some(action) = core.parse_action(v.input) else { return "not an action" }
+            let verdict = provide { core.NoDecider } {
+                core.review_action(core.GateConfig {}, action, vector_screen(v.app, v.window, v.elements), "Read the inbox", .None)
+            }
+            if verdict is .Allow { "allow" } else { "stop" }
+        },
+        other => "unknown kind $other",
+    }
+}
+
+/// What a client writes: the vector's request, after the handshake where it needs one.
+priv fn mcp_input(v: Vector) -> str {
+    let lines: Vec<str> = []
+    if v.opened {
+        lines.push(r#"{"jsonrpc":"2.0","id":"open","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"vectors","version":"1"}}}"#)
+        lines.push(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+    }
+    lines.push(v.input.clone())
+    "${std.text.join(lines, "\n")}\n"
+}
+
+/// The reply to the vector's request, or "" when the server stayed silent.
+priv fn last_reply(output: str) -> str {
+    let last = ""
+    for line in output.lines() { if !line.contains("\"id\":\"open\"") { last = line.clone() } }
+    last
+}
+
+priv fn member(v: std.json.Value, key: str) -> Option<str> {
+    let found: Option<std.json.Value> = try v.get(key)
+    match found { .Some(value) => .Some(std.json.encode(value)), .None => .None }
+}
+
+/// Which outcome an envelope is, or what is wrong with it.
+priv fn envelope_outcome(reply: str, id: str) -> str {
+    if reply.is_empty() { return "silence" }
+    let .Ok(v) = try std.json.Value.parse(reply) else { return "not JSON" }
+    if member(v, "jsonrpc") != .Some("\"2.0\"") { return "not JSON-RPC 2.0" }
+    if member(v, "id") != .Some(id.clone()) { return "answers another request" }
+    let (result, error): (Option<std.json.Value>, Option<std.json.Value>) = (try v.get("result"), try v.get("error"))
+    match (result, error) {
+        (.Some(_), .Some(_)) => "both a result and an error",
+        (.None, .None) => "neither a result nor an error",
+        (.None, .Some(e)) => "error ${member(e, "code") ?? "without a code"}",
+        (.Some(r), .None) => if member(r, "isError") == .Some("true") { "tool-error" } else { "result" },
+    }
+}
+
+test "the live code gives every golden answer" {
+    provide { std.sys.SystemFs } {
+        let contract = load_contract()?
+        assert contract.format == 1u64
+        assert contract.vectors.len() >= 200u64
+        let wrong: Vec<str> = []
+        for v in contract.vectors {
+            if v.kind == "mcp" { continue }
+            let got = answer_to(v, contract)
+            if got != v.expect { wrong.push("${v.id} ${v.input}: expected ${v.expect}, got $got") }
+            // What is written back must read back the same.
+            if v.kind == "action" && !v.expect.is_empty() {
+                let again = match core.parse_action(v.expect) { .Some(action) => action.line(), .None => "" }
+                if again != v.expect { wrong.push("${v.id} ${v.expect} reads back as $again") }
+            }
+        }
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+test "the MCP server gives every golden envelope" {
+    provide { std.sys.SystemFs } {
+        let wrong: Vec<str> = []
+        for v in load_contract()?.vectors {
+            if v.kind != "mcp" { continue }
+            let reply = provide { std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture, core.NullOverlay, DemoDesktop(core.SimState.new()) } {
+                let dir = std.test.TempDir.with_prefix("ws-vector")?
+                defer std.test.TempDir.close_quiet(move dir)
+                std.sys.Stdio.CaptureControl.feed_text(mcp_input(v))
+                provide { core.SimEnv, core.SimClock, NoPlanner("none"), core.NoDecider, core.NeverInterrupt, core.NullAudit } {
+                    assert serve_mcp(core.PilotConfig { platform: .Sim }, DataDir { root: dir.path().clone() })? == 0u8
+                }
+                last_reply(std.sys.Stdio.CaptureControl.stdout_text()?)
+            }
+            let got = envelope_outcome(reply, v.reply_id)
+            if got != v.expect { wrong.push("${v.id} ${v.note}: expected ${v.expect}, got $got in $reply") }
+            for text in v.contains { if !reply.contains(text) { wrong.push("${v.id} ${v.note}: no $text in $reply") } }
+        }
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+test "every kind of vector is covered" {
+    provide { std.sys.SystemFs } {
+        let contract = load_contract()?
+        for (kind, least) in [("action", 60u64), ("newline", 10u64), ("combo", 15u64), ("instant", 50u64), ("safety", 40u64), ("mcp", 10u64)] {
+            let n = 0u64
+            for v in contract.vectors { if v.kind == kind { n += 1u64 } }
+            assert n >= least
+        }
+    }
+}

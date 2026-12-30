@@ -313,3 +313,66 @@ test "settle waits through loading, blank and redirect pages" {
     assert !page_pending("complete https://example.org/?u=https://www.bing.com/ck/a [0]")
     assert settle_js().starts_with("document.readyState+' '+location.href+' '")
 }
+
+test "navigation waits for content while hover accepts a stable tooltip" {
+    let o = core.Observation { elements:[core.UIElement { id:1u64,role:"tab",color:"#22c55e" }] }
+    assert parse_snapshot(std.json.encode(wire_observation(o)))?.elements[0].color=="#22c55e"
+    assert anticipate_navigation(.Click {target:.Element(1u64),button:.Left,count:1u64},o)
+    assert !anticipate_navigation(.Hover(.Element(1u64)),o)
+    assert repaint_pending(.Some("first"),"complete second-url first",399u64)
+    assert !repaint_pending(.Some("first"),"complete second-url second",400u64)
+    assert !repaint_pending(.Some("first"),"complete second-url first",600u64)
+    let .Err(err) = try field_result("relabelled") else { assert false; return }
+    assert err.message==core.ERR_RELABELLED
+}
+
+/// Set WINGSUIT_TEST_HEADLESS_WS to a disposable headless page's loopback CDP URL.
+test "headless DOM dispatch validates identity, swatches, hover and delayed tabs" {
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let .Some(ws) = std.sys.Env.var_non_empty("WINGSUIT_TEST_HEADLESS_WS") else {
+            let js = lookup(parse_snapshot(sample())?,2u64)?
+            assert js.contains("if(found)return null") && js.contains("original.length?'relabelled':found")
+            assert snapshot_js().contains("getComputedStyle(e).backgroundColor")
+            return
+        }
+        let cfg = BrowserConfig { ws_url:ws.clone() }
+        provide { BrowserEnv(cfg) } {
+            let _ = browser_eval(cfg,"document.body.innerHTML='<button id=b>Beta</button><button role=tab id=t>Tab</button><button style=background:#22c55e;width:36px;height:36px></button><output id=o>First</output>';b.onclick=()=>o.value='clicked';b.onmouseenter=()=>o.value='hovered';t.onclick=()=>setTimeout(()=>o.value='Second',400);true")?
+            let obs = core.Environment.observe(.Never,false)?
+            assert obs.elements[2].color=="#22c55e"
+            let id = obs.elements[0].id
+            let click = core.Action.Click { target:.Element(id),button:.Left,count:1u64 }
+            let _ = core.Environment.perform(.Hover(.Element(id)),obs)?
+            let _ = core.Environment.settle(150u64,true)
+            assert browser_eval(cfg,"o.value")?=="hovered"
+            let _ = browser_eval(cfg,"b.innerText='Pay'")?
+            let .Err(err) = try core.Environment.perform(click,obs) else { assert false; return }
+            assert err.message==core.ERR_RELABELLED
+            let _ = browser_eval(cfg,"b.outerHTML='<button id=c>Beta</button><button id=d>Beta</button>';c.onclick=()=>o.value='clicked';true")?
+            assert (try core.Environment.perform(click,obs)) is .Err(_)
+            let _ = browser_eval(cfg,"d.remove()")?
+            let _ = core.Environment.perform(click,obs)?
+            assert browser_eval(cfg,"o.value")?=="clicked"
+            let _ = core.Environment.perform(.Click { target:.Element(obs.elements[1].id),button:.Left,count:1u64 },obs)?
+            let settled = core.Environment.settle(950u64,true)
+            assert settled.waited_ms>=350u64 && settled.waited_ms<900u64
+            assert browser_eval(cfg,"document.title=o.value")?=="Second"
+            let _ = browser_eval(cfg,"document.body.innerHTML='<canvas id=pal width=520 height=120 aria-hidden=true style=cursor:pointer></canvas>';const ctx=pal.getContext('2d');['#ef4444','#3b82f6','#22c55e','#eab308'].forEach((color,i)=>{ctx.fillStyle=color;ctx.fillRect(i*134,5,110,110)});pal.onclick=e=>document.title=String(Math.floor(e.offsetX/134));true")?
+            let palette = core.Environment.observe(.Never,false)?
+            assert palette.elements.len()==4u64 && palette.elements[2].color=="#22c55e"
+            let green = palette.elements[2]
+            let step = core.RecipeStep { line:"click 3",role:.Some(green.role.clone()),label:.Some(green.label.clone()),key:.Some(green.key.clone()) }
+            let fresh = core.Environment.observe(.Never,false)?
+            let .Some(replay) = step.resolve(fresh) else { assert false; return }
+            let _ = core.Environment.perform(.Click { target:.Element(replay.id),button:.Left,count:1u64 },fresh)?
+            assert browser_eval(cfg,"document.title")?=="2"
+            let _ = browser_eval(cfg,"document.body.innerHTML='<input id=f aria-label=Beta><a href=#good>Open</a>';true")?
+            let fields = core.Environment.observe(.Never,false)?
+            let _ = browser_eval(cfg,"f.setAttribute('aria-label','Pay');document.querySelector('a').outerHTML='<a href=#bad>Open</a>';true")?
+            let .Err(refused) = try core.Environment.perform(.Fill { id:fields.elements[0].id,text:"blocked" },fields) else { assert false; return }
+            assert refused.message==core.ERR_RELABELLED && browser_eval(cfg,"f.value")?==""
+            assert (try core.Environment.perform(.Click {target:.Element(fields.elements[1].id),button:.Left,count:1u64},fields)) is .Err(_)
+            let _ = browser_eval(cfg,"document.title='Second'")?
+        }
+    }
+}

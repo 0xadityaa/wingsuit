@@ -347,6 +347,39 @@ test "a command for the model waits for the full endpoint" {
     }
 }
 
+/// One turn on the compose window, which has fields to type into.
+priv fn compose_turn(parts: [SimSound], text: str) -> VoiceTurn needs { std.tasks.Tasks } fails { core.WingsuitError } {
+    let desktop = core.SimState.new()
+    desktop.clock_ms = SIM_START_MS
+    desktop.screen = .Compose
+    provide {
+        VoiceSimDesktop(move desktop), core.SimEnv, core.SimClock,
+        ScriptedAudio(synth_audio(parts, 48_000u32), 48_000u32), StubAsr(text, 60u64), VoiceSimPlanner(450u64),
+        core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+    } { run_voice_turn(VoiceConfig {}, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())? }
+}
+
+test "dictation needs no model but still waits for the full endpoint" {
+    provide { std.tasks.PoolTasks } {
+        for text in ["type hello world", "Please type hello world."] {
+            let turn = compose_turn([.Quiet(400u64), .Speech(700u64), .Quiet(1000u64)], text)?
+            let .Ran(run) = turn.outcome else { assert false; return }
+            assert run.source == "instant"
+            assert run.journal[0].line.starts_with("type ")
+            assert turn.timing.endpoint_ms - turn.timing.last_voiced_ms >= 520u64
+        }
+        // A 380 ms pause between dictated words is not the end of them.
+        let paused = compose_turn([.Quiet(400u64), .Speech(500u64), .Quiet(380u64), .Speech(500u64), .Quiet(1000u64)], "type hello world")?
+        let .Ran(run) = paused.outcome else { assert false; return }
+        assert run.actions == 1u64
+        assert paused.timing.discarded == 1u64
+        assert paused.timing.endpoint_ms >= speech_end(1780u64) + 500u64
+        // Any other instant command on the same window still ends early.
+        let click = compose_turn([.Quiet(400u64), .Speech(700u64), .Quiet(1000u64)], "click Discard")?
+        assert click.timing.endpoint_ms - click.timing.last_voiced_ms < 300u64
+    }
+}
+
 test "silence, clicks, and wordless audio run nothing" {
     provide { std.tasks.PoolTasks } {
         let quiet = simulate_voice_turn(VoiceConfig {}, [.Quiet(1500u64)], "scroll down", 60u64)?
@@ -516,5 +549,129 @@ test "a prefetched screen is served once, and never when stale or for a screensh
         provide { PrefetchedEnvironment(.Some(marked), now, 400u64) } {
             assert core.Environment.observe(.Never, false)?.app == "Mail"
         }
+    }
+}
+
+test "PCM16 frame blocks reject silence and cough and retain the soft trailing word" {
+    let cfg = VoiceConfig { capture_rate: ASR_RATE }
+    let p = VoicePipeline.new(cfg)
+    let quiet = synth_audio([.Quiet(600u64), .Speech(40u64), .Quiet(600u64)], ASR_RATE)
+    // Quiet includes room hiss. Make the opening 30 frames digital silence.
+    for i in 0..9600u64 { quiet[i] = 0.0f32 }
+    let wav = encode_wav16(quiet.view_of())?
+    let clip = audio.decode_wav_mono(wav.view_of())?
+    assert clip.bits_per_sample == 16u16 && clip.source_channels == 1u16 && clip.sample_rate == ASR_RATE
+    feed(mut p, clip.samples.view_of()[0u64..9600u64], 320u64)
+    assert !p.saw_speech()
+    feed(mut p, clip.samples.view_of()[9600u64..], 320u64)
+    assert p.speech_ms() < cfg.min_speech_ms
+    assert p.settled(cfg.endpoint_ms)
+
+    // test_early_tail: a steady fan, a loud word, a softer word, then only fan.
+    let room = VoicePipeline.new(cfg)
+    for rms in [0.001f64, 0.001, 0.1, 0.00335, 0.001, 0.001, 0.001] {
+        let block = encode_wav16(steady_tone(rms).view_of())?
+        let decoded = audio.decode_wav_mono(block.view_of())?
+        feed(mut room, decoded.samples.view_of(), 320u64)
+        if rms == 0.00335 {
+            assert room.in_speech()
+            assert room.speech_ms() == 400u64
+            assert !room.settled(cfg.speculate_ms)
+        }
+    }
+    assert room.trailing_ms() == 600u64
+    assert room.settled(cfg.endpoint_ms)
+}
+
+test "leading fillers are removed without rewriting dictation" {
+    for word in ["um...", "uh-huh", "Hmm…", "Er", "ah!", "mm", "erm", "uh", "um, uh."] {
+        assert clean_transcript(word).is_empty()
+    }
+    assert clean_transcript("Um, scroll down") == "scroll down"
+    assert clean_transcript("type um, Hello!") == "type um, Hello!"
+    assert clean_transcript("umbrella") == "umbrella"
+    provide { std.tasks.PoolTasks } {
+        let parts: Vec<SimSound> = [.Quiet(400u64), .Speech(700u64), .Quiet(1000u64)]
+        let cfg = VoiceConfig { capture_rate: ASR_RATE }
+        let turn = simulate_voice_turn(cfg, parts.view_of(), "um, scroll down", 0u64)?
+        assert turn.transcript == "scroll down"
+        assert turn.outcome is .Ran(_)
+    }
+}
+
+test "filler and partial TTS echo reach neither the planner nor the pilot" {
+    let cfg = VoiceConfig { last_reply: "Done, I opened Safari.", reply_started_ms: 800u64, reply_ended_ms: 2100u64 }
+    assert reply_echo(cfg, "done I opened Safari", 1000u64)
+    assert reply_echo(cfg, "opened Safari", 2500u64)
+    assert !reply_echo(cfg, "opened Safari", 2501u64)
+    assert !reply_echo(cfg, "opened Safari", 799u64)
+    assert !reply_echo(cfg, "open Safari again", 1200u64)
+    for text in ["um...", "opened Safari"] {
+        provide {
+            std.tasks.PoolTasks, ProbeState,
+            VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+            ScriptedAudio(one_command(), 48_000u32), StubAsr(text, 800u64), ProbePlanner,
+            core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+        } {
+            let turn = run_voice_turn(cfg, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+            assert turn.outcome is .NoSpeech
+            assert Probe.warms() == 0u64
+        }
+    }
+}
+
+priv layer LatchedStop: core.InterruptSvc {
+    let latch: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
+    fn is_stopped() -> bool { std.sync.Shared.with_mutex(latch) { value => value } }
+    fn human_active(_within_ms: u64) -> bool { false }
+    fn stop() { std.sync.Shared.with_mutex(latch) { value => value = true } }
+    fn reset() { std.sync.Shared.with_mutex(latch) { value => value = false } }
+}
+
+test "spoken stop overrides echo and rejects a late insert at dispatch" {
+    assert !spoken_stop("type stop")
+    for text in ["Um, stop!", "cancel", "abort", "please stop"] {
+        provide {
+            std.tasks.PoolTasks, ProbeState, LatchedStop,
+            VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+            ScriptedAudio(one_command(), 48_000u32), StubAsr(text, 0u64), ProbePlanner,
+            core.NoDecider, core.NullOverlay, core.NullAudit,
+        } {
+            let cfg = VoiceConfig { last_reply: text.clone(), reply_ended_ms: 2100u64, speculative: text != "abort" }
+            let turn = run_voice_turn(cfg, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+            assert turn.outcome is .Stopped
+            assert core.InterruptSvc.is_stopped()
+            assert Probe.warms() == 0u64
+            provide { StopGuard } {
+                let late = try core.Environment.perform(.Type("late"), core.Observation {})
+                let .Err(e) = late else { assert false; return }
+                assert e.message == "voice turn stopped"
+            }
+        }
+    }
+}
+
+test "screen vocabulary is bounded, unique and reaches the Whisper prompt field" {
+    let cfg = WhisperHttpConfig.groq("key")
+    let labels = [" Inbox ", "inbox", "Safari", "bad\nlabel", "New Message"]
+    cfg.set_vocabulary("Safari", labels)
+    assert cfg.prompt == "Safari, Inbox, New Message"
+    let form = build_whisper_form(cfg, [])
+    assert std.text.from_utf8_lossy(form.view_of()).contains("name=\"prompt\"\r\n\r\nSafari, Inbox, New Message\r\n")
+    let many: Vec<str> = []
+    for i in 0..100u64 { many.push("Button $i") }
+    let prompt = build_asr_prompt("Mail", many.view_of())
+    assert prompt.len() <= 256u64 && !prompt.ends_with(", ")
+}
+
+test "a stop heard during active work latches before a delayed insert" {
+    provide {
+        LatchedStop, VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+        ScriptedAudio(one_command(), 48_000u32), StubAsr("stop", 0u64),
+        SpokenInterrupt(VoiceConfig {}, SIM_START_MS), StopGuard,
+    } {
+        core.ClockSvc.sleep_ms(1200u64)
+        assert (try core.Environment.perform(.Type("late"), core.Observation {})) is .Err(_)
+        assert core.InterruptSvc.is_stopped()
     }
 }

@@ -2,13 +2,19 @@
 dist/wingsuit, ~/.blood/bin/blood, Python 3.12, Node 22 and (track 4) a signed-in
 Claude and Codex CLIs. Track 4 sends public fixtures to both and may incur charges.
 
-Set up fresh peer directories with:
-mkdir -p /tmp/h2h-peers
-cd /tmp/h2h-peers
+Override the peer directory with WINGSUIT_PEERS_DIR. Set up fresh peers with:
+mkdir -p /tmp/oss-research
+cd /tmp/oss-research
 git clone https://github.com/walidboulanouar/freefall
 git -C freefall checkout 548a00995765f6f5c8c3d8b6a3b9ddf98026ba88
 git clone https://github.com/saadkamal/opensky
 git -C opensky checkout ab4f793fb03511b06a722cbc26268b79dd7d8322
+git clone https://github.com/PycKamil/skyfall
+git -C skyfall checkout 63a338199299a1087c646d782dc991b6d264ca55
+git clone https://github.com/ThinkFlowLab/openSkydive thinkflow-openskydive
+git -C thinkflow-openskydive checkout e098215a3cbf6192223d0100150d42e4c17a1f06
+git clone https://github.com/approximatelabs/OpenSkydive approx-openskydive
+git -C approx-openskydive checkout 2f2d22dba34b67c223f39684430e4adb90030dfb
 python3 -m venv freefall/.venv
 freefall/.venv/bin/pip install -e ./freefall
 
@@ -23,7 +29,11 @@ B = Path(__file__).resolve().parent
 W = B.parents[1]
 R = W / "bench/results/h2h"
 R.mkdir(parents=True, exist_ok=True)
-F = Path("/tmp/h2h-peers/freefall")
+PEERS = Path(os.environ.get("WINGSUIT_PEERS_DIR", "/tmp/oss-research")).resolve()
+F = PEERS / "freefall"
+S = PEERS / "skyfall"
+T = PEERS / "thinkflow-openskydive"
+APPROX = PEERS / "approx-openskydive"
 O = F.parent / "opensky"
 P = str(F / ".venv/bin/python")
 A = str(W / "dist/wingsuit")
@@ -34,9 +44,16 @@ def run(cmd, cwd=W, **kw):
     return dict(cmd=cmd, code=p.returncode, stdout=p.stdout, stderr=p.stderr)
 
 
+def sanitized_json(data):
+    raw = json.dumps(data, indent=2, ensure_ascii=False)
+    for path, token in [(W, "<repo>"), (PEERS, "<peers>"), (Path.home(), "<home>")]:
+        raw = raw.replace(str(path), token)
+    return re.sub(r'/Users/[^/\\\s"]+', "<home>", raw)
+
+
 def save(name, data):
     (R / (name + ".json")).write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        sanitized_json(data) + "\n"
     )
 
 
@@ -47,11 +64,11 @@ def meta():
         chip=run(["sysctl", "-n", "machdep.cpu.brand_string"])["stdout"].strip(),
         peer_shas={
             d.name: run(["git", "rev-parse", "HEAD"], d)["stdout"].strip()
-            for d in [F, O]
+            for d in [F, O, S, T, APPROX] if d.is_dir()
         },
         binary_bytes=Path(A).stat().st_size,
         binary_sha256=hashlib.sha256(Path(A).read_bytes()).hexdigest(),
-        python=run([P, "-V"])["stdout"],
+        python=platform.python_version(),
         node=run(["node", "-v"])["stdout"],
     )
 

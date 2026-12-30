@@ -1,0 +1,293 @@
+/// Tests for zero-model commands: the grammar, self-corrections, and the everyday requests.
+///
+/// The four screens and the everyday requests come from Skyfall (`bench/everyday`), and the
+/// self-corrections from its `CorrectionsTests.swift`. Skyfall is MIT licensed.
+namespace core
+
+priv fn calculator_tree() -> Vec<str> {
+    [
+        "menuitem|Apple", "menuitem|Calculator", "menuitem|File", "menuitem|Edit", "menuitem|View", "menuitem|Help",
+        "menuitem|Wi-Fi", "menuitem|Battery", "menuitem|Control Center", "menuitem|Clock", "button|close button",
+        "button|minimize button", "button|full screen button", "text|0", "button|AC", "button|±", "button|%", "button|÷",
+        "button|7", "button|8", "button|9", "button|×", "button|4", "button|5", "button|6", "button|−", "button|1",
+        "button|2", "button|3", "button|+", "button|0", "button|.", "button|=", "button|Finder", "button|Safari",
+        "button|Mail", "button|Calculator", "button|TextEdit", "button|Notes", "button|System Settings", "button|Trash",
+    ]
+}
+
+priv fn finder_tree() -> Vec<str> {
+    [
+        "menuitem|Apple", "menuitem|Finder", "menuitem|File", "menuitem|Edit", "menuitem|View", "menuitem|Go",
+        "menuitem|Window", "menuitem|Help", "menuitem|Wi-Fi", "menuitem|Battery", "menuitem|Control Center",
+        "menuitem|Clock", "button|close button", "button|minimize button", "button|full screen button", "text|AirDrop",
+        "text|Recents", "text|Applications", "text|Desktop", "text|Documents", "text|Downloads", "button|Back",
+        "button|Forward", "button|View as Icons", "button|View as List", "button|View as Columns", "textfield|Search",
+        "cell|skyfall", "cell|bench", "cell|notes.txt", "cell|invoice.pdf", "button|Finder", "button|Safari", "button|Mail",
+        "button|Calculator", "button|TextEdit", "button|Notes", "button|System Settings", "button|Trash",
+    ]
+}
+
+priv fn safari_tree() -> Vec<str> {
+    [
+        "menuitem|Apple", "menuitem|Safari", "menuitem|File", "menuitem|Edit", "menuitem|View", "menuitem|History",
+        "menuitem|Bookmarks", "menuitem|Window", "menuitem|Help", "menuitem|Wi-Fi", "menuitem|Battery",
+        "menuitem|Control Center", "menuitem|Clock", "button|close button", "button|minimize button",
+        "button|full screen button", "button|Show Sidebar", "button|Back", "button|Forward", "button|Privacy Report",
+        "textfield|Search Google or enter address", "button|Reload this page", "button|Share", "button|New Tab",
+        "button|Show Tab Overview", "radio|Local test page (tab)", "radio|Inbox - Mail (tab)", "textfield|Search the web",
+        "button|Search", "link|News", "link|Weather", "link|Maps", "button|Extensions", "button|Downloads", "button|Finder",
+        "button|Safari", "button|Mail", "button|Calculator", "button|TextEdit", "button|Notes", "button|System Settings",
+        "button|Trash",
+    ]
+}
+
+priv fn textedit_tree() -> Vec<str> {
+    [
+        "menuitem|Apple", "menuitem|TextEdit", "menuitem|File", "menuitem|Edit", "menuitem|Format", "menuitem|View",
+        "menuitem|Window", "menuitem|Help", "menuitem|Wi-Fi", "menuitem|Battery", "menuitem|Control Center",
+        "menuitem|Clock", "button|close button", "button|minimize button", "button|full screen button", "button|Bold",
+        "button|Italic", "button|Underline", "button|Strikethrough", "popup|Font", "popup|Size", "button|Bullets",
+        "button|Numbering", "textarea|Untitled", "button|Finder", "button|Safari", "button|Mail", "button|Calculator",
+        "button|TextEdit", "button|Notes", "button|System Settings", "button|Trash",
+    ]
+}
+
+priv fn tree_screen(app: str, rows: [str]) -> Observation {
+    let elements: Vec<UIElement> = []
+    for i in 0..rows.len() {
+        let parts = rows[i].split("|")
+        elements.push(control(i + 1u64, parts[0], parts[1], i.to_f64() * 24.0))
+    }
+    screen_of(app, elements)
+}
+
+/// The first action chosen without a model, or "planner".
+priv fn first_act(task: str, obs: Observation, platform: Platform = .Mac) -> str {
+    match match_instant(task, obs, platform, mut RepeatState.new(), 1000u64) {
+        .Some(acts) => acts[0].line(),
+        .None => "planner",
+    }
+}
+
+/// The ID of the only `role` labelled `label`.
+priv fn id_of(obs: Observation, role: str, label: str) -> u64 {
+    for e in obs.elements { if e.role == role && e.label == label { return e.id } }
+    0u64
+}
+
+test "all 11 everyday requests start acceptably or go to the planner" {
+    let calculator = tree_screen("Calculator", calculator_tree())
+    let finder = tree_screen("Finder", finder_tree())
+    let safari = tree_screen("Safari", safari_tree())
+    let editor = tree_screen("TextEdit", textedit_tree())
+    let seven = id_of(calculator, "button", "7")
+    // The key labelled 7 is not element 7, which is what this used to press.
+    assert seven != 7u64
+    let cases: Vec<(str, Observation, str)> = [
+        ("press 7", calculator, "click $seven"),
+        ("scroll down", safari.clone(), "scroll down 5"),
+        ("open calculator and add 2 and 2", finder.clone(), "planner"),
+        ("open safari and mail", finder.clone(), "planner"),
+        ("switch to safari", finder.clone(), "open \"safari\""),
+        ("reload", editor.clone(), "planner"),
+        ("next tab", safari.clone(), "key cmd+shift+]"),
+        ("zoom in", safari.clone(), "key cmd+="),
+        ("type hello world", editor, "type \"hello world\""),
+        ("open downloads", finder.clone(), "click ${id_of(finder, "text", "Downloads")}"),
+    ]
+    for c in cases {
+        let (task, screen, wanted) = c
+        assert first_act(task, screen) == wanted
+        let start = RigState { screen: screen.clone(), replies: ["done \"handed over\"\n"] }
+        let (run, rig) = run_rig(task, start, PilotConfig {})
+        if wanted == "planner" {
+            assert rig.performed.is_empty() && rig.calls.contains("stream")
+        } else {
+            assert rig.performed == [wanted.clone()]
+            assert run.source == "instant" && !rig.calls.contains("stream")
+        }
+    }
+    // The eleventh: the same scroll on a page that does not move.
+    let (still, rig) = run_rig("scroll down", RigState { screen: safari, scroll_note: "still", replies: [] }, PilotConfig {})
+    assert still.outcome == .Done("Nothing moved")
+    assert rig.performed == ["scroll down 5"] && !rig.calls.contains("stream")
+}
+
+test "a number is a label, and only #7 is an ID" {
+    let elements: Vec<UIElement> = []
+    for i in 0..8u64 { elements.push(control(i + 1u64, "button", "Item ${i + 1u64}")) }
+    let obs = screen_of("Notes", elements)
+    assert first_act("click #7", obs) == "click 7"
+    assert first_act("click 7", obs) == "planner"
+    assert first_act("press 7", obs) == "planner"
+    assert first_act("click #40", obs) == "planner"
+    obs.elements[6].enabled = false
+    assert first_act("click #7", obs) == "planner"
+}
+
+test "browser shortcuts stay in browsers, matched by whole name" {
+    for app in ["Google Chrome", "Google Chrome Canary", "Safari", "Safari Technology Preview", "Arc", "Dia", "Zen Browser", "firefox", "Microsoft Edge", "chrome.exe"] {
+        assert is_known_browser(app)
+        assert first_act("reload", screen_of(app, [])) == "key cmd+r"
+    }
+    let shortcuts: Vec<str> = [
+        "reload", "refresh", "next tab", "previous tab", "zoom in", "zoom out", "find", "open the find bar", "go back", "go forward", "back",
+        "forward", "new tab", "open a new tab",
+    ]
+    for app in ["Monarch", "Diagrams", "Zendesk", "Claudia", "Search", "Mail", "Xcode", "Knowledge", "Operator", "Safaricom"] {
+        assert !is_known_browser(app)
+        for phrase in shortcuts { assert first_act(phrase, screen_of(app, [])) == "planner" }
+        assert first_act("undo", screen_of(app, [])) == "key cmd+z"
+    }
+    for phrase in shortcuts { assert first_act(phrase, screen_of("Safari", [])).starts_with("key ") }
+    assert first_act("next tab", screen_of("Firefox", []), .Linux) == "key ctrl+tab"
+}
+
+test "open takes a name, not a task or a pronoun" {
+    let obs = screen_of("Notes", [])
+    let opens: Vec<(str, str)> = [
+        ("open calculator", "calculator"), ("Open the Calculator app.", "Calculator"), ("launch the notes application", "notes"),
+        ("switch to Mail", "Mail"), ("please open my Calendar", "Calendar"), ("open Visual Studio Code", "Visual Studio Code"),
+    ]
+    for c in opens {
+        let (task, app) = c
+        assert first_act(task, obs) == "open \"$app\""
+    }
+    for task in [
+        "open it", "open this", "open that one", "open the app", "open the find bar", "open notes actually mail in a window", "open the next tab",
+        "open the first link", "open settings in the sidebar", "switch to it", "switch to dark mode", "open a new window", "open",
+    ] { assert first_act(task, obs) == "planner" }
+    // The speaker took the first name back.
+    assert first_act("open notes actually mail", obs) != "open \"notes actually mail\""
+}
+
+test "in a file browser, what is on screen opens before an app of that name" {
+    let finder = tree_screen("Finder", finder_tree())
+    assert first_act("open notes.txt", finder) == "click ${id_of(finder, "cell", "notes.txt")} double"
+    assert first_act("open the documents", finder) == "click ${id_of(finder, "text", "Documents")}"
+    assert first_act("open spotify", finder) == "open \"spotify\""
+    // Two of the same name: which one is for the planner to find out.
+    finder.elements.push(control(90u64, "cell", "notes.txt"))
+    assert first_act("open notes.txt", finder) == "planner"
+}
+
+test "typing and keys need no model when nothing is left to decide" {
+    let field = focused_on("Notes", "textarea", "Note")
+    let typed: Vec<(str, str)> = [
+        ("type hello world", "hello world"), ("Type Hello World.", "Hello World"), ("type \"see you, then\"", "see you, then"),
+        ("type scroll down", "scroll down"), ("type yes please", "yes please"),
+    ]
+    for c in typed {
+        let (task, text) = c
+        assert first_act(task, field) == Action.Type(text.clone()).line()
+    }
+    for task in ["type hello and press enter", "type hello in the search box", "type my address", "type", "type it again"] {
+        assert first_act(task, field) == "planner"
+    }
+    // Nowhere to type.
+    assert first_act("type hello world", focused_on("Notes", "button", "Save")) == "planner"
+    let keys: Vec<(str, str)> = [
+        ("press enter", "return"), ("press return", "return"), ("hit escape", "escape"), ("press the space bar", "space"),
+        ("press page down", "pagedown"), ("press cmd+s", "cmd+s"), ("press command shift t", "cmd+shift+t"),
+    ]
+    for c in keys {
+        let (task, key) = c
+        assert first_act(task, field) == "key $key"
+    }
+    // A button that says exactly this wins.
+    assert first_act("press enter", screen_of("App", [control(1u64, "button", "Enter")])) == "click 1"
+}
+
+test "a disabled or opposite control is not clicked" {
+    let save = control(1u64, "button", "Save")
+    save.enabled = false
+    assert first_act("click save", screen_of("App", [save.clone()])) == "planner"
+    assert first_act("click save", screen_of("App", [save, control(2u64, "button", "Save As"), control(3u64, "text", "Save")])) == "planner"
+    assert first_act("click mute", screen_of("App", [control(1u64, "button", "Unmute")])) == "planner"
+    assert first_act("click delete", screen_of("App", [control(1u64, "button", "Delete all")])) == "planner"
+    assert first_act("click archive", screen_of("App", [control(1u64, "button", "Archive"), control(2u64, "button", "Unarchive")])) == "click 1"
+}
+
+test "an instant match uses the whole request" {
+    let obs = tree_screen("Safari", safari_tree())
+    obs.elements.push(control(80u64, "textfield", "Comment"))
+    for task in [
+        "scroll down 2 to the comments", "scroll down to the bottom", "scroll down 2 pages slowly", "scroll up a little more than that",
+        "go back to the inbox", "go back twice", "undo the last three edits", "reload the app", "find the cheapest flight", "click search now",
+        "press enter twice", "new tab with gmail", "zoom in on the map", "github.com settings", "next tab please close",
+    ] { assert first_act(task, obs) == "planner" }
+    let counted: Vec<(str, str)> = [("scroll down 2", "scroll down 2"), ("scroll down by 3 times", "scroll down 3"), ("scroll up two pages", "scroll up 24")]
+    for c in counted {
+        let (task, wanted) = c
+        assert first_act(task, obs) == wanted
+    }
+}
+
+test "only what the speaker settled on is left" {
+    let cases: Vec<(str, str)> = [
+        ("Open Safari, actually open Notes.", "open Notes."),
+        ("open safari no open calculator", "open calculator"),
+        ("click save no wait click share", "click share"),
+        ("Click Share, actually click New Note", "click New Note"),
+        ("Click Share, no wait, New Note", "Click New Note"),
+        ("Click New Note, sorry, Share", "Click Share"),
+        ("Switch to Mail, no, Notes", "Switch to Notes"),
+        ("Scroll down, actually scroll up", "scroll up"),
+        ("Turn Wi-Fi on, no, off", "Turn Wi-Fi off"),
+        ("Open Mail, no, make that Notes", "Open Notes"),
+        ("Open Mail, no, Notes, actually Calendar", "Open Calendar"),
+        ("Open Mail and click Reply, no, Forward", "Open Mail and click Forward"),
+        ("Open Mail, I meant Notes instead", "Open Notes"),
+        ("Actually, open Notes", "open Notes"),
+        ("Open Safari, actually never mind", "never mind"),
+    ]
+    for c in cases {
+        let (spoken, wanted) = c
+        assert without_corrected_part(spoken) == wanted
+    }
+    let untouched: Vec<str> = [
+        "Click No",
+        "Click No, thanks",
+        "Type hello, actually type goodbye",
+        "Reply saying sorry, I can't make it",
+        "Tell Sam no, wait for me",
+        "Write I mean it",
+        "Show windows with no tabs",
+        "What does it actually cost?",
+        "Search for no country for old men",
+        "Create a note called wait, no",
+        "Open the page that says no results",
+        "Open Safari",
+        "no",
+        "No.",
+        "Wait",
+        "",
+    ]
+    for spoken in untouched { assert without_corrected_part(spoken) == spoken }
+}
+
+test "corrections and mishearings reach the right command" {
+    let obs = tree_screen("Safari", safari_tree())
+    assert first_act("scroll up no down", obs) == "scroll down 5"
+    assert first_act("Scroll down, actually scroll up", obs) == "scroll up 5"
+    assert first_act("open safari no open calculator", obs) == "open \"calculator\""
+    assert first_act("undue", obs) == "key cmd+z"
+    assert first_act("Undue that.", obs) == "key cmd+z"
+    // Only when it is the whole request.
+    assert first_act("undue influence", obs) == "planner"
+    assert first_act("type undue", focused_on("Notes", "textarea", "Note")) == "type \"undue\""
+}
+
+test "text that can be pressed counts as a control" {
+    // Skyfall's Finder tree calls sidebar rows "statictext".
+    let downloads = UIElement { pressable: true, ..control(1u64, "statictext", "Downloads") }
+    let finder = screen_of("Finder", [downloads.clone(), control(2u64, "cell", "notes.txt")])
+    assert first_act("open downloads", finder) == "click 1"
+    assert first_act("click downloads", finder) == "click 1"
+    // The whole request, or nothing.
+    assert first_act("open downloads and add 2 and 2", finder) == "planner"
+    // A real button wins over the text inside it, and plain text is never a fuzzy match.
+    let both = screen_of("Shop", [UIElement { pressable: true, ..control(1u64, "text", "Save") }, control(2u64, "button", "Save")])
+    assert first_act("click save", both) == "click 2"
+    assert first_act("click saved", screen_of("Shop", [control(1u64, "statictext", "Saved searches")])) == "planner"
+}

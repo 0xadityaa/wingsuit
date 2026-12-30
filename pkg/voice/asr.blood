@@ -34,7 +34,70 @@ pub fn clean_transcript(raw: str) -> str {
         if !out.is_empty() { out.push(" ") }
         out.push(part)
     }
-    out
+    strip_fillers(out)
+}
+
+/// Only remove whole leading tokens. Preserve the spelling and punctuation of dictated text.
+priv fn strip_fillers(raw: str) -> str {
+    let rest = raw.trim()
+    loop {
+        let lower = std.text.ascii_lower_str(rest)
+        let found = for word in ["uh-huh", "hmm", "erm", "um", "uh", "er", "ah", "mm"] {
+            if !lower.starts_with(word) { continue }
+            let tail = rest[word.len()..]
+            let clean = tail.trim()
+            loop {
+                if clean.starts_with(",") || clean.starts_with(".") || clean.starts_with("!") || clean.starts_with("?") {
+                    clean = clean[1u64..].trim()
+                } else if clean.starts_with("…") {
+                    clean = clean[3u64..].trim()
+                } else { break }
+            }
+            if !tail.is_empty() && clean == tail { continue }
+            rest = clean.clone()
+            break true
+        } else { false }
+        if !found { return rest }
+    }
+}
+
+/// Exact commands and polite variants only. Dictation such as "type stop" is safe.
+pub fn spoken_stop(text: str) -> bool {
+    let words = core.fold_text(strip_fillers(text))
+    for verb in ["stop", "cancel", "abort"] {
+        if words == verb || words == "please $verb" || words == "$verb please"
+            || words == "$verb now" || words == "$verb that" { return true }
+    }
+    false
+}
+
+/// Compare the capture time, not the potentially much later ASR completion time.
+pub fn reply_echo(cfg: VoiceConfig, heard: str, captured_ms: u64) -> bool {
+    if cfg.last_reply.is_empty() || captured_ms < cfg.reply_started_ms || spoken_stop(heard) { return false }
+    if captured_ms > cfg.reply_ended_ms && captured_ms - cfg.reply_ended_ms > cfg.echo_tail_ms { return false }
+    let words = core.fold_text(heard)
+    let reply = core.fold_text(cfg.last_reply)
+    !words.is_empty() && (words == reply || (words.contains(" ") && " $reply ".contains(" $words ")))
+}
+
+/// Opt-in vocabulary for Whisper. Only pass visible, non-sensitive control labels.
+pub fn build_asr_prompt(app_name: str, labels: [str]) -> str {
+    let prompt = ""
+    let seen = "\n"
+    for i in 0..labels.len() + 1u64 {
+        let word = if i == 0u64 { app_name.trim() } else { labels[i - 1u64].trim() }
+        if word.is_empty() || word.len() > 64u64 || word.contains("\n") || word.contains("\r") { continue }
+        let key = std.text.ascii_lower_str(word)
+        if seen.contains("\n$key\n") || prompt.len() + word.len() + 2u64 > 256u64 { continue }
+        seen.push("$key\n")
+        if !prompt.is_empty() { prompt.push(", ") }
+        prompt.push(word)
+    }
+    prompt
+}
+
+pub fn WhisperHttpConfig.set_vocabulary(mut cfg: WhisperHttpConfig, app_name: str, labels: [str]) {
+    cfg.prompt = build_asr_prompt(app_name, labels)
 }
 
 /// Where and how `WhisperHttpAsr` sends audio.

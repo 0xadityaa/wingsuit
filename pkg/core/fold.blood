@@ -122,7 +122,24 @@ priv fn fold_char(raw: u32) -> Fold {
     .Keep
 }
 
+/// `fold_with` for plain ASCII, which has nothing invisible in it: whole words are copied at once.
+priv fn fold_ascii(s: str) -> str {
+    let low = std.text.ascii_lower_str(s)
+    let out = ""
+    let start = 0u64
+    for i in 0..=low.len() {
+        if i < low.len() && is_word_byte(low.byte(i)) { continue }
+        if i > start {
+            if !out.is_empty() { out.push(" ") }
+            out.push(low[start..i])
+        }
+        start = i + 1u64
+    }
+    out
+}
+
 priv fn fold_with(s: str, invisible_splits: bool) -> str {
+    if !has_non_ascii(s) { return fold_ascii(s) }
     let out = ""
     let gap = false
     for c in s.chars() {
@@ -152,10 +169,7 @@ priv fn find_folded(clean: str, words: [str]) -> Option<str> {
     let padded = " $clean "
     for w in words {
         // CJK is written without spaces, so those words match anywhere.
-        let has_non_ascii = for i in 0..w.len() {
-            if w.byte(i) >= 128u8 { break true }
-        } else { false }
-        if has_non_ascii {
+        if has_non_ascii(w) {
             if clean.contains(w) { return .Some(w.clone()) }
         } else if padded.contains(" $w ") {
             return .Some(w.clone())
@@ -173,6 +187,7 @@ priv fn contains_word(text: str, words: [str]) -> Option<str> {
     let clean = fold_text(text)
     if find_folded(clean, words) is .Some(w) { return .Some(w) }
     // "Buy<ZWSP>now" is two words and "De<ZWSP>lete" is one, so try both readings.
+    if !has_non_ascii(text) { return .None }
     let split = fold_with(text, true)
     if split == clean { return .None }
     find_folded(split, words)

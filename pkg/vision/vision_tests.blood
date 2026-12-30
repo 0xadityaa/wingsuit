@@ -317,3 +317,163 @@ test "scroll verifier allocates zero heap bytes" {
     paint_page(mut after, 33, 5u64)
     assert scroll_hot_kernel(before.pixels.view_of(), after.pixels.view_of(), 320u64, 260u64)
 }
+
+/// Offline raster equivalents of check-scroll-pictures.js, in CSS pixels.
+@derive(std.Copy)
+priv struct Pane {
+    x: i64, y: i64, w: i64, h: i64,
+}
+
+priv fn pane_for(style: i64) -> Pane {
+    let (x,y,w,h): (i64,i64,i64,i64) = match style {
+        8 => (484i64,0i64,668i64,648i64),
+        9 => (480,220,240,210),
+        10 => (420,180,330,300),
+        11 => (440,240,300,180),
+        12 => (430,200,380,210),
+        13 => (60,230,900,190),
+        _ => (0,0,1152,648),
+    }
+    Pane { x,y,w,h }
+}
+
+priv fn matrix_frame(style: i64, shift: i64, seed: i64) -> image.Image {
+    let p = pane_for(style)
+    let img = make_solid_image(1152u32,648u32,34u8,68u8,102u8)
+    if style>=8 && style!=12 { paint_page(mut img,900,11u64) }
+    let dark = style==2 || style==5 || style==11
+    let bg = if dark { 30u8 } else { 255u8 }
+    fill_rect_rgba(mut img,p.x,p.y,p.w,p.h,bg,bg,bg,255u8)
+    let pitch = match style { 3=>134i64, 4=>77, 5=>18, 6=>224, 7=>29, 10=>36, 11=>20, _=>24 }
+    for row in 0i64..110i64 {
+        let y = p.y+pitch*row-900-shift
+        if y+pitch<=p.y || y>=p.y+p.h { continue }
+        let state = seed+row*1337
+        let x = p.x+6
+        if style==5 { x+=row%5*14 }
+        let end = p.x+p.w
+        if style==3 { end=300 }
+        if style==7 { end=520 }
+        if style==9 || style==11 || style==13 { end=p.x+145 }
+        if style==7 && y>=p.y { fill_rect_rgba(mut img,p.x,y,p.w,1,205u8,205u8,205u8,255u8) }
+        while x<end {
+            state = (state*1103515245+12345)%2147483648
+            let width = if style==6 { 264 } else { 10+state/65536%56 }
+            let height = match style { 6=>180i64, 4=>32, _=>10 }
+            let top = std.num.max(p.y,y)
+            let bottom = std.num.min(p.y+p.h,y+height)
+            let ink = match style { 1=>196u8, 2=>60u8, 5=>212u8, 11=>170u8, 4 | 6=>(state/512%200).to_u8(), _=>34u8 }
+            fill_rect_rgba(mut img,x,top,std.num.min(width,end-x),bottom-top,ink,ink,ink,255u8)
+            x+=width+6+state/256%15
+        }
+    }
+    img
+}
+
+priv fn matrix_cursor(mut img: image.Image, x: i64, y: i64, cursor: i64) {
+    if cursor==0 { return }
+    let left = if cursor==1 { x } else { x-69 }
+    let top = if cursor==1 { y } else { y-10 }
+    for row in 0i64..18i64 {
+        let width = std.num.min(12,std.num.min(row,28-row))
+        fill_rect_rgba(mut img,left,top+row,width+1,1,255u8,255u8,255u8,255u8)
+        fill_rect_rgba(mut img,left+1,top+row,width-1,1,0u8,0u8,0u8,255u8)
+    }
+}
+
+priv fn matrix_probe(a: image.Image, b: image.Image, x: i64, y: i64, down: bool) -> bool {
+    verify_vertical_scroll_at(a.pixels,b.pixels,1152u64,648u64,down,480,x.to_u64(),y.to_u64()).moved
+}
+
+test "Opensky page and list matrix with stationary cursors and wrong panes" {
+    let noticed = 0i64
+    let total = 0i64
+    for style in 0i64..14i64 {
+        let p = pane_for(style)
+        let base = matrix_frame(style,0,11)
+        for amount in [100i64,240,420,-240] {
+            let dy = if style<9 { amount } else { match amount { 100=>40,240=>90,420=>130,_=> -90 } }
+            let next = matrix_frame(style,dy,11)
+            for second in [false,true] {
+                let (x,y) = if style<9 {
+                    if second { (806i64,421i64) } else { (576i64,324i64) }
+                } else {
+                    if second { (p.x+p.w/2,p.y+p.h*3/10) } else { (p.x+p.w*3/10,p.y+p.h/2) }
+                }
+                for cursor in 0i64..3i64 {
+                    let a = base.clone()
+                    let b = next.clone()
+                    matrix_cursor(mut a,x,y,cursor)
+                    matrix_cursor(mut b,x,y,cursor)
+                    total+=1
+                    if matrix_probe(a,b,x,y,dy>0) { noticed+=1 }
+                    assert !matrix_probe(a,b,x,y,dy<0)
+                    if style==8 {
+                        for left in [69i64,230,392] { assert !matrix_probe(a,b,left,324,dy>0) }
+                    }
+                    if style>=9 {
+                        assert !matrix_probe(a,b,x,p.y-p.h/2,dy>0)
+                        assert !matrix_probe(a,b,x,p.y+p.h*14/10,dy>0)
+                    }
+                }
+            }
+        }
+    }
+    provide { std.sys.Host } { std.sys.Stdio.eprintln("scroll matrix $noticed/$total") }
+    assert noticed*10>=total*9
+}
+
+test "Opensky stationary page changes, menus, filtered lists and overlays" {
+    for style in 0i64..14i64 {
+        let p = pane_for(style)
+        let base = matrix_frame(style,0,11)
+        for change in 0i64..8i64 {
+            let next = base.clone()
+            match change {
+                0 => {},
+                1 | 2 => {
+                    for i in 0..next.pixels.len() {
+                        next.pixels[i]=(next.pixels[i].to_u64()*(if change==1 { 88u64 } else { 50u64 })/100u64).to_u8()
+                    }
+                    if change==2 { fill_rect_rgba(mut next,430,190,280,290,250u8,250u8,250u8,255u8) }
+                },
+                3 => next=matrix_frame(style,0,951),
+                4 => {
+                    fill_rect_rgba(mut next,480,200,260,300,255u8,255u8,255u8,255u8)
+                    for i in 0i64..11i64 { fill_rect_rgba(mut next,490,212+i*24,115+i*7,10,34u8,34u8,34u8,255u8) }
+                },
+                7 => {
+                    // Filter out every third item without translating the list.
+                    for row in 0i64..p.h/72 {
+                        fill_rect_rgba(mut next,p.x,p.y+row*72,p.w,24,255u8,255u8,255u8,255u8)
+                    }
+                },
+                5 => fill_rect_rgba(mut next,p.x,p.y+p.h/2,p.w,24,204u8,221u8,238u8,255u8),
+                _ => {
+                    if style>=9 { next=matrix_frame(0,0,11) }
+                    else {
+                        // Reverse text runs while keeping their baselines.
+                        for y in 0u64..648u64 {
+                            for x in 0u64..1152u64 {
+                                for c in 0u64..3u64 {
+                                    next.pixels[(y*1152u64+x)*4u64+c]=base.pixels[(y*1152u64+1151u64-x)*4u64+c]
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+            for second in [false,true] {
+                let x = if style>=9 { p.x+p.w*4/10 } else if second { 806 } else { 576 }
+                let y = if style>=9 { p.y+p.h/2 } else if second { 421 } else { 324 }
+                for cursor in 0i64..3i64 {
+                    let a = base.clone()
+                    let b = next.clone()
+                    matrix_cursor(mut a,x,y,cursor)
+                    matrix_cursor(mut b,x,y,cursor)
+                    for down in [false,true] { assert !matrix_probe(a,b,x,y,down) }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,278 @@
+/// Tests of the real `run_pilot` on a scripted desktop: refusals, still pages, `done`, elements that
+/// change under a line, and recipes. The `done` summaries come from Freefall's
+/// `test_done_admits_failure.py` (MIT licensed).
+namespace core
+
+test "a declined instant step ends the run and is counted" {
+    let mail = screen_of("Mail", [control(1u64, "button", "Send")])
+    let (run, rig) = run_rig("click Send", RigState { screen: mail, approve: false, replies: ["click 1\n"] }, PilotConfig {})
+    assert run.outcome is .Failed(_)
+    assert run.source == "instant" && run.turns == 0u64 && run.actions == 0u64
+    assert rig.performed.is_empty() && !rig.calls.contains("stream")
+    assert run.approvals == 1u64
+    assert run.journal.len() == 1u64 && run.journal[0].approved == .Some(false) && run.journal[0].result == "declined"
+}
+
+test "a blocked instant step ends the run" {
+    let shell = focused_on("Terminal", "textarea", "shell")
+    let (run, rig) = run_rig("type sudo rm -rf /", RigState { screen: shell, replies: ["done \"x\"\n"] }, PilotConfig {})
+    assert run.outcome is .Failed(_)
+    assert run.source == "instant" && rig.performed.is_empty() && !rig.calls.contains("stream")
+    assert run.journal.len() == 1u64 && run.journal[0].verdict.starts_with("block")
+}
+
+test "an instant step that fails goes to the planner with its history" {
+    let app = screen_of("App", [control(1u64, "button", "Search")])
+    let start = RigState { screen: app, fail_on: ["click 1"], replies: ["done \"Search is open\"\n"] }
+    let (run, rig) = run_rig("click Search", start, PilotConfig {})
+    assert run.outcome == .Done("Search is open") && run.turns == 1u64
+    assert rig.performed.is_empty()
+    assert run.journal.len() == 1u64 && !run.journal[0].ok
+    assert rig.prompts[0].contains("the app did not respond")
+}
+
+test "an instant scroll reports only what was seen" {
+    let page = screen_of("Safari", [control(1u64, "link", "News")])
+    let notes: Vec<(str, str)> = [
+        ("scrolled", "Scrolled down"), ("still", "Nothing moved"), ("no scroll detected", "Nothing moved"),
+        ("ok", "Sent the scroll; could not tell whether anything moved"),
+    ]
+    for c in notes {
+        let (note, said) = c
+        let (run, rig) = run_rig("scroll down", RigState { screen: page.clone(), scroll_note: note.clone(), replies: [] }, PilotConfig {})
+        assert run.outcome == .Done(said.clone())
+        assert run.source == "instant" && run.actions == 1u64 && !rig.calls.contains("stream")
+    }
+}
+
+test "which summaries say the task was not done" {
+    let cases: Vec<(str, bool)> = [
+        ("Could not save the draft: the Save button is disabled", true),
+        ("I couldn't find the 24-hour setting", true),
+        ("The form was filled but I was unable to submit it", true),
+        ("Failed to open the Docs page", true),
+        ("The page couldn’t load", true),
+        ("I can't reach that site from here", false),
+        ("Saved notes.md; I can't see any other TODO lines", false),
+        ("Dismissed the 'Could not connect to server' alert", false),
+        ("Dismissed the 'Couldn't connect to server' alert", false),
+        ("Dismissed the \"Couldn't connect to server\" alert", false),
+        ("Dismissed the ‘Couldn’t connect to server’ alert", false),
+        ("Dismissed the 'Couldn’t connect to server' alert", false),
+        ("Dismissed the ‘Couldn't connect to server’ alert", false),
+        ("Dismissed the 'Can't save: failed to connect to server' alert", false),
+        ("Dismissed the 'Wasn't able to connect' alert", false),
+        ("Dismissed the 'Weren't able to sync' alert", false),
+        ("Dismissed the 'Didn't manage to load' alert", false),
+        ("Dismissed the 'Couldn't connect: server wasn't able to respond' alert", false),
+        ("Searched for \"unable to connect\" in the log", false),
+        ("Closed the “Failed to load” banner", false),
+        ("Couldn't find 'Budget' in the list", true),
+        ("I couldn't dismiss the connection error alert", true),
+        ("I couldn’t dismiss the connection error alert", true),
+        ("Dismissed the 'Couldn't connect' alert, but I couldn't save the draft", true),
+        ("Dismissed the ‘Couldn’t connect’ alert, but I couldn’t save the draft", true),
+        ("I couldn't dismiss the 'Couldn't connect' alert", true),
+        ("Dismissed the 'Couldn't connect to server alert", true),
+        ("Dismissed the ‘Couldn’t connect to server alert", true),
+        ("Dismissed the 'alert; I couldn't save the draft", true),
+        ("Dismissed the ‘alert; I couldn’t save the draft", true),
+        ("Dismissed the 'alert; I couldn't save 'draft'", true),
+        ("Dismissed the ‘alert; I couldn’t save ‘draft’", true),
+        ("Dismissed the “alert; I couldn't save “draft”", true),
+        ("Clicked 'alert and I couldn't dismiss 'Couldn't connect'", true),
+        ("Dismissed 'alert\nI couldn't save it'", true),
+        ("Stopped: the page shows 'Added. Count: 4', so blue mugs were already added to the cart in earlier steps. Further clicks could add extra items, so I stopped without adding more.", true),
+        ("I stopped without saving the draft", true),
+        ("Stopped: the form was not sent", true),
+        ("Stopped the timer at 2:00", false),
+        ("The music stopped: playback is paused", false),
+        ("Recording stopped without errors and was saved to Desktop", false),
+        ("We stopped without sending the reply", true),
+        ("Turned on Do Not Disturb so notifications can't interrupt", false),
+        ("Saved the draft; nothing else to do", false),
+        ("Set exposure to +1.0, vibrance to 30 and clarity to 20", false),
+    ]
+    let wrong: Vec<str> = []
+    for c in cases {
+        let (summary, admits) = c
+        if (admits_failure(summary, "save the draft") is .Some(_)) != admits { wrong.push(summary.clone()) }
+    }
+    assert wrong.is_empty()
+    assert admits_failure("The email does not say; I could not find a time in it", "What time is the kickoff?") is .None
+    assert admits_failure("I could not find a time in it", "find the kickoff time in the email") is .None
+    assert admits_failure("Stopped: the timer at 0:00", "stop the timer") is .None
+    assert admits_failure("Stopped: the timer at 0:00", "set a timer for 5 minutes") is .Some(_)
+}
+
+test "a done that admits failure goes back once" {
+    let app = screen_of("App", [control(1u64, "button", "Open"), control(2u64, "button", "Other")])
+    let failed = "done \"Could not save the draft\"\n"
+    let start = RigState { screen: app, replies: ["click 1\n$failed", "click 2\ndone \"Saved the draft\"\n"] }
+    let (run, rig) = run_rig("save the draft", start.clone())
+    assert run.outcome == .Done("Saved the draft") && run.turns == 2u64
+    assert rig.prompts[1].contains("your own summary says")
+
+    let (twice, _) = run_rig("save the draft", RigState { replies: ["click 1\n$failed", "click 2\n$failed", "done \"x\"\n"], ..start.clone() })
+    assert twice.outcome == .Failed("Could not save the draft") && twice.turns == 2u64
+    // Saying it differently is not doing it.
+    let (reworded, _) = run_rig("save the draft", RigState { replies: ["click 1\n$failed", "done \"Saved the draft\"\n"], ..start })
+    assert reworded.outcome is .Failed(_)
+}
+
+test "done right after a failed step goes back once" {
+    let app = screen_of("App", [control(1u64, "button", "Open"), control(2u64, "button", "Other")])
+    let start = RigState { screen: app, fail_on: ["click 1"], replies: ["click 1\n", "done \"Opened\"\n", "done \"Opened\"\n"] }
+    let (run, rig) = run_rig("open the panel", start.clone())
+    assert run.outcome == .Done("Opened") && run.turns == 3u64
+    assert rig.prompts[2].contains("not accepted yet")
+    // A later step that worked settles it.
+    let (recovered, _) = run_rig("open the panel", RigState { replies: ["click 1\n", "click 2\ndone \"Opened\"\n"], ..start })
+    assert recovered.outcome == .Done("Opened") && recovered.turns == 2u64
+}
+
+test "done after a step that changed nothing goes back once" {
+    let app = screen_of("App", [control(1u64, "button", "Open")])
+    let quiet = RigState { screen: app.clone(), settles_changed: false, replies: ["click 1\ndone \"Opened\"\n", "done \"It was open already\"\n"] }
+    let (run, rig) = run_rig("open the panel", quiet.clone())
+    assert run.outcome == .Done("It was open already") && run.turns == 2u64
+    assert rig.prompts[1].contains("changed nothing on screen")
+    // The settle check missed it, but the screen did change.
+    let (late, _) = run_rig("open the panel", RigState { after_action: .Some(screen_of("App", [control(3u64, "text", "Panel")])), ..quiet.clone() })
+    assert late.outcome == .Done("Opened") && late.turns == 1u64
+    // A canvas changes without its elements changing.
+    let canvas = app.clone()
+    canvas.has_canvas = true
+    let (drawn, _) = run_rig("open the panel", RigState { screen: canvas, ..quiet.clone() })
+    assert drawn.outcome == .Done("Opened") && drawn.turns == 1u64
+    // Saving with a shortcut may well show nothing.
+    let (saved, _) = run_rig("save", RigState { replies: ["key cmd+s\ndone \"Saved\"\n"], ..quiet.clone() })
+    assert saved.outcome == .Done("Saved")
+    // A page that would not scroll.
+    let (still, _) = run_rig("go to the end", RigState { scroll_note: "still", replies: ["scroll down 5\ndone \"Scrolled\"\n", "done \"Already at the end\"\n"], ..quiet })
+    assert still.outcome == .Done("Already at the end") && still.turns == 2u64
+}
+
+test "a line never presses an element that turned into another" {
+    let beta = screen_of("Shop", [control(1u64, "button", "Beta")])
+    let pay = screen_of("Shop", [control(1u64, "button", "Pay")])
+    let start = RigState { screen: beta.clone(), stream_ms: 2000u64, after_stream: .Some(pay.clone()), replies: ["click 1\n", "done \"Left it\"\n"] }
+    let (run, rig) = run_rig("open beta", start.clone())
+    assert rig.performed.is_empty() && run.approvals == 0u64
+    assert run.journal[0].result.starts_with(ERR_RELABELLED) && !run.journal[0].ok
+    assert rig.prompts[1].contains(ERR_RELABELLED)
+    // Not even where nothing is ever asked.
+    let (_, quiet) = run_rig("open beta", start.clone(), PilotConfig { use_instant: false, confirmations: false })
+    assert quiet.performed.is_empty()
+    // A counter is not another button.
+    let one = screen_of("Shop", [control(1u64, "button", "Inbox (1)")])
+    let two = screen_of("Shop", [control(1u64, "button", "Inbox (2)")])
+    let (_, counted) = run_rig("open the inbox", RigState { screen: one, after_stream: .Some(two), replies: ["click 1\ndone \"Opened\"\n"], ..start.clone() })
+    assert counted.performed == ["click 1"]
+    // The same after an earlier line in the reply changed the screen.
+    let both = screen_of("Shop", [control(1u64, "button", "Beta"), control(2u64, "button", "Menu")])
+    let after = screen_of("Shop", [control(1u64, "button", "Gamma"), control(2u64, "button", "Menu")])
+    let (_, batch) = run_rig("open beta", RigState { screen: both, after_action: .Some(after), replies: ["click 2\nclick 1\n", "done \"x\"\n"] })
+    assert batch.performed == ["click 2"]
+}
+
+test "an environment that refuses a relabelled element gets no second press" {
+    let beta = screen_of("Shop", [control(1u64, "button", "Beta")])
+    let start = RigState {
+        screen: beta, fail_on: ["click 1"], fail_message: "$ERR_RELABELLED: now \"Pay\"",
+        after_fail: .Some(screen_of("Shop", [control(1u64, "button", "Pay")])),
+        replies: ["click 1\nclick 1\n", "done \"Left it\"\n", "done \"Left it\"\n"],
+    }
+    let (run, rig) = run_rig("open beta", start)
+    assert rig.performed.is_empty() && run.actions == 0u64
+    assert run.journal.len() == 1u64 && run.journal[0].result.starts_with("not run: $ERR_RELABELLED")
+    assert rig.prompts[1].contains("Pay")
+}
+
+test "an approval covers one element, by key and by label" {
+    let was = screen_of("Shop", [control(1u64, "button", "Delete draft")])
+    let moved = was.clone()
+    moved.elements[0].key = "button|elsewhere"
+    let renamed = was.clone()
+    renamed.elements[0].label = "Delete account"
+    for after in [moved, renamed] {
+        let (run, rig) = run_rig("clean up", RigState { screen: was.clone(), after_confirm: .Some(after.clone()), replies: ["click 1\n"] })
+        assert rig.performed.is_empty()
+        assert run.journal[0].result == "screen changed during approval"
+    }
+}
+
+// ---- Recipes ----
+
+priv fn saved(line: str, label: str, twins: u64 = 0u64) -> RecipeStep {
+    RecipeStep { line: line.clone(), role: .Some("button"), label: .Some(label.clone()), key: .Some("button|$label"), twins }
+}
+
+priv fn recipe_of(steps: [RecipeStep]) -> Recipe {
+    Recipe { task: "t", app: "App", steps: steps.to_vec(), recorded_with: "rig", recorded_at_ms: 0u64 }
+}
+
+test "a saved step needs the key and the label" {
+    let archive = saved("click 1", "Archive")
+    let same_place = control(5u64, "button", "Delete")
+    same_place.key = "button|Archive"
+    assert archive.resolve(screen_of("App", [same_place])) is .None
+    let elsewhere = control(6u64, "button", "Archive")
+    elsewhere.key = "button|other"
+    let found = archive.resolve(screen_of("App", [elsewhere.clone()]))
+    assert found is .Some(e) && e.id == 6u64
+    // A second one appeared: there is no telling them apart.
+    assert archive.resolve(screen_of("App", [control(1u64, "button", "Archive"), elsewhere])) is .None
+}
+
+test "a saved step never lands on its opposite" {
+    for pair in [
+        ("Archive", "Unarchive"), ("Lock", "Unlock"), ("Mute", "Unmute"), ("Add member", "Remove member"), ("Delete", "Delete all"),
+        ("Enable sync", "Disable sync"), ("Sign in", "Sign out"), ("Save", "Don't save"), ("Subscribe", "Unsubscribe"),
+    ] {
+        let (a, b) = pair
+        assert opposite_labels(a, b) && opposite_labels(b, a)
+        assert saved("click 1", a).resolve(screen_of("App", [control(1u64, "button", b)])) is .None
+    }
+    assert !opposite_labels("Save", "Save changes")
+}
+
+test "a recipe checks its result, and says what it did when it cannot finish" {
+    let app = screen_of("App", [control(1u64, "button", "Open"), control(2u64, "button", "Apply")])
+    let check = RecipeStep { line: "expect \"Applied\"" }
+    let recipe = recipe_of([saved("click 1", "Open"), saved("click 2", "Apply"), check])
+    let after = app.clone()
+    after.elements.push(control(3u64, "text", "Applied"))
+    let start = RigState { screen: app.clone(), after_action: .Some(after), replies: ["done \"Finished by hand\"\n"] }
+    let (good, rig) = run_rig("t", start.clone(), PilotConfig { use_instant: false }, .Some(recipe.clone()))
+    assert good.source == "recipe" && !rig.calls.contains("stream")
+
+    let (bad, told) = run_rig("t", RigState { after_action: .None, ..start.clone() }, PilotConfig { use_instant: false }, .Some(recipe.clone()))
+    assert bad.source == "recipe+model"
+    assert told.performed == ["click 1", "click 2"]
+    assert told.prompts[0].contains("click 1 (\"Open\")") && told.prompts[0].contains("click 2 (\"Apply\")")
+
+    // A no during replay is final too.
+    let risky = screen_of("App", [control(1u64, "button", "Delete account")])
+    let (no, refused) = run_rig("t", RigState { screen: risky, approve: false, ..start }, PilotConfig { use_instant: false }, .Some(recipe_of([saved("click 1", "Delete account")])))
+    assert no.outcome is .Failed(_) && no.approvals == 1u64
+    assert refused.performed.is_empty() && !refused.calls.contains("stream")
+}
+
+test "a run that recovered is saved without its detour" {
+    let ok = JournalEntry { turn: 1u64, line: "click 1", role: .Some("button"), label: .Some("Open"), key: .Some("button|Open"), app: "App", verdict: "allow", result: "ok", ok: true, at_ms: 0u64, ms: 0u64, source: "model" }
+    let failed = JournalEntry { line: "click 2", ok: false, result: "failed: gone", ..ok.clone() }
+    let still = JournalEntry { line: "scroll down 5", key: .None, result: "still", ..ok.clone() }
+    let seen = JournalEntry { line: "expect \"Applied\"", key: .None, ..ok.clone() }
+    let last = JournalEntry { line: "click 3", ..ok.clone() }
+    let recipe = recipe_from_journal("t", "App", [ok.clone(), failed.clone(), still, last.clone(), seen], "rig", 0u64)
+    assert recipe.is_replayable()
+    let lines: Vec<str> = []
+    for s in recipe.steps { lines.push(s.line.clone()) }
+    assert lines == ["click 1", "click 3", "expect \"Applied\""]
+    assert !recipe_from_journal("t", "App", [ok.clone(), failed], "rig", 0u64).is_replayable()
+    let declined = JournalEntry { approved: .Some(false), ok: false, ..ok.clone() }
+    assert !recipe_from_journal("t", "App", [ok.clone(), declined, last.clone()], "rig", 0u64).is_replayable()
+    let point = JournalEntry { line: "click @10,10", key: .None, ..ok.clone() }
+    assert !recipe_from_journal("t", "App", [ok, point, last], "rig", 0u64).is_replayable()
+}

@@ -4,7 +4,7 @@ name: bench
     inputs:
       suite:
         type: choice
-        options: [speed, safety, hangar, miniwob]
+        options: [speed, safety, everyday, context-risk, languages, scroll-matrix, hangar, miniwob]
         required: true
         default: speed
       model:

@@ -46,6 +46,13 @@ static int trap(Display *display, XErrorEvent *event) {
     return 0;
 }
 
+int32_t ws_linux_pointer(int32_t *x, int32_t *y) {
+    Window r, child;
+    int wx, wy;
+    unsigned state;
+    return d && x && y && XQueryPointer(d, root, &r, &child, x, y, &wx, &wy, &state);
+}
+
 static int input_dirty = 0;
 static int sample_input(void) {
     static int px, py;
@@ -516,6 +523,7 @@ int32_t ws_linux_type_text(const char *utf8) {
     return finish(1);
 }
 #else
+int32_t ws_linux_pointer(int32_t *x, int32_t *y) { (void)x; (void)y; return 0; }
 int32_t ws_linux_ping(void) { return 0; }
 int32_t ws_linux_display_open(const char *name) {
     (void)name;

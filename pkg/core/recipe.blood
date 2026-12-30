@@ -27,14 +27,78 @@ pub struct RecipeStep {
     pub role: Option<str> = .None,
     pub label: Option<str> = .None,
     pub key: Option<str> = .None,
+    /// How many other elements had this role and label when the step was recorded.
+    pub twins: u64 = 0u64,
+}
+
+priv fn has_word(folded: str, w: str) -> bool { " $folded ".contains(" $w ") }
+
+/// Two labels that look alike and mean opposite things, or where one reaches further than the other:
+/// Archive/Unarchive, Lock/Unlock, Add/Remove, Delete/Delete all.
+pub fn opposite_labels(a: str, b: str) -> bool {
+    let (x, y) = (fold_text(a), fold_text(b))
+    if x == y { return false }
+    let pairs: Vec<(str, str)> = [
+        ("enable", "disable"), ("show", "hide"), ("open", "close"), ("add", "remove"), ("on", "off"), ("allow", "deny"),
+        ("allow", "block"), ("accept", "decline"), ("accept", "reject"), ("approve", "reject"), ("connect", "disconnect"),
+        ("start", "stop"), ("play", "pause"), ("expand", "collapse"), ("next", "previous"), ("up", "down"), ("left", "right"),
+        ("sign in", "sign out"), ("log in", "log out"), ("increase", "decrease"), ("more", "less"), ("import", "export"),
+        ("save", "discard"), ("keep", "delete"), ("restore", "delete"), ("undo", "redo"), ("zoom in", "zoom out"),
+        ("activate", "deactivate"), ("join", "leave"), ("public", "private"), ("check in", "check out"), ("ascending", "descending"),
+    ]
+    for pair in pairs {
+        let (p, q) = pair
+        if (has_word(x, p) && !has_word(x, q) && has_word(y, q)) || (has_word(x, q) && !has_word(x, p) && has_word(y, p)) { return true }
+    }
+    // "Mute" and "Unmute", whichever verb it is.
+    for prefix in ["un", "dis", "de"] {
+        for w in x.split(" ") { if w.len() >= 3u64 && has_word(y, "$prefix$w") && !has_word(x, "$prefix$w") { return true } }
+        for w in y.split(" ") { if w.len() >= 3u64 && has_word(x, "$prefix$w") && !has_word(y, "$prefix$w") { return true } }
+    }
+    for w in ["not", "don t", "never", "without", "cancel", "undo", "all", "everything", "everyone", "forever", "permanently"] {
+        if has_word(x, w) != has_word(y, w) { return true }
+    }
+    false
+}
+
+/// A label with its counters gone: "Inbox (3)" is still the inbox at "Inbox (4)". Labels with a
+/// price keep their digits.
+priv fn label_identity(label: str) -> str {
+    let folded = fold_text(label)
+    if has_amount(label, hear(label)) { return folded }
+    let kept: Vec<str> = []
+    for w in folded.split(" ") {
+        let number: Option<u64> = try std.num.parse_u64(w)
+        if number is .None { kept.push(w.clone()) }
+    }
+    // "7" on a calculator is all digits, and those are its name.
+    if kept.is_empty() || folded.len() < 4u64 { folded } else { std.text.join(kept, " ") }
+}
+
+priv fn same_label(a: str, b: str) -> bool { a == b || (!fold_text(a).is_empty() && label_identity(a) == label_identity(b)) }
+
+/// Elements other than `e` with its role and label.
+priv fn count_twins(e: UIElement, obs: Observation) -> u64 {
+    let n = 0u64
+    for other in obs.elements {
+        if other.role == e.role && other.label == e.label { n += 1u64 }
+    }
+    if n > 0u64 { n - 1u64 } else { 0u64 }
 }
 
 /// Resolve this step's element on a freshly read screen:
-/// 1) exact semantic key match, 2) unique (role, label) match, 3) dominant fuzzy match.
+/// 1) same key and same label, 2) unique (role, label), 3) dominant fuzzy match that is no opposite.
+/// A key alone proves nothing: browser keys are positions, and another button may stand there now.
 pub fn RecipeStep.resolve(step: RecipeStep, obs: Observation) -> Option<UIElement> {
     if step.key is .Some(k) {
         for e in obs.elements {
-            if e.key == k { return .Some(e.clone()) }
+            if e.key != k { continue }
+            let recorded = step.label ?? ""
+            let role_ok = match step.role { .Some(r) => e.role == r, .None => true }
+            if !role_ok || !(recorded == e.label || same_label(recorded, e.label)) { continue }
+            // A second "Delete" that was not there before: which one was meant is anyone's guess.
+            if !e.label.is_empty() && count_twins(e, obs) != step.twins { return .None }
+            return .Some(e.clone())
         }
     }
     let .Some(label) = step.label else { return .None }
@@ -59,7 +123,8 @@ pub fn RecipeStep.resolve(step: RecipeStep, obs: Observation) -> Option<UIElemen
         if ctrls.len() == 1u64 { return .Some(ctrls[0].clone()) }
         return .None
     }
-    if matches.len() == 1u64 { return .Some(matches[0].clone()) }
+    // Recorded among several of the same name, and now only one is left: maybe not the same one.
+    if matches.len() == 1u64 { return if step.twins == 0u64 { .Some(matches[0].clone()) } else { .None } }
 
     // Pass 3: Blood `pkg/fuzzy` fallback for minor label updates (e.g. "Save" -> "Save changes")
     let matcher = fuzzy.Matcher.new(.Insensitive)
@@ -73,7 +138,7 @@ pub fn RecipeStep.resolve(step: RecipeStep, obs: Observation) -> Option<UIElemen
             .Some(r) => e.role == r,
             .None => e.role != "text" && e.role != "heading",
         }
-        if !role_ok { continue }
+        if !role_ok || opposite_labels(label, e.label) { continue }
         let hay = std.bytes.of_str(e.label)
         if matcher.score_only(needle.view_of(), hay.view_of()) is .Some(sc) {
             if sc > best_score {
@@ -102,6 +167,10 @@ pub struct Recipe {
 }
 
 /// Build a recipe from a completed run's flight recorder journal.
+///
+/// Only steps that worked are kept. A step that failed on the way does not spoil the recipe once a
+/// later step got through, but a secret, a refusal, or a run that ends on a failure does. The last
+/// `expect` lines stay, so a replay checks its result too.
 pub fn recipe_from_journal(
     task: str,
     app: str,
@@ -110,25 +179,37 @@ pub fn recipe_from_journal(
     now_ms: u64,
 ) -> Recipe {
     let clean = true
+    let last_failed = false
     let steps: Vec<RecipeStep> = []
+    let checks: Vec<RecipeStep> = []
     for entry in journal {
+        let action = parse_action(entry.line)
         // A step that changes nothing, such as an `expect` that did not match, is never replayed,
         // so its failure says nothing about the steps that are.
-        let mutating = match parse_action(entry.line) {
-            .Some(action) => action.is_mutating(),
+        let mutating = match action {
+            .Some(a) => a.is_mutating(),
             .None => true,
         }
-        if entry.secret || (!entry.ok && mutating) {
-            clean = false
+        if entry.secret || entry.approved == .Some(false) || entry.verdict.starts_with("block") { clean = false }
+        if mutating {
+            last_failed = !entry.ok
+            checks = []
         }
-        if entry.ok && !entry.line.starts_with("wait ") && !entry.line.starts_with("expect ") && !entry.line.starts_with("note ") {
-            steps.push(RecipeStep {
-                line: entry.line.clone(),
-                role: entry.role.clone(),
-                label: entry.label.clone(),
-                key: entry.key.clone(),
-            })
+        if !entry.ok || entry.line.starts_with("wait ") || entry.line.starts_with("note ") { continue }
+        // Scrolling a page that is already at its end is no part of the way there.
+        if action is .Some(.Scroll { .. }) && ScrollOutcome.parse(entry.result) == .Still { continue }
+        let step = RecipeStep {
+            line: entry.line.clone(),
+            role: entry.role.clone(),
+            label: entry.label.clone(),
+            key: entry.key.clone(),
+            twins: entry.twins,
         }
+        if action is .Some(.Expect(_)) { checks.push(step) } else { steps.push(step) }
+    }
+    if last_failed { clean = false }
+    if !steps.is_empty() {
+        for c in checks { steps.push(c.clone()) }
     }
     Recipe { task: task.clone(), app: app.clone(), steps, recorded_with: recorded_with.clone(), recorded_at_ms: now_ms, clean }
 }

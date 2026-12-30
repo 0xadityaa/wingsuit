@@ -42,6 +42,7 @@ test "nothing runs until it is started" {
         assert MacShim.watchdog_ptt_down() == 0i32
         // With nobody listening, silence must not count as approval.
         assert MacShim.watchdog_await_approval(10i32) == 0i32
+        assert MacShim.screen_mark() == 0i32
         assert MacShim.screen_change_count() == 0i32
         assert MacShim.screen_scale() == 0.0
         let buf: Vec<u8> = Vec.filled(16u64, 0u8)
@@ -349,4 +350,17 @@ test "the live layers wire together and refuse to act blind" {
         core.ClockSvc.sleep_ms(5u64)
         assert core.ClockSvc.now_ms() >= before + 5u64
     }
+}
+
+test "scroll verification respects window origin and stream scale" {
+    let img = image.Image { w:80u32,h:120u32,pixels:Vec.filled(38400u64,255u8) }
+    let a = Shot { img,origin_x:100.0,origin_y:200.0,scale:2.0 }
+    assert scroll_result(a,a,180.0,320.0,true)=="still"
+    assert scroll_result(a,a,80.0,120.0,true)=="scroll unknown"
+    let b = Shot { img:a.img.clone(),origin_x:100.0,origin_y:200.0,scale:2.0 }
+    for y in [20i64,41,73,98] {
+        vision.fill_rect_rgba(mut a.img,8,y,64,5,30u8,30u8,30u8,255u8)
+        vision.fill_rect_rgba(mut b.img,8,y-7,64,5,30u8,30u8,30u8,255u8)
+    }
+    assert scroll_result(a,b,180.0,320.0,true)=="scrolled"
 }

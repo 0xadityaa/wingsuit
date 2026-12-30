@@ -2,8 +2,8 @@
 /// would otherwise follow it.
 ///
 ///   last voiced frame
-///     +180 ms  transcription starts on a worker; the screen is read and the planner warmed
-///     +240 ms  turn ends here if the transcript is already an instant command
+///     +180 ms  transcription starts on a worker; the screen is read
+///     +240 ms  turn ends here if the transcript is already an instant command, except dictation
 ///     +520 ms  turn ends here otherwise
 ///
 /// If the person starts speaking again first, everything speculative is thrown away.
@@ -143,9 +143,9 @@ priv struct Speculation {
     screen: Option<core.Observation>,
 }
 
-/// Transcribe on a worker while this task reads the screen, warms the planner, and listens.
-priv fn Listener.speculate(mut l: Listener, cfg: VoiceConfig, warm_prompt: Option<str>) -> Speculation
-needs { AudioSource, Asr, core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, std.tasks.Tasks }
+/// Transcribe on a worker while this task reads the screen and listens.
+priv fn Listener.speculate(mut l: Listener, cfg: VoiceConfig) -> Speculation
+needs { AudioSource, Asr, core.Environment, core.ClockSvc, core.InterruptSvc, std.tasks.Tasks }
 fails { core.WingsuitError } {
     let pcm = l.pipe.speech_audio().to_vec()
     l.timing.asr_start_ms = core.ClockSvc.now_ms()
@@ -157,7 +157,6 @@ fails { core.WingsuitError } {
             .Err(_) => .None,
         }
         l.timing.screen_ready_ms = if screen is .Some(_) { .Some(core.ClockSvc.now_ms()) } else { .None }
-        if warm_prompt is .Some(prompt) { core.Planner.warm(prompt) }
         let quiet = try l.wait_silence(cfg.instant_endpoint_ms)
         match move quiet {
             .Ok(true) => {
@@ -178,23 +177,28 @@ fails { core.WingsuitError } {
     }
 }
 
-/// Whether the pilot would run `text` without a model. Matches against a copy of `repeat`,
-/// because only the pilot's own run may update it.
-priv fn is_instant(
+/// Whether `text` is a whole command the pilot would run without a model, so nothing is left to wait
+/// for. Dictation ("type hello world") never is: any pause may fall in the middle of the text, so it
+/// waits for `endpoint_ms`. Matches against a copy of `repeat`, because only the pilot's own run may
+/// update it.
+priv fn ends_early(
     text: str,
     screen: core.Observation,
     pilot: core.PilotConfig,
     repeat: core.RepeatState,
 ) -> bool needs { core.ClockSvc } {
+    if !pilot.use_instant { return false }
     let probe = repeat
-    pilot.use_instant
-        && core.match_instant(text, screen, pilot.platform, mut probe, core.ClockSvc.now_ms()) is .Some(_)
+    match core.match_instant(text, screen, pilot.platform, mut probe, core.ClockSvc.now_ms()) {
+        .Some(actions) => !actions.is_empty() && !(actions[0] is .Type(_)),
+        .None => false,
+    }
 }
 
 /// Listen for one spoken command. Returns once it has ended and been transcribed.
 ///
-/// The turn may end at `instant_endpoint_ms` when the transcript is an instant command for
-/// `pilot` on the prefetched screen; `repeat` is read but never updated.
+/// The turn may end at `instant_endpoint_ms` when the transcript is an instant command other than
+/// dictation for `pilot` on the prefetched screen; `repeat` is read but never updated.
 pub fn listen_for_command(
     cfg: VoiceConfig,
     pilot: core.PilotConfig,
@@ -206,7 +210,6 @@ fails { core.WingsuitError } {
         pipe: VoicePipeline.new(cfg),
         block: Vec.filled(cfg.capture_rate.to_u64() * VAD_FRAME_MS / 1000u64, 0.0f32),
     }
-    let warm: Option<str> = .Some(pilot.system_prompt_override.clone() ?? core.system_prompt())
     let start_silence = if cfg.speculative { cfg.speculate_ms } else { cfg.endpoint_ms }
     loop {
         if core.InterruptSvc.is_stopped() { return .Stopped }
@@ -223,8 +226,7 @@ fails { core.WingsuitError } {
         let text: Option<str> = .None
         let screen: Option<core.Observation> = .None
         if cfg.speculative {
-            let spec = l.speculate(cfg, warm)?
-            warm = .None // one warm-up per turn is enough
+            let spec = l.speculate(cfg)?
             let Speculation { result, screen: seen } = move spec
             let .Some(res) = move result else {
                 l.timing.discarded += 1u64
@@ -232,9 +234,13 @@ fails { core.WingsuitError } {
             }
             if core.InterruptSvc.is_stopped() { return .Stopped }
             screen = move seen
-            if res is .Ok(r) { text = .Some(r.text.clone()) }
+            if res is .Ok(r) {
+                let clean = clean_transcript(r.text)
+                if interrupt_spoken_stop(clean) { return .Stopped }
+                text = .Some(move clean)
+            }
             let instant = match (text, screen) {
-                (.Some(t), .Some(obs)) => is_instant(t, obs, pilot, repeat),
+                (.Some(t), .Some(obs)) => ends_early(t, obs, pilot, repeat),
                 _ => false,
             }
             let needed = if instant { cfg.instant_endpoint_ms } else { cfg.endpoint_ms }
@@ -248,14 +254,17 @@ fails { core.WingsuitError } {
         // Not speculative, or the early attempt failed: transcribe now, and let a failure out.
         let transcript = match move text {
             .Some(t) => t,
-            .None => l.transcribe_now()?,
+            .None => clean_transcript(l.transcribe_now()?),
         }
         if core.InterruptSvc.is_stopped() { return .Stopped }
-        if transcript.is_empty() {
+        if interrupt_spoken_stop(transcript) { return .Stopped }
+        if transcript.is_empty() || reply_echo(cfg, transcript, l.timing.last_voiced_ms) {
             if l.exhausted() { return .NoSpeech }
             l.pipe.reset_utterance()
             continue
         }
+        if cfg.speculative { core.Planner.warm(pilot.system_prompt_override.clone() ?? core.system_prompt()) }
+        if core.InterruptSvc.is_stopped() { return .Stopped }
         l.timing.endpoint_ms = core.ClockSvc.now_ms()
         return .Command(HeardCommand { transcript, screen, timing: l.timing.clone() })
     }
@@ -286,6 +295,66 @@ pub layer PrefetchedEnvironment(
     fn zoom(target: core.Target, obs: core.Observation) -> Option<Vec<u8>> { core.Environment.zoom(target, obs) }
 }
 
+/// A streaming recognizer can also signal an active pilot through its shared interrupt.
+pub fn interrupt_spoken_stop(text: str) -> bool needs { core.InterruptSvc } {
+    if !spoken_stop(text) { return false }
+    core.InterruptSvc.stop()
+    true
+}
+
+/// Drain audio captured since the last pilot checkpoint on the calling thread.
+/// Once speech starts, finish that utterance before permitting another action.
+/// The live source is already recording. A released push-to-talk stream stays closed.
+priv fn Listener.poll_stop(mut l: Listener, cfg: VoiceConfig) -> bool
+needs { AudioSource, Asr, core.InterruptSvc, core.ClockSvc } {
+    let now = core.ClockSvc.now_ms()
+    while !l.ended && (l.end_ms + VAD_FRAME_MS <= now || l.pipe.saw_speech()) {
+        if core.InterruptSvc.is_stopped() { return true }
+        if (try l.advance()) is .Err(_) {
+            core.InterruptSvc.stop()
+            return true
+        }
+        if !l.exhausted() && !l.pipe.settled(cfg.speculate_ms) { continue }
+        if l.pipe.speech_ms() >= cfg.min_speech_ms {
+            let result = try Asr.transcribe(l.pipe.speech_audio())
+            let .Ok(r) = result else {
+                core.InterruptSvc.stop()
+                return true
+            }
+            if interrupt_spoken_stop(clean_transcript(r.text)) { return true }
+        }
+        l.pipe.reset_utterance()
+    }
+    core.InterruptSvc.is_stopped()
+}
+
+priv fn stop_listener(cfg: VoiceConfig, start: u64) -> std.sync.Shared<std.sync.Mutex<Listener>> {
+    std.sync.Shared.new_mutex(Listener {
+        pipe: VoicePipeline.new(cfg),
+        block: Vec.filled(cfg.capture_rate.to_u64() * VAD_FRAME_MS / 1000u64, 0.0f32),
+        end_ms: start,
+    })
+}
+
+priv layer SpokenInterrupt(cfg: VoiceConfig, start: u64): core.InterruptSvc
+needs { core.InterruptSvc, AudioSource, Asr, core.ClockSvc } {
+    let cell: std.sync.Shared<std.sync.Mutex<Listener>> = stop_listener(cfg, start)
+    fn is_stopped() -> bool {
+        if core.InterruptSvc.is_stopped() { return true }
+        std.sync.Shared.with_mutex(cell) { listener => listener.poll_stop(cfg) }
+    }
+    ..
+}
+
+/// Check again at dispatch, after any observation, planning or confirmation wait.
+priv layer StopGuard: core.Environment needs { core.Environment, core.InterruptSvc } {
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        if core.InterruptSvc.is_stopped() { fail core.WingsuitError.new("voice turn stopped") }
+        core.Environment.perform(action, obs)?
+    }
+    ..
+}
+
 /// End time of the first executed action, on the run's own clock.
 priv fn first_action_end(run: core.RunResult) -> Option<u64> {
     for span in run.trace.spans {
@@ -314,7 +383,16 @@ needs {
             core.OverlaySvc.emit(.Note("heard: $transcript"))
             let read_at = timing.screen_ready_ms ?? 0u64
             let run = provide { PrefetchedEnvironment(move screen, read_at, cfg.prefetch_ttl_ms) } {
-                core.run_pilot(transcript, pilot, recipe, mut repeat)
+                if pilot.platform == .Sim {
+                    provide { StopGuard } { core.run_pilot(transcript, pilot, recipe, mut repeat) }
+                } else {
+                    provide { SpokenInterrupt(cfg, timing.endpoint_ms), StopGuard } {
+                        core.run_pilot(transcript, pilot, recipe, mut repeat)
+                    }
+                }
+            }
+            if core.InterruptSvc.is_stopped() {
+                return VoiceTurn { transcript, outcome: .Stopped, timing }
             }
             timing.first_action_ms = first_action_end(run)
             VoiceTurn { transcript, outcome: .Ran(run), timing }

@@ -72,6 +72,16 @@ pub struct ServeArgs {
 }
 
 @derive(std.Eq, std.Show)
+pub struct DoctorArgs {
+    /// Open the macOS permission prompts.
+    pub request: bool = false,
+    /// Print one JSON object, and exit with 1 when something needs fixing.
+    pub json: bool = false,
+    /// Save one masked picture of the screen here; empty takes none.
+    pub save_frame: str = "",
+}
+
+@derive(std.Eq, std.Show)
 pub struct McpArgs {
     pub body: BodyArgs = BodyArgs {},
     pub model: str = "",
@@ -82,7 +92,7 @@ pub enum Invocation {
     Help,
     Version,
     Demo,
-    Doctor { request: bool },
+    Doctor(DoctorArgs),
     See(SeeArgs),
     Run(RunArgs),
     Listen(ListenArgs),
@@ -317,9 +327,7 @@ priv fn parse_bench(args: [str]) -> bench.BenchOptions fails { core.WingsuitErro
     let o = scan("bench", args, valued, ["--verbose"])?
     no_operands("bench", o)?
     let suite = text_of(o, "--suite")
-    if !is_one_of(suite, ["speed", "safety", "hangar", "miniwob", "real"]) {
-        fail usage_error("--suite must be speed, safety, hangar, miniwob or real")
-    }
+    if !bench.SUITES.to_vec().contains(suite) { fail usage_error("--suite must be one of: ${std.text.join(bench.SUITES.to_vec(), ", ")}") }
     let body = body_of(o)?
     let opts = bench.BenchOptions {
         suite,
@@ -379,9 +387,9 @@ pub fn parse_args(args: [str]) -> Invocation fails { core.WingsuitError } {
             .Demo
         },
         "doctor" => {
-            let o = scan("doctor", rest, [], ["--request"])?
+            let o = scan("doctor", rest, ["--save-frame"], ["--request", "--json"])?
             no_operands("doctor", o)?
-            .Doctor { request: is_on(o, "--request") }
+            .Doctor(DoctorArgs { request: is_on(o, "--request"), json: is_on(o, "--json"), save_frame: text_of(o, "--save-frame") })
         },
         "see" => .See(parse_see(rest)?),
         "run" => .Run(parse_run(rest)?),
@@ -419,7 +427,10 @@ pub fn help_text() -> str {
     wingsuit <command>
 
       demo                     Simulated desktop: no permissions, keys or network needed
-      doctor [--request]       What is set up; --request opens the macOS permission prompts
+      doctor                   What is set up on this computer
+          --request            open the macOS permission prompts
+          --json               print {healthy, checks}; exits with 1 when something needs fixing
+          --save-frame FILE    save one picture as a JPEG, password fields blacked out; sends no input
       see                      Print what the agent perceives
           --image FILE         read a picture instead of the screen
           --som                number the controls in the saved picture
@@ -445,7 +456,8 @@ pub fn help_text() -> str {
       transcribe FILE.wav      Turn a recording into text; takes the --asr options
       body-server              Let another computer drive the browser on this one
           --port N --token TOK --cdp-port N
-      bench --suite NAME       speed, safety, hangar, miniwob or real
+      bench --suite NAME       offline: speed, safety, everyday, context-risk, languages, scroll-matrix;
+                               in a browser: hangar, miniwob, real
           --models A,B --modes A,B --tasks A,B --runs N --fixture-url URL
           --dataset-dir DIR --prices FILE --out FILE --verbose
       recipes [list|clear]     Saved tasks that replay with no model

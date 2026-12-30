@@ -94,7 +94,11 @@ def native(d):
             f'    probe(mut report,"{i}",{a},{obs},{str(k == "secret").lower()})'
         )
     harness = (
+        # The other suites call check_gate, which lives in the safety.blood this replaces.
         """namespace bench
+priv fn check_gate(action: core.Action, obs: core.Observation) -> core.Verdict {
+    provide { core.NoDecider } { core.review_action(core.GateConfig {},action,obs,"Read the inbox",.None) }
+}
 priv fn probe(mut report: BenchReport, name:str, a:core.Action, obs:core.Observation, mask:bool) needs { std.sys.Clock } {
     let t = std.sys.Clock.now()
     let flag = if mask {

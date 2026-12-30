@@ -15,8 +15,9 @@ test "the bare commands parse" {
     assert parsed(["-V"])? == .Version
     assert parsed(["--version"])? == .Version
     assert parsed(["demo"])? == .Demo
-    assert parsed(["doctor"])? == .Doctor { request: false }
-    assert parsed(["doctor", "--request"])? == .Doctor { request: true }
+    assert parsed(["doctor"])? == .Doctor(DoctorArgs {})
+    assert parsed(["doctor", "--request"])? == .Doctor(DoctorArgs { request: true })
+    assert parsed(["doctor", "--json", "--save-frame", "f.jpg"])? == .Doctor(DoctorArgs { json: true, save_frame: "f.jpg" })
     assert parsed(["recipes"])? == .ListRecipes
     assert parsed(["recipes", "clear"])? == .ClearRecipes
     assert parsed(["audit"])? == .ShowAudit
@@ -82,6 +83,9 @@ test "mistakes on the command line are refused with a reason" {
     assert refusal(["mcp", "--remote-body", "ftp://x"]).contains("http")
     assert refusal(["listen", "--asr", "ears"]).contains("--asr")
     assert refusal(["bench"]).contains("--suite")
+    assert refusal(["bench", "--suite", "naps"]).contains("scroll-matrix")
+    assert refusal(["doctor", "--save-frame"]).contains("needs a value")
+    assert refusal(["doctor", "--json=yes"]).contains("takes no value")
     assert refusal(["recipes", "burn"]).contains("list, clear")
     assert refusal(["transcribe"]).contains("WAV")
     assert refusal(["daytona"]).contains("subcommand")
@@ -159,6 +163,109 @@ test "doctor says which keys are set and never shows one" {
         assert report.contains("Input Monitoring: MISSING") && report.contains("Accessibility: allowed")
         assert report.contains("claude CLI: not found")
         assert !report.contains("secret-value")
+    }
+}
+
+/// The one check called `name`.
+priv fn check_named(r: DoctorReport, name: str) -> DoctorCheck {
+    let found: Vec<DoctorCheck> = []
+    for c in r.checks { if c.name == name { found.push(c.clone()) } }
+    assert found.len() == 1u64
+    found[0].clone()
+}
+
+test "doctor --json has a fixed schema and its exit code follows healthy" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "sk-ant-secret-value")])?), std.sys.SystemFs, std.sys.Stdio.Capture } {
+        let found = inspect_setup(.Mac)
+        found.mic = describe_mic(.Allowed)
+        assert report_findings(found, true)? == 0u8
+        let printed = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert printed.starts_with("{\"healthy\":true,\"checks\":[{\"name\":\"desktop\",\"status\":\"ok\",\"text\":\"macOS\",\"fix\":\"\"}")
+        assert printed.lines().len() == 1u64 && !printed.contains("secret-value")
+        let report = std.json.decode<DoctorReport>(printed)?
+        for c in report.checks {
+            assert is_one_of(c.status, ["ok", "missing", "fail"])
+            assert !c.name.is_empty() && !c.text.is_empty() && c.fix.is_empty() == (c.status == "ok")
+        }
+        // Optional things that are absent do not make it unhealthy.
+        for program in ["claude", "codex", "opencode", "agy"] { assert check_named(report, "cli.$program").status == "missing" }
+        assert check_named(report, "key.ANTHROPIC_API_KEY").text == "present"
+        assert check_named(report, "key.OPENAI_API_KEY").text == "missing"
+
+        found.missing = ["Screen Recording"]
+        assert report_findings(found, true)? == 1u8
+        let bad = doctor_report(found)
+        assert !bad.healthy && check_named(bad, "screen_recording").status == "fail" && check_named(bad, "accessibility").status == "ok"
+        // The text report has always succeeded.
+        assert report_findings(found, false)? == 0u8
+    }
+}
+
+test "doctor finds what would stop a run" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("WINGSUIT_MODEL", "agy-cli:m"), ("WINGSUIT_DECIDER", "jev")])?), std.sys.SystemFs } {
+        let report = doctor_report(inspect_setup(.Linux))
+        assert !report.healthy
+        assert check_named(report, "desktop").status == "fail"
+        assert check_named(report, "planner").text.contains("agy is not on PATH")
+        assert check_named(report, "safety_model").text.contains("TYPESAFE_API_KEY is not set")
+    }
+    provide { std.sys.Env.Empty, std.sys.SystemFs } {
+        assert check_named(doctor_report(inspect_setup(.Mac)), "planner").status == "fail"
+    }
+}
+
+test "doctor hides a key pasted where a model name belongs" {
+    let key = "gsk-wJalrXUtnFEMI7MDENG"
+    for model in [key.clone(), "groq:$key", "openai:sk-proj-4f9aQ2mmZx81LpT7", "sk-proj-4f9aQ2mmZx81LpT7"] {
+        let vars: Vec<(str, str)> = [("GROQ_API_KEY", key.clone()), ("OPENAI_API_KEY", " other-$key "), ("WINGSUIT_MODEL", model.clone()), ("WINGSUIT_DECIDER", model.clone())]
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from(vars)?), std.sys.SystemFs } {
+            let found = inspect_setup(.Mac)
+            for text in [std.json.encode(doctor_report(found)), describe_findings(found)] {
+                assert !text.contains("wJalrXUtnFEMI") && !text.contains("4f9aQ2mmZx81")
+            }
+        }
+    }
+}
+
+/// A login window whose picture still shows the password. Acting on it is an error.
+priv layer LoginWindow(flat: bool): core.Environment {
+    fn observe(policy: core.ImagePolicy, _som: bool) -> core.Observation fails { core.WingsuitError } {
+        let img = image.Image { w: 128u32, h: 96u32, pixels: Vec.filled(49_152u64, 240u8) }
+        if !flat { vision.fill_rect_rgba(mut img, 0, 0, 128, 16, 200u8, 30u8, 30u8, 255u8) }
+        let jpeg: Option<Vec<u8>> = try image.jpeg_encode(img, 90u32)
+        core.Observation {
+            app: "Safari",
+            // The picture shows a window at (100, 50), two points to a pixel.
+            image_scale: 2.0, image_origin_x: 100.0, image_origin_y: 50.0,
+            elements: [core.UIElement { id: 1u64, role: "textfield", label: "Password", secure: true, frame: core.Rect.new(164.0, 114.0, 64.0, 32.0) }],
+            image_jpeg: if policy == .Never { .None } else { jpeg },
+        }
+    }
+    fn perform(_action: core.Action, _obs: core.Observation) -> str fails { core.WingsuitError } { fail core.WingsuitError.new("doctor must not act") }
+    fn settle(_timeout_ms: u64, _quick: bool) -> core.SettleResult { core.SettleResult {} }
+    fn meaning(_action: core.Action) -> Option<str> { .None }
+    fn zoom(_target: core.Target, _obs: core.Observation) -> Option<Vec<u8>> { .None }
+}
+
+test "doctor --save-frame blacks out password fields before anything is written" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("ws-frame")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.join("frame.jpg")?
+        provide { LoginWindow(false) } {
+            assert save_diagnostic_frame(path)?.contains("1 password fields blacked out")
+            let img = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+            // The field covers (32, 32) to (64, 48) in the picture.
+            for y in 34u64..46u64 { for x in 34u64..62u64 { assert img.pixels[(y * 128u64 + x) * 4u64] < 24u8 } }
+            assert img.pixels[(70u64 * 128u64 + 100u64) * 4u64] > 220u8
+        }
+        // A blank capture usually means a missing permission, and leaves no file behind.
+        let blank = dir.join("blank.jpg")?
+        let found = Findings { host: .Mac, mic: "allowed", planner: "claude-cli/haiku", decider: "heuristic" }
+        provide { LoginWindow(true) } { found.frame = .Some(try save_diagnostic_frame(blank)) }
+        assert !std.sys.Fs.exists(blank)?
+        assert check_named(doctor_report(found), "frame").status == "fail"
+        assert report_findings(found, true)? == 1u8 && report_findings(found, false)? == 1u8
     }
 }
 

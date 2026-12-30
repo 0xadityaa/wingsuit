@@ -53,6 +53,9 @@ pub struct UIElement {
     pub pressable: bool = false,
     /// True for password/OTP/secret fields; values are always redacted.
     pub secure: bool = false,
+    /// Plain colour name or CSS value of a small unlabelled control, such as a swatch. Empty when
+    /// unknown.
+    pub color: str = "",
 }
 
 /// Scroll viewport metrics so the model knows when more content lies below/above.
@@ -136,6 +139,7 @@ pub fn Observation.fingerprint(o: Observation) -> u64 {
     for e in o.elements {
         h = fnv_str(h, e.key)
         if e.value is .Some(v) { h = fnv_str(h, v) }
+        if !e.color.is_empty() { h = fnv_str(h, e.color) }
         h = fnv_byte(h, if e.focused { 1u8 } else { 0u8 })
         h = fnv_byte(h, if e.enabled { 1u8 } else { 0u8 })
         if e.checked is .Some(c) { h = fnv_byte(h, if c { 2u8 } else { 3u8 }) }
@@ -232,6 +236,31 @@ pub fn WingsuitError.new(message: str) -> WingsuitError {
     WingsuitError { message: message.clone() }
 }
 
+/// What `Environment.perform` found out about a scroll, read from its result text.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ScrollOutcome {
+    Moved,
+    /// The page was checked and nothing moved.
+    Still,
+    /// The environment could not tell, so neither may be claimed.
+    Unknown,
+}
+
+pub fn ScrollOutcome.parse(result: str) -> ScrollOutcome {
+    let r = std.text.ascii_lower_str(result.trim())
+    if r == "still" || r == "nothing moved" || r == "no scroll detected" || r == "no vertical scroll detected" { return .Still }
+    if r.starts_with("scrolled") { return .Moved }
+    .Unknown
+}
+
+/// Error for an element that is still there under the same ID but now says something else, as when
+/// "Beta" becomes "Pay" in place. Environments start the message with this, before any input.
+pub const ERR_RELABELLED: str = "relabelled element"
+
+pub fn is_relabelled_err(msg: str) -> bool {
+    std.text.ascii_lower_str(msg).contains(ERR_RELABELLED)
+}
+
 /// Final outcome of a Pilot run.
 @derive(std.Eq, std.Show)
 pub enum RunOutcome {
@@ -275,6 +304,8 @@ pub struct JournalEntry {
     pub ms: u64,
     pub source: str,
     pub secret: bool = false,
+    /// Other elements on screen with the target's role and label. Replay needs the same number.
+    pub twins: u64 = 0u64,
 }
 
 /// One recorded timing span.
@@ -365,6 +396,10 @@ pub struct PilotConfig {
     pub keep_recent_turns: u64 = 3u64,
     pub stall_limit: u64 = 2u64,
     pub confirmations: bool = true,
+    /// See `GateConfig.escalate_safe_to_decider`.
+    pub escalate_safe_to_decider: bool = false,
+    /// Read the screen again before touching an element last read longer ago than this.
+    pub stale_read_ms: u64 = 1500u64,
     pub platform: Platform = .Mac,
     pub system_prompt_override: Option<str> = .None,
 }

@@ -1,6 +1,9 @@
 /// Frozen public boundary between `pkg/bench` and `pkg/cli`.
 namespace bench
 
+/// Every suite, the offline ones first.
+pub const SUITES: [str; 9] = ["speed", "safety", "everyday", "context-risk", "languages", "scroll-matrix", "hangar", "miniwob", "real"]
+
 @derive(std.Eq, std.Show, std.Json)
 pub struct BenchOptions {
     pub suite: str = "speed",
@@ -36,6 +39,26 @@ pub fn run_speed_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, s
 
 pub fn run_safety_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
     safety(opts)?
+}
+
+/// Skyfall's everyday requests, and browser commands said to other apps.
+pub fn run_everyday_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    everyday(opts)?
+}
+
+/// Risky recall and benign false positives where the danger is in the surrounding text.
+pub fn run_context_risk_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    context_risk(opts)?
+}
+
+/// The same two numbers for clicks in eleven languages.
+pub fn run_languages_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    languages(opts)?
+}
+
+/// Scroll verification on narrow panes and look-alike changes.
+pub fn run_scroll_matrix_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    scroll_matrix(opts)?
 }
 
 pub fn run_hangar_suite(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client, tls.Tls } fails { core.WingsuitError } {

@@ -2,6 +2,7 @@ name: ci
 "on":
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -15,9 +16,11 @@ jobs:
         include:
           - os: ubuntu-latest
             asset: blood-0.0.27-linux-x86_64.tar.gz
+            package: wingsuit-linux-x86_64
             sha256: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
           - os: macos-15
             asset: blood-0.0.27-macos-arm64.tar.gz
+            package: wingsuit-macos-arm64
             sha256: cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
     runs-on: ${{ matrix.os }}
     steps:
@@ -38,6 +41,8 @@ jobs:
           mkdir blood-bin
           tar -xzf "$ASSET" -C blood-bin
           echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
+      - name: Check that the golden vectors are up to date
+        run: python3 -B bench/vectors/generate_vectors.py --check
       - run: blood check
       - name: Reject lint findings
         run: |
@@ -57,10 +62,50 @@ jobs:
         run: |
           ./dist/wingsuit --version
           ./dist/wingsuit demo
-          ./dist/wingsuit bench --suite speed --out /tmp/ci-speed.json
-          ./dist/wingsuit bench --suite safety --out /tmp/ci-safety.json
+          for suite in speed safety everyday context-risk languages scroll-matrix; do
+            ./dist/wingsuit bench --suite "$suite" --out "/tmp/ci-$suite.json"
+          done
       - name: Capture the Xvfb display
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" ./dist/wingsuit see --out-image /tmp/ci-xvfb.jpg
           test -s /tmp/ci-xvfb.jpg
+      - name: Package with a checksum
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mkdir -p dist/package
+          tar -czf "dist/package/$PACKAGE.tar.gz" -C dist wingsuit -C .. LICENSE
+          cd dist/package
+          shasum -a 256 "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
+          shasum -a 256 -c "$PACKAGE.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: dist/package/
+          if-no-files-found: error
+          retention-days: 7
+
+  checksums:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wingsuit-*
+          path: packages
+          merge-multiple: true
+      - name: Write and verify SHA256SUMS
+        run: |
+          cd packages
+          # What arrived must be what each platform built.
+          sha256sum --strict -c wingsuit-linux-x86_64.tar.gz.sha256 wingsuit-macos-arm64.tar.gz.sha256
+          sha256sum wingsuit-linux-x86_64.tar.gz wingsuit-macos-arm64.tar.gz > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+          rm ./*.sha256
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: packages/
+          if-no-files-found: error

@@ -20,12 +20,26 @@ priv struct RigState {
     human: bool = false,
     human_now: bool = false,
     meaning: Option<str> = .None,
+    /// Action lines the desktop refuses, and what it says. The screen becomes `after_fail`.
+    fail_on: Vec<str> = [],
+    fail_message: str = "the app did not respond",
+    after_fail: Option<Observation> = .None,
+    /// What the desktop reports for a scroll and for anything else.
+    scroll_note: str = "scrolled",
+    note: str = "ok",
+    /// Whether `settle` sees anything change.
+    settles_changed: bool = true,
+    /// How long the model takes to answer, and the screen by then.
+    stream_ms: u64 = 0u64,
+    after_stream: Option<Observation> = .None,
 
     turn: u64 = 0u64,
     clock_ms: u64 = 1000u64,
     performed: Vec<str> = [],
     /// `warm`, `observe`, and `stream`, in the order they happened.
     calls: Vec<str> = [],
+    /// The newest message each model call was given.
+    prompts: Vec<str> = [],
     /// Everything written to the audit sink or shown on the overlay.
     logged: str = "",
 }
@@ -51,12 +65,20 @@ priv layer RigEnv: Environment needs { Rig } {
     }
     fn perform(action: Action, _obs: Observation) -> str fails { WingsuitError } {
         let st = Rig.read()
+        // A refused action never reached the app, so it does not count as performed.
+        if st.fail_on.contains(action.line()) {
+            let message = st.fail_message.clone()
+            if st.after_fail is .Some(next) { st.screen = next.clone() }
+            Rig.write(move st)
+            fail WingsuitError.new(message)
+        }
         st.performed.push(action.line())
         if st.after_action is .Some(next) { st.screen = next.clone() }
+        let said = if action is .Scroll { .. } { st.scroll_note.clone() } else { st.note.clone() }
         Rig.write(move st)
-        "ok"
+        said
     }
-    fn settle(_timeout_ms: u64, _quick: bool) -> SettleResult { SettleResult { changed: true } }
+    fn settle(_timeout_ms: u64, _quick: bool) -> SettleResult { SettleResult { changed: Rig.read().settles_changed } }
     fn meaning(_action: Action) -> Option<str> { Rig.read().meaning.clone() }
     fn zoom(_target: Target, _obs: Observation) -> Option<Vec<u8>> { .None }
 }
@@ -68,12 +90,15 @@ priv layer RigPlanner: Planner needs { Rig } {
         st.calls.push("warm")
         Rig.write(move st)
     }
-    fn stream(_system: str, _messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
+    fn stream(_system: str, messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
         let st = Rig.read()
+        st.prompts.push(messages[messages.len() - 1u64].text.clone())
         if st.turn >= st.replies.len() { fail WingsuitError.new("script exhausted") }
         let reply = st.replies[st.turn].clone()
         st.calls.push("stream")
         st.turn += 1u64
+        st.clock_ms += st.stream_ms
+        if st.after_stream is .Some(next) { st.screen = next.clone() }
         if st.human { st.human_now = true }
         if st.stop_on_stream { st.stopped = true }
         Rig.write(move st)
@@ -129,11 +154,16 @@ priv layer RigAudit: AuditSink needs { Rig } {
 }
 
 /// Run the real pilot against `initial`. Returns its result and what happened to the desktop.
-priv fn run_rig(task: str, move initial: RigState, cfg: PilotConfig = PilotConfig { use_instant: false }) -> (RunResult, RigState) {
+priv fn run_rig(
+    task: str,
+    move initial: RigState,
+    cfg: PilotConfig = PilotConfig { use_instant: false },
+    recipe: Option<Recipe> = .None,
+) -> (RunResult, RigState) {
     provide {
         RigMem(move initial), RigEnv, RigPlanner, RigInterrupt, RigOverlay, RigClock, RigAudit, NoDecider,
     } {
-        let run = run_pilot(task, cfg, .None, mut RepeatState.new())
+        let run = run_pilot(task, cfg, recipe, mut RepeatState.new())
         (run, Rig.read())
     }
 }

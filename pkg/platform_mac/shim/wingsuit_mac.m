@@ -1354,6 +1354,10 @@ static CGRect g_focus; // guarded by the WSScreen class lock
 @implementation WSScreen {
     CVPixelBufferRef _latest;
     NSMutableData *_samples;
+    NSMutableData *_runs;
+    NSData *_busyAtAction;
+    CGRect _sampleFocus;
+    CFTimeInterval _lastSample;
     int32_t _changes;
 }
 
@@ -1369,20 +1373,45 @@ static CGRect g_focus; // guarded by the WSScreen class lock
     @synchronized(WSScreen.class) { focus = g_focus; }
     NSMutableData *samples = [self sampleBuffer:buffer focus:focus];
     @synchronized(self) {
-        // macOS marks the whole display dirty when any window changes, so compare pixels on a
-        // sparse grid. A blinking caret or a clock tick stays under the threshold.
-        NSUInteger total = samples.length / 4, differing = total;
-        if (_samples.length == samples.length) {
-            const uint32_t *a = _samples.bytes, *b = samples.bytes;
-            differing = 0;
-            for (NSUInteger i = 0; i < total; i++) differing += a[i] != b[i];
-        }
-        _samples = samples;
-        if (differing >= MAX(4.0, total * 0.0004)) _changes++;
+        [self compareSamples:samples focus:focus time:NSProcessInfo.processInfo.systemUptime];
         CVPixelBufferRetain(buffer);
         if (_latest) CVPixelBufferRelease(_latest);
         _latest = buffer;
     }
+}
+
+// Called under the stream lock or with an isolated synthetic test stream.
+- (void)compareSamples:(NSMutableData *)samples focus:(CGRect)focus time:(CFTimeInterval)now {
+    // macOS marks the whole display dirty when any window changes, so compare pixels on a
+    // sparse grid. A blinking caret or a clock tick stays under the threshold.
+    NSUInteger total = samples.length / 4, differing = total;
+    // Track runs of nearby dirty samples. Only suppress persistent local
+    // animation, never a broad repaint, a new focus, or a change after idle.
+    if (_samples.length != samples.length || !CGRectEqualToRect(focus, _sampleFocus) ||
+        now - _lastSample > 0.25) {
+        _busyAtAction = nil;
+        _runs = [NSMutableData dataWithLength:(total + 15) / 16];
+    }
+    if (_samples.length == samples.length && CGRectEqualToRect(focus, _sampleFocus)) {
+        const uint32_t *a = _samples.bytes, *b = samples.bytes;
+        differing = 0;
+        uint8_t *runs = _runs.mutableBytes;
+        const uint8_t *mask = _busyAtAction.bytes;
+        NSUInteger busy = 0;
+        for (NSUInteger i = 0; i < total; i += 16) {
+            NSUInteger dirty = 0;
+            for (NSUInteger j = i; j < MIN(i + 16, total); j++) dirty += a[j] != b[j];
+            uint8_t *run = &runs[i / 16];
+            if (mask && mask[i / 16] >= 2) busy += dirty;
+            *run = dirty ? MIN(2, *run + 1) : 0;
+            differing += dirty;
+        }
+        if (busy <= total / 8) differing -= busy;
+    }
+    _lastSample = now;
+    _sampleFocus = focus;
+    _samples = samples;
+    if (differing >= MAX(4.0, total * 0.0004)) _changes++;
 }
 
 - (NSMutableData *)sampleBuffer:(CVPixelBufferRef)buffer focus:(CGRect)focus {
@@ -1405,6 +1434,15 @@ static CGRect g_focus; // guarded by the WSScreen class lock
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error { @synchronized(self) { self.stream = nil; } }
+
+// Freeze the pre-action mask. An animation started by this action must
+// still hold settle open, even if it runs for several consecutive frames.
+- (int32_t)mark {
+    @synchronized(self) {
+        _busyAtAction = [_runs copy];
+        return _changes;
+    }
+}
 
 - (int32_t)changes { @synchronized(self) { return _changes; } }
 
@@ -1510,6 +1548,7 @@ void ws_mac_screen_stop(void) {
 
 double ws_mac_screen_scale(void) { @autoreleasepool { return ws_screen().scale; } }
 
+int32_t ws_mac_screen_mark(void) { @autoreleasepool { return [ws_screen() mark]; } }
 int32_t ws_mac_screen_change_count(void) { @autoreleasepool { return ws_screen().changes; } }
 
 void ws_mac_screen_focus(double x, double y, double w, double h) {
@@ -2161,6 +2200,22 @@ static int32_t ws_selftest_ring(void) {
     return failed;
 }
 
+static int32_t ws_selftest_busy_screen(void) {
+    WSScreen *screen = [WSScreen new];
+    NSMutableData *samples = [NSMutableData dataWithLength:256 * sizeof(uint32_t)];
+    for (int i = 0; i < 3; i++) {
+        memset(samples.mutableBytes, i, 16 * sizeof(uint32_t));
+        [screen compareSamples:[samples mutableCopy] focus:CGRectZero time:1.0 + i * 0.04];
+    }
+    int32_t mark = [screen mark];
+    memset(samples.mutableBytes, 3, 16 * sizeof(uint32_t));
+    [screen compareSamples:[samples mutableCopy] focus:CGRectZero time:1.12];
+    if (screen.changes != mark) return __LINE__;
+    memset(samples.mutableBytes, 4, 32 * sizeof(uint32_t));
+    [screen compareSamples:samples focus:CGRectZero time:1.16];
+    return screen.changes == mark + 1 ? 0 : __LINE__;
+}
+
 int32_t ws_mac_selftest(void) {
     @autoreleasepool {
         if (ws_mac_watchdog_is_listening()) return WS_ERR_FAILED; // would mix with real events
@@ -2177,6 +2232,7 @@ int32_t ws_mac_selftest(void) {
         if (!failed) failed = ws_selftest_owner();
         if (!failed) failed = ws_selftest_text();
         if (!failed) failed = ws_selftest_ring();
+        if (!failed) failed = ws_selftest_busy_screen();
         return failed;
     }
 }

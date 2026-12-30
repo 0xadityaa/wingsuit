@@ -57,6 +57,7 @@ test "stopfile fails closed for symlinks directories and invalid paths" {
 
 priv layer FakeX11(app: str): X11Backend {
     let signal: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(true)
+    fn pointer() -> Option<(f64,f64)> { .Some((10.0,12.0)) }
     fn active() -> ActiveWindow fails { core.WingsuitError } {
         ActiveWindow { wm_class: app.clone(), title: "Test" }
     }
@@ -74,7 +75,7 @@ priv layer FakeX11(app: str): X11Backend {
         x == 10.0 && y == 12.0 && x1 == 64.0 && y1 == 64.0
     }
     fn scroll(x: f64, y: f64, has_point: bool, dx: i32, dy: i32) -> bool {
-        has_point && x == 10.0 && y == 12.0 && dx == 0i32 && dy == -3i32
+        has_point && x == 10.0 && y == 12.0 && ((dx == 0i32 && dy == -3i32) || (dx == 3i32 && dy == 0i32))
     }
     fn type_text(text: str) -> bool { text == "hi" }
     fn key_combo(combo: str) -> bool { combo == "ctrl+a" }
@@ -106,7 +107,8 @@ priv fn exercise() needs { core.Environment } fails { core.WingsuitError } {
     assert core.Environment.perform(.Drag { from: p, to: e }, obs)? == "ok"
     assert core.Environment.perform(.Type("hi"), obs)? == "ok"
     assert core.Environment.perform(.Key("Control+A"), obs)? == "ok"
-    assert core.Environment.perform(.Scroll { target: .Some(p), dir: .Up, amount: 3u64 }, obs)? == "no vertical scroll detected"
+    assert core.Environment.perform(.Scroll { target: .Some(p), dir: .Up, amount: 3u64 }, obs)? == "still"
+    assert core.Environment.perform(.Scroll { target: .Some(p), dir: .Right, amount: 3u64 }, obs)? == "scroll unknown"
     assert core.Environment.zoom(p, obs) is .Some(_)
     assert core.Environment.observe(.Never, false)?.image_jpeg is .None
     assert core.Environment.observe(.Auto, true)?.image_jpeg is .Some(_)

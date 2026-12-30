@@ -1,0 +1,304 @@
+/// Spoken self-correction: "open Safari, actually open Notes" is a request for Notes.
+///
+/// People take words back in the middle of a sentence. The instant grammar reads a request from its
+/// start, so without this it would act on the part that was taken back. Modelled on Skyfall's
+/// `Corrections.swift` (MIT).
+///
+/// The words that announce a correction are ordinary words too ("windows with no tabs"). They count
+/// only after a pause, right before a new command, or between two opposites ("scroll up no down"),
+/// and never inside text to be typed or sent.
+namespace core
+
+priv struct SpokenWord {
+    /// Lowercased, without the punctuation around it.
+    core: str,
+    /// The speaker paused after it: it ends in punctuation.
+    pauses: bool = false,
+    start: u64,
+    end: u64,
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128u8
+}
+
+priv fn spoken_words(text: str) -> Vec<SpokenWord> {
+    let out: Vec<SpokenWord> = []
+    let i = 0u64
+    while i < text.len() {
+        if text.byte(i) <= ' ' { i += 1u64; continue }
+        let start = i
+        while i < text.len() && text.byte(i) > ' ' { i += 1u64 }
+        let (lo, hi) = (start, i)
+        while lo < hi && !is_word_byte(text.byte(lo)) { lo += 1u64 }
+        while hi > lo && !is_word_byte(text.byte(hi - 1u64)) { hi -= 1u64 }
+        if lo == hi {
+            // A dash standing alone is a pause.
+            if !out.is_empty() { out[out.len() - 1u64].pauses = true }
+            continue
+        }
+        let last = text.byte(i - 1u64)
+        out.push(SpokenWord {
+            core: std.text.ascii_lower_str(text[lo..hi].clone()),
+            pauses: last == ',' || last == '.' || last == ';' || last == ':' || last == '!' || last == '?' || last == '-',
+            start, end: i,
+        })
+    }
+    out
+}
+
+/// Longest first. `true`: nobody says it in a command for another reason.
+priv fn correction_markers() -> Vec<(str, bool)> {
+    [
+        ("no i meant", true), ("no i mean", true), ("no wait", true), ("wait no", true), ("no actually", true),
+        ("actually no", true), ("no sorry", true), ("sorry no", true),
+        ("scratch that", false), ("i meant", false), ("i mean", false), ("actually", false), ("sorry", false),
+        ("wait", false), ("no", false),
+    ]
+}
+
+priv fn is_command_verb(w: str) -> bool {
+    let verbs: Vec<str> = [
+        "show", "go", "open", "select", "pick", "choose", "click", "tap", "focus", "switch", "view", "bring", "reveal",
+        "send", "empty", "delete", "remove", "quit", "close", "exit", "buy", "pay", "purchase", "submit", "share", "move",
+        "rename", "archive", "unarchive", "forward", "reply", "compose", "clear", "reset", "erase", "mark", "duplicate",
+        "export", "import", "attach", "print", "order", "checkout", "transfer", "publish", "post", "turn", "play", "accept",
+        "back", "reload", "undo", "redo", "zoom", "scroll", "press", "find",
+        "type", "write", "enter", "search", "launch", "start", "hit", "push", "pull", "copy", "paste", "cut", "save",
+        "mute", "unmute", "pause", "hide", "minimize", "maximize", "create", "make", "add", "set", "download",
+        "install", "look", "read", "check", "enable", "disable", "double-click", "right-click",
+    ]
+    verbs.contains(w)
+}
+
+/// Verbs whose object is a control: "click Next, no, Back" is a click on Back.
+priv fn is_pointing_verb(w: str) -> bool {
+    let verbs: Vec<str> = ["click", "tap", "press", "hit", "push", "select", "choose", "pick", "double-click", "right-click"]
+    verbs.contains(w)
+}
+
+/// What belongs to a verb and is kept with it: "switch to Mail, no, Notes".
+priv fn is_particle_of(verb: str, w: str) -> bool {
+    match verb {
+        "switch" | "go" => w == "to",
+        "click" | "tap" => w == "on",
+        "turn" => w == "on" || w == "off",
+        "open" | "bring" | "pull" => w == "up",
+        "show" => w == "me",
+        "search" => w == "for",
+        "look" => w == "for" || w == "at",
+        _ => false,
+    }
+}
+
+/// Two words of one kind, so the second can only replace the first.
+priv fn same_choice(a: str, b: str) -> bool {
+    let groups: Vec<Vec<str>> = [["up", "down", "left", "right"], ["on", "off"], ["in", "out"], ["next", "previous"]]
+    for g in groups {
+        if g.contains(a) && g.contains(b) { return true }
+    }
+    false
+}
+
+priv fn marker_at(words: [SpokenWord], index: u64) -> Option<(u64, bool)> {
+    for marker in correction_markers() {
+        let (phrase, clear) = marker
+        let parts = phrase.split(" ")
+        if index + parts.len() > words.len() { continue }
+        let same = for i in 0..parts.len() {
+            if words[index + i].core != parts[i] { break false }
+        } else { true }
+        if same { return .Some((parts.len(), clear)) }
+    }
+    .None
+}
+
+/// Where text that must stay as spoken begins; `words.len()` when nowhere.
+priv fn literal_start(words: [SpokenWord]) -> u64 {
+    let openers: Vec<str> = ["saying", "says", "called", "named", "titled"]
+    let verbs: Vec<str> = ["type", "write", "enter", "dictate", "say", "reply", "tell", "message", "text", "remind"]
+    let fillers: Vec<str> = ["can", "could", "would", "okay", "ok", "so"]
+    let joints: Vec<str> = ["and", "then", "please", "you"]
+    let opens_step = true
+    for i in 0..words.len() {
+        let w = words[i]
+        if openers.contains(w.core) { return i }
+        if opens_step && verbs.contains(w.core) && !w.pauses { return i }
+        opens_step = w.pauses || joints.contains(w.core) || (opens_step && fillers.contains(w.core))
+    }
+    words.len()
+}
+
+priv fn in_quotes(text: str, at: u64) -> bool {
+    let open = false
+    for i in 0..at {
+        if text.byte(i) == '"' { open = !open }
+    }
+    open
+}
+
+/// The first place where the speaker takes something back, as `(start, end)` of the marker.
+priv fn first_correction(words: [SpokenWord], text: str) -> Option<(u64, u64)> {
+    let literal = literal_start(words)
+    let questions: Vec<str> = [
+        "what", "what's", "how", "why", "who", "when", "where", "which", "is", "are", "was", "does", "do", "did",
+        "explain", "describe", "summarize",
+    ]
+    // "windows with no tabs", "say no".
+    let before_plain_no: Vec<str> = [
+        "with", "is", "are", "was", "has", "have", "had", "there's", "there", "say", "says", "said", "or", "of", "the",
+        "in", "on", "to", "from", "for", "that",
+    ]
+    for i in 1..words.len() {
+        if i > literal { break }
+        let .Some((length, clear)) = marker_at(words, i) else { continue }
+        let end = i + length
+        let paused = words[i - 1u64].pauses
+        let command = end < words.len() && is_command_verb(words[end].core)
+        let swap = end + 1u64 == words.len() && same_choice(words[i - 1u64].core, words[end].core)
+        if words[i].core == "no" && !clear && !paused && !swap && before_plain_no.contains(words[i - 1u64].core) { continue }
+        // Without a pause a new command has to follow, and be more than a word.
+        if !(clear || paused || swap || (command && end + 1u64 < words.len())) { continue }
+        // "Click No": nothing was asked for yet that could be taken back.
+        if i == 1u64 && !(paused && command) && (is_pointing_verb(words[0].core) || words[0].core == "open") { continue }
+        if questions.contains(words[0].core) && !(paused && command) { continue }
+        if in_quotes(text, words[i].start) { continue }
+        return .Some((i, end))
+    }
+    .None
+}
+
+/// Skips "no", "oh", "wait", and "make that" before what is really wanted.
+priv fn skip_markers(words: [SpokenWord], start: u64) -> u64 {
+    let i = start
+    loop {
+        if i >= words.len() { break }
+        if marker_at(words, i) is .Some((length, clear)) {
+            if clear || words[i + length - 1u64].pauses { i += length; continue }
+        }
+        let w = words[i].core
+        if (w == "oh" || w == "um" || w == "uh") && i + 1u64 < words.len() { i += 1u64; continue }
+        if w == "make" && i + 2u64 < words.len() && (words[i + 1u64].core == "that" || words[i + 1u64].core == "it") { i += 2u64; continue }
+        break
+    }
+    i
+}
+
+priv fn without_pause(s: str) -> str {
+    let out = s.trim()
+    loop {
+        if out.is_empty() { break out }
+        let last = out.byte(out.len() - 1u64)
+        if last == ',' || last == '.' || last == ';' || last == ':' || last == '!' || last == '?' || last == '-' {
+            out = out[0..out.len() - 1u64].trim()
+            continue
+        }
+        break out
+    }
+}
+
+/// The words `lo..hi` as they were said.
+priv fn spoken_part(text: str, words: [SpokenWord], lo: u64, hi: u64) -> str {
+    if lo >= hi { return "" }
+    text[words[lo].start..words[hi - 1u64].end].clone()
+}
+
+priv fn apply_first_correction(text: str) -> Option<str> {
+    let words = spoken_words(text)
+    let .Some((from, to)) = first_correction(words, text) else { return .None }
+    let start = skip_markers(words, to)
+    if start >= words.len() { return .None }
+    let end = words.len()
+    if words[end - 1u64].core == "instead" && end - 1u64 > start { end -= 1u64 }
+    let replacement = spoken_part(text, words, start, end)
+    let wanted = ""
+    for i in start..end {
+        if !wanted.is_empty() { wanted.push(" ") }
+        wanted.push(words[i].core)
+    }
+    let called_off: Vec<str> = [
+        "stop", "cancel", "never mind", "nevermind", "forget it", "forget that", "don't", "nothing", "stop it", "cancel that",
+    ]
+    if called_off.contains(wanted) { return .Some(replacement) }
+
+    // The step that is taken back is the last one before the correction.
+    let step = 0u64
+    let i = from - 1u64
+    while i > 0u64 {
+        let prev = words[i - 1u64]
+        if is_command_verb(words[i].core) && (prev.pauses || prev.core == "and" || prev.core == "then") { step = i; break }
+        i -= 1u64
+    }
+    let earlier = spoken_part(text, words, 0u64, step)
+    if !earlier.is_empty() { earlier.push(" ") }
+
+    // "Turn Wi-Fi on, no, off." "Scroll up no down."
+    if end - start == 1u64 {
+        let at = from
+        while at > step {
+            at -= 1u64
+            if !same_choice(words[at].core, words[start].core) { continue }
+            let parts: Vec<str> = []
+            for p in [spoken_part(text, words, step, at), words[start].core.clone(), spoken_part(text, words, at + 1u64, from)] {
+                if !p.is_empty() { parts.push(p.clone()) }
+            }
+            return .Some("$earlier${without_pause(std.text.join(parts, " "))}")
+        }
+    }
+    let verb: Option<u64> = .None
+    for v in step..from {
+        if v >= step + 4u64 { break }
+        if is_command_verb(words[v].core) { verb = .Some(v); break }
+    }
+    let .Some(v) = verb else { return .Some("$earlier$replacement") }
+    if is_command_verb(words[start].core) && (end - start > 1u64 || !is_pointing_verb(words[v].core)) {
+        return .Some("$earlier$replacement")
+    }
+    let kept = v + 1u64
+    if kept < from && is_particle_of(words[v].core, words[kept].core) && words[kept].core != words[start].core { kept += 1u64 }
+    .Some("$earlier${without_pause(spoken_part(text, words, step, kept))} $replacement")
+}
+
+/// What follows an opening "actually, …" or "sorry, …".
+priv fn after_opening_correction(text: str) -> Option<str> {
+    let words = spoken_words(text)
+    let .Some((length, clear)) = marker_at(words, 0u64) else { return .None }
+    let first = words[0].core
+    if first == "no" || first == "wait" || length >= words.len() { return .None }
+    if !(clear || words[length - 1u64].pauses || first == "actually" || is_command_verb(words[length].core)) { return .None }
+    let start = skip_markers(words, length)
+    if start >= words.len() { return .None }
+    .Some(spoken_part(text, words, start, words.len()))
+}
+
+/// The request without what the speaker took back; the same text when nothing was.
+pub fn without_corrected_part(text: str) -> str {
+    let current = text.replace("\u{2019}", "'").replace("\u{201c}", "\"").replace("\u{201d}", "\"")
+        .replace("\u{2026}", ",").replace("\u{2014}", " - ").replace("\u{2013}", " - ")
+    let changed = false
+    if after_opening_correction(current) is .Some(rest) { current = rest; changed = true }
+    // "Open Mail, no, Notes, actually Calendar."
+    for _ in 0..4u64 {
+        let .Some(next) = apply_first_correction(current) else { break }
+        current = next
+        changed = true
+    }
+    if changed { current } else { text.clone() }
+}
+
+/// Fix a mishearing that leaves only one sensible command. The whole request must be that command,
+/// so ordinary text is never rewritten.
+priv fn fix_mishearing(lower: str) -> Option<str> {
+    let fixed: str = match lower {
+        "undue" | "undoo" | "un do" => "undo",
+        "undue that" | "un do that" => "undo that",
+        "undue it" | "un do it" => "undo it",
+        "scroll town" | "scroll dawn" | "scrawl down" | "scrole down" => "scroll down",
+        "scrawl up" | "scrole up" => "scroll up",
+        "re load" | "reload paige" => "reload",
+        "next tap" => "next tab",
+        "previous tap" => "previous tab",
+        _ => return .None,
+    }
+    .Some(fixed)
+}

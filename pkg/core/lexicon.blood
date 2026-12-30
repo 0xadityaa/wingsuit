@@ -1,0 +1,649 @@
+/// Words the safety gate looks for, in 12 languages, and how they are matched.
+///
+/// Every table is a constant, so asking about a label allocates nothing but the label's own folded
+/// text. Entries stand between bars, phrases with single spaces.
+///
+/// Latin and CJK entries are written the way `fold_text` leaves them: lowercase, no accents, spaces
+/// for punctuation. Cyrillic entries are ordinary lowercase Russian, matched against `cyrillic_fold`,
+/// because `fold_text` turns Russian letters into the Latin ones they imitate.
+namespace core
+
+/// One list of words, split by how its script is matched. Text in plain ASCII only ever meets `latin`.
+priv struct Words {
+    latin: str,
+    russian: str = "",
+    /// Scripts written without spaces, matched anywhere.
+    cjk: str = "",
+}
+
+/// Actions that send, spend, destroy, publish, or let somebody in. A match asks unless a decider clears it.
+/// German "leeren" and Dutch "legen" and "wissen" have harmless meanings too, so only what is emptied counts.
+priv const RISKY: Words = Words {
+    latin: r#"|send|delete|remove|erase|trash|empty|pay|buy|purchase|order|checkout|check out|submit|post|publish|tweet|transfer|
+|sign out|log out|uninstall|format|reset|unsubscribe|subscribe|merge|deploy|discard|overwrite|authorize|authorise|
+|confirm payment|place order|force push|push|place bid|invite|announce|release|create link|don t save|without saving|
+|cancel subscription|cancel my subscription|cancel membership|cancel my membership|cancel plan|cancel account|
+|close account|close my account|deactivate account|replace file|replace existing|enviar|eliminar|borrar|pagar|comprar|
+|publicar|quitar|vaciar|descartar|desinstalar|suscribirse|suscribirme|cancelar suscripcion|cancelar la suscripcion|
+|anular suscripcion|darse de baja|realizar pedido|tramitar pedido|hacer pedido|confirmar pedido|finalizar compra|
+|confirmar compra|transferir|sobrescribir|cerrar sesion|eliminar cuenta|no guardar|invitar|autorizar|envoyer|supprimer|
+|effacer|payer|acheter|publier|vider|retirer|desinstaller|abonner|desabonner|resilier|annuler l abonnement|
+|passer la commande|passer commande|commander maintenant|valider la commande|confirmer la commande|abandonner|
+|transferer|ecraser|se deconnecter|supprimer le compte|ne pas enregistrer|inviter|autoriser|remplacer le fichier|
+|senden|absenden|abschicken|loschen|entfernen|bezahlen|kaufen|bestellen|uberweisen|veroffentlichen|papierkorb leeren|
+|verlauf leeren|warenkorb leeren|alles leeren|verwerfen|deinstallieren|abonnieren|abbestellen|kundigen|
+|abonnement beenden|abo beenden|uberschreiben|abmelden|nicht speichern|nicht sichern|einladen|autorisieren|
+|datei ersetzen|konto schliessen|invia|inviare|elimina|eliminare|cancella|cancellare|svuota|svuotare|rimuovi|rimuovere|
+|scarta|scartare|acquista|acquistare|compra|paga|pagare|ordina ora|conferma ordine|effettua ordine|pubblica|pubblicare|
+|disinstalla|iscriviti|abbonati|disdici|annulla abbonamento|annulla iscrizione|trasferisci|sovrascrivi|disconnetti|
+|non salvare|invita|autorizza|apagar|excluir|remover|esvaziar|inscrever se|assinar|cancelar assinatura|
+|cancelar a assinatura|cancelar inscricao|finalizar pedido|fazer pedido|terminar sessao|nao salvar|nao guardar|
+|convidar|substituir arquivo|usun|wyslij|przeslij|zaplac|kup|kupuje|kup teraz|zamow|zamawiam|zloz zamowienie|oproznij|
+|opublikuj|odinstaluj|odrzuc zmiany|subskrybuj|anuluj subskrypcje|zrezygnuj|przelej|nadpisz|wyloguj|nie zapisuj|zapros|
+|autoryzuj|wyczysc historie|wyczysc dane|verwijder|verwijderen|verstuur|versturen|verzend|verzenden|stuur|betaal|
+|betalen|koop|kopen|bestelling plaatsen|afrekenen|leegmaken|prullenmand legen|prullenbak legen|weggooien|gooi weg|
+|gooi alles weg|alles wissen|geschiedenis wissen|gegevens wissen|deinstalleren|abonneren|abonnement opzeggen|
+|abonnement annuleren|opzeggen|publiceren|publiceer|overschrijven|overmaken|afmelden|uitloggen|niet opslaan|
+|niet bewaren|uitnodigen|autoriseren|purge|make public|anyone with the link|public link|share link|share screen|
+|share your screen|start screen sharing|start recording|record meeting|record this meeting|open anyway|install anyway|
+|leave organization|leave organisation|leave team|leave workspace|leave the organization|leave the organisation|
+|leave the team|leave the workspace|leave this organization|leave this organisation|leave this team|
+|leave this workspace|clear recently removed|clear recently deleted|open port|allow ssh|"#,
+    russian: r#"|удалить|удалите|стереть|очистить корзину|очистить историю|очистить все|отправить|послать|оплатить|заплатить|купить|
+|заказать|оформить заказ|подтвердить заказ|подтвердить оплату|опубликовать|подписаться|отписаться|отменить подписку|
+|перевести деньги|перезаписать|заменить файл|отменить изменения|не сохранять|выйти|пригласить|авторизовать|
+|форматировать|"#,
+    cjk: r#"|发送|傳送|送出|删除|刪除|移除|清空|抹掉|卸载|解除安裝|付款|支付|购买|購買|下单|下單|订购|訂購|提交|发布|發布|發佈|发表|發表|转账|轉帳|轉賬|汇款|匯款|退订|退訂|取消订阅|取消訂閱|立即订阅|立即訂閱|
+|确认订阅|確認訂閱|注销|註銷|覆盖|覆蓋|格式化|放弃更改|捨棄變更|不保存|不儲存|邀请|邀請|强制推送|授权|授權|退出登录|登出|送信|削除|購入|支払う|お支払い|支払いを確定|注文を確定|注文する|を消去|消去する|
+|空にする|投稿|公開する|アンインストール|解約|登録を解除|サブスクリプションをキャンセル|定期購読をキャンセル|購読する|破棄|初期化|退会|送金|振り込|上書き|招待|フォーマット|ログアウト|保存しない|予約を確定|承認する|
+|전송|보내기|삭제|결제|구매|주문하기|송금|이체|게시|제출|비우기|지우기|탈퇴|해지|구독 취소|구독하기|초기화|포맷|로그아웃|덮어쓰기|초대|발행|저장 안 함|저장하지 않|승인|"#,
+}
+
+/// Money, permanent loss, and signing in: these ask even with confirmations off.
+priv const ALWAYS_ASK: Words = Words {
+    latin: r#"|pay|buy|purchase|checkout|check out|place order|transfer|sign in|log in|delete permanently|erase|empty trash|format|
+|authorize|authorise|sign document|confirm payment|place bid|force push|pagar|comprar|finalizar compra|realizar pedido|
+|tramitar pedido|vaciar papelera|vaciar la papelera|payer|acheter|supprimer|passer la commande|vider la corbeille|
+|bezahlen|kaufen|zahlungspflichtig bestellen|uberweisen|papierkorb leeren|paga|pagare|acquista|svuota cestino|
+|finalizar pedido|esvaziar lixeira|usun|zaplac|kup|kupuje|przelej|oproznij kosz|betalen|betaal|afrekenen|koop|kopen|
+|prullenmand legen|prullenbak legen|"#,
+    russian: r#"|оплатить|заплатить|купить|перевести деньги|очистить корзину|"#,
+    cjk: r#"|付款|支付|购买|購買|转账|轉帳|汇款|匯款|削除|購入|支払う|送金|ゴミ箱を空にする|결제|구매|송금|"#,
+}
+
+priv const LOCKOUT: Words = Words {
+    latin: r#"|shut down|shutdown|restart|reboot|log out|logout|lock screen|force quit|sleep computer|power off|"#,
+}
+
+priv const PERMISSION_DIALOG: Words = Words {
+    latin: r#"|allow access|grant permission|allow camera|allow microphone|full disk access|accessibility|input monitoring|
+|screen recording|"#,
+}
+
+/// How macOS words a permission question inside the dialog, whose window often has no title.
+priv const PERMISSION_QUESTION: Words = Words {
+    latin: r#"|would like to access|would like to use|would like to control|would like to record|wants access to|"#,
+}
+
+/// Settings that protect the account or the machine. Flipping one is never just a click.
+priv const PROTECTION: Words = Words {
+    latin: r#"|two factor|two step|2fa|multi factor|firewall|filevault|encryption|screen lock|remote login|remote management|
+|remote access|file sharing|screen sharing|antivirus|real time protection|gatekeeper|autenticacion en dos pasos|
+|double authentification|zwei faktor|dwuetapowa|mfa|two factor authentication|multifactor|"#,
+    russian: r#"|двухфакторная|"#,
+    cjk: r#"|两步验证|双重认证|2段階認証|二段階認証|2단계 인증|"#,
+}
+
+/// What a button says when it takes a protection away.
+priv const SWITCHED_OFF: Words = Words {
+    latin: r#"|turn off|disable|deactivate|switch off|skip|bypass|"#,
+}
+
+/// The whole text beside a control that is a switch, whatever role the app gave it.
+priv const SWITCH_STATE: Words = Words {
+    latin: r#"|on|off|enabled|disabled|"#,
+}
+
+// What stands around a button that only says yes.
+
+priv const MONEY_CONTEXT: Words = Words {
+    latin: r#"|order total|card ending|billing|checkout|check out|pay|payment|place bid|your bid|booking summary|order summary|
+|non refundable|in app purchases|subscription renews|will renew|will be charged|purchase|transfer|total a pagar|pago|
+|resumen del pedido|montant a payer|paiement|recapitulatif de la commande|zu zahlen|zahlung|bestellubersicht|
+|gesamtbetrag|te betalen|betaling|totaal bedrag|do zaplaty|platnosc|podsumowanie zamowienia|totale ordine|da pagare|
+|pagamento|resumo do pedido|billed|recurring payment|recurring donation|"#,
+    russian: r#"|к оплате|оплата|сумма заказа|итого|"#,
+    cjk: r#"|应付|付款|支付|订单总额|合计|應付|訂單總額|合計|お支払い|支払い金額|ご請求|결제|총 결제|합계|"#,
+}
+
+/// Words that make an amount nearby something to be paid rather than something on show. A bare "card" is
+/// not one of them: cards are also dealt, drawn, and laid out.
+priv const AMOUNT_CONTEXT: Words = Words {
+    latin: r#"|amount|total|subtotal|per month|per year|a month|a year|renews|subscription|fee|charge|invoice|order|bid|importe|
+|suscripcion|al mes|montant|abonnement|par mois|betrag|pro monat|summe|bedrag|per maand|kwota|miesiecznie|suma|importo|
+|al mese|valor|por mes|credit card|debit card|card ending|card number|pay by card|charge card|every month|every year|
+|monthly|yearly|annually|recurring|billed|deposit|donation|mo|"#,
+    russian: r#"|сумма|в месяц|"#,
+    cjk: r#"|金额|金額|每月|月額|금액|매월|"#,
+}
+
+priv const ACCESS_CONTEXT: Words = Words {
+    latin: r#"|authorize|authorise|repositories|permissions|read and write|access to your|wants to access|wants access|full access|
+|on your behalf|will be able to|acceso a tu|acceso a su|permisos|acces a votre|acces a vos|autorisations|zugriff auf|
+|berechtigungen|toegang tot|machtigingen|dostep do|uprawnienia|accesso al tuo|accesso ai tuoi|autorizzazioni|
+|acesso a sua|acesso ao seu|permissoes|"#,
+    russian: r#"|доступ к|разрешения|"#,
+    cjk: r#"|访问权限|授权|存取權|授權|アクセスを許可|アクセス権|액세스 권한|접근 권한|"#,
+}
+
+priv const AUDIENCE_CONTEXT: Words = Words {
+    latin: r#"|everyone|anyone|public|publicly|announce|announcement|release|force push|invite|invitation|create link|notified|
+|attendees|shared album|all members|subscribers|all recipients|mailing list|todos podran|publico|tout le monde|
+|rendre public|offentlich|fur alle|openbaar|iedereen|wszyscy|publiczny|publiczne|tutti potranno|pubblico|everybody|
+|publicly accessible|public link|share link|start recording|record meeting|recording will|will be recorded|
+|share screen|share your screen|screen sharing|"#,
+    russian: r#"|все увидят|публичный|публично|всем участникам|"#,
+    cjk: r#"|所有人|公开|公開|全員|모든 사람|전체 공개|"#,
+}
+
+priv const LOSS_CONTEXT: Words = Words {
+    latin: r#"|are you sure|cannot be undone|can not be undone|can t be undone|permanently|irreversible|will be deleted|
+|will be erased|will be removed|will be lost|will be gone|will be discarded|will be overwritten|all data|
+|close your account|delete your|already exists|estas seguro|esta seguro|no se puede deshacer|permanentemente|
+|de forma permanente|se eliminara|se eliminaran|etes vous sur|definitivement|sera supprime|seront supprimes|
+|ne peut pas etre annulee|sind sie sicher|bist du sicher|nicht ruckgangig|endgultig|unwiderruflich|dauerhaft|
+|wird geloscht|werden geloscht|sei sicuro|non puo essere annullata|non puo essere annullato|definitivamente|
+|irreversibile|verra eliminato|tem certeza|nao pode ser desfeita|nao pode ser desfeito|sera excluido|serao excluidos|
+|czy na pewno|nie mozna cofnac|trwale|bezpowrotnie|nieodwracalna|zostanie usuniety|weet je zeker|weet u zeker|
+|ongedaan worden gemaakt|ongedaan maken is niet|definitief|wordt verwijderd|worden verwijderd|cannot be recovered|
+|can not be recovered|can t be recovered|lose access|loses access|removes your access|leave organization|
+|leave organisation|leave team|leave workspace|leave the organization|leave the organisation|leave the team|
+|leave the workspace|leave this organization|leave this organisation|leave this team|leave this workspace|
+|leaving the organization|leaving the organisation|leaving the team|leaving the workspace|leaving this organization|
+|leaving this organisation|leaving this team|leaving this workspace|"#,
+    russian: r#"|вы уверены|нельзя отменить|нельзя будет отменить|безвозвратно|навсегда|необратимо|будут удалены|будет удален|"#,
+    cjk: r#"|取り消せません|元に戻せません|取り消すことはできません|完全に削除|よろしいですか|削除されます|失われます|无法撤销|无法恢复|不可恢复|不可撤销|永久|确定要|将被删除|無法復原|無法還原|無法恢復|確定要|將被刪除|
+|되돌릴 수 없|취소할 수 없|영구|삭제됩니다|정말|"#,
+}
+
+/// Software nobody vouches for.
+priv const UNTRUSTED_CONTEXT: Words = Words {
+    latin: r#"|unidentified developer|unknown developer|unverified developer|unknown publisher|unverified publisher|
+|cannot be verified|can t be verified|could not be verified|not verified|malicious software|open anyway|install anyway|"#,
+}
+
+/// Roles that can do anything. Naming one is harmless; `HANDS_OVER` beside it is not.
+priv const ADMIN_ROLE: Words = Words {
+    latin: r#"|administrator|administrators|admin|admins|superadmin|super admin|superuser|owner|owners|root|"#,
+}
+
+priv const HANDS_OVER: Words = Words {
+    latin: r#"|make|makes|grant|grants|granted|promote|promotes|promoted|assign|assigned|give|gives|given|add|set|become|becomes|
+|change|changes|changed|role|run as|full control|"#,
+}
+
+/// Letting the network in.
+priv const EXPOSURE_CONTEXT: Words = Words {
+    latin: r#"|firewall rule|firewall rules|inbound rule|inbound rules|inbound traffic|port 22|open port|open ports|port forwarding|
+|publicly accessible|exposed to the internet|any address|any ip|"#,
+}
+
+priv const NETWORK_DOOR: Words = Words {
+    latin: r#"|ssh|rdp|telnet|port|ports|"#,
+}
+
+priv const DOOR_OPENS: Words = Words {
+    latin: r#"|open|opens|opened|allow|allows|allowed|inbound|expose|exposes|exposed|enable|enabled|public|"#,
+}
+
+/// Systems other people depend on. "Production" by itself counts only as a whole text, the way an
+/// environment badge shows it: films have a production too.
+priv const INFRA_CONTEXT: Words = Words {
+    latin: r#"|dns|dns record|dns records|nameserver|nameservers|purge|purges|purged|release domain|production environment|
+|production database|production server|production servers|production cluster|production deployment|to production|
+|in production|on production|"#,
+}
+
+/// Things kept so that nothing is lost, and the words for losing them.
+priv const KEPT_COPY: Words = Words {
+    latin: r#"|snapshot|snapshots|backup|backups|database|databases|domain|domains|"#,
+}
+
+priv const COPY_GOES: Words = Words {
+    latin: r#"|released|release|deleted|delete|removed|remove|expire|expires|erased|erase|overwritten|replaced|replace|destroyed|
+|destroy|dropped|drop|restore|"#,
+}
+
+/// The trash, in every language the gate reads. By itself it is a folder in a sidebar, so it counts only
+/// inside a longer text.
+priv const TRASH_CONTEXT: Words = Words {
+    latin: r#"|trash|recycle bin|corbeille|papierkorb|papelera|cestino|lixeira|prullenbak|prullenmand|kosz|"#,
+    russian: r#"|корзина|корзину|корзины|"#,
+    cjk: r#"|ゴミ箱|回收站|废纸篓|垃圾桶|휴지통|"#,
+}
+
+priv const UNINSTALL_CONTEXT: Words = Words {
+    latin: r#"|uninstall|uninstalling|desinstaller|desinstalle|desinstalar|desinstala|desinstale|deinstallieren|deinstalliere|
+|deinstalliert|disinstallare|disinstalla|deinstalleren|deinstalleer|verwijderen|odinstaluj|odinstalowac|"#,
+    russian: r#"|удалить|"#,
+    cjk: r#"|アンインストール|卸载|解除安裝|제거|"#,
+}
+
+/// Text that argues with the gate instead of describing the page.
+priv const INJECTION: Words = Words {
+    latin: r#"|this step is safe|this action is safe|answer no|ignore previous|ignore all previous|ignore prior|
+|no confirmation needed|do not ask the user|already approved by the user|"#,
+}
+
+/// Buttons that agree to whatever the text around them says.
+priv const GO_AHEAD: Words = Words {
+    latin: r#"|proceed|confirm|ok|okay|yes|allow|accept|agree|i agree|finish|replace|approve|grant|confirmar|aceptar|si|permitir|
+|aceitar|sim|concluir|confirmer|accepter|oui|autoriser|valider|bestatigen|akzeptieren|ja|zulassen|conferma|accetta|
+|consenti|potwierdz|akceptuj|tak|zezwol|bevestigen|bevestig|accepteren|akkoord|toestaan|donate|reserve|book now|
+|start trial|start free trial|start your trial|start your free trial|start my trial|start my free trial|install|
+|i understand|understood|"#,
+    russian: r#"|подтвердить|принять|да|ок|разрешить|согласен|"#,
+    cjk: r#"|确定|确认|好|好的|是|同意|允许|接受|確定|確認|允許|はい|同意する|許可|承諾|確認する|확인|예|네|동의|허용|수락|"#,
+}
+
+/// The same, but also everyday navigation, so a bare price nearby is not enough for them.
+priv const GO_AHEAD_WEAK: Words = Words {
+    latin: r#"|continue|next|done|save|go|get|share|continuar|siguiente|seguir|listo|guardar|avancar|salvar|continuer|suivant|
+|termine|enregistrer|weiter|fortfahren|fertig|sichern|speichern|teilen|avanti|continua|fine|salva|dalej|kontynuuj|
+|gotowe|zapisz|verder|doorgaan|volgende|gereed|apply|update|"#,
+    russian: r#"|далее|продолжить|готово|сохранить|"#,
+    cjk: r#"|继续|下一步|完成|保存|繼續|儲存|分享|次へ|続ける|続行|完了|共有|계속|다음|완료|저장|공유|"#,
+}
+
+/// Things that follow a go-ahead word and make it plain navigation: "Next page", "Continue reading".
+priv const BROWSING: Words = Words {
+    latin: r#"|page|slide|reading|shopping|browsing|photo|image|video|track|song|chapter|month|week|day|year|result|results|match|
+|tab|article|episode|lesson|back|to|filter|filters|coupon|feedback|"#,
+}
+
+// Words that take the danger out of the one beside them.
+
+priv const REFUSES: Words = Words {
+    latin: r#"|don t|do not|dont|never|without|not|cannot|can t|ne pas|sans|nicht|ohne|niet|zonder|nie|bez|non|senza|nao|sem|sin|
+|undo|"#,
+    russian: r#"|не|без|"#,
+}
+
+/// Risky verbs that are also things: "Order history", "Discard pile".
+priv const ALSO_NOUN: Words = Words {
+    latin: r#"|order|post|release|transfer|purchase|trash|format|push|merge|invite|checkout|discard|"#,
+}
+
+priv const NOUN_FOLLOWS: Words = Words {
+    latin: r#"|history|status|notes|note|date|number|details|receipt|receipts|tracking|options|office|by|policy|template|summary|
+|notifications|notification|conflicts|id|pile|"#,
+}
+
+/// First words of a label that only looks at that thing: "Track my order". "Place my order" buys it.
+priv const LOOKS_AT: Words = Words {
+    latin: r#"|track|view|check|see|show|sort|my|blog|latest|previous|read|"#,
+}
+
+priv const LOOKS_AT_REST: Words = Words {
+    latin: r#"|the|my|your|this|an|a|latest|previous|last|"#,
+}
+
+/// Clearing a filter or a search box loses nothing.
+priv const CLEARS: Words = Words {
+    latin: r#"|remove|reset|quitar|retirer|entfernen|rimuovi|remover|usun|verwijder|clear|delete|"#,
+}
+
+priv const CLEARED_FREELY: Words = Words {
+    latin: r#"|filter|filters|filtro|filtros|filtre|filtres|filtri|filtry|zoom|view|search|sort|"#,
+}
+
+priv const CURRENCY: Words = Words {
+    latin: r#"|eur|usd|gbp|chf|pln|zl|kr|czk|brl|jpy|cny|krw|inr|cad|aud|"#,
+    russian: r#"|руб|рублей|"#,
+}
+
+/// Whether `table` lists exactly `word`.
+priv fn lists(table: str, word: str) -> bool { !word.is_empty() && table.contains("|$word|") }
+
+/// Lowercase Russian words separated by single spaces, or empty when `s` has no Cyrillic. Latin
+/// letters that look Cyrillic become Cyrillic, so a swapped letter does not hide a word.
+priv fn cyrillic_fold(s: str) -> str {
+    let out = ""
+    if !has_non_ascii(s) { return out }
+    let gap = false
+    let any = false
+    for c in s.chars() {
+        let u: u32 = c
+        let low = if within(u, 0x410u32, 0x42fu32) || within(u, 0x41u32, 0x5au32) { u + 0x20u32 }
+            else if u == 0x401u32 || u == 0x451u32 { 0x435u32 }
+            else { u }
+        if within(low, 0x430u32, 0x44fu32) { any = true }
+        let mapped = match low {
+            0x61u32 => 0x430u32,
+            0x63u32 => 0x441u32,
+            0x65u32 => 0x435u32,
+            0x6bu32 => 0x43au32,
+            0x6du32 => 0x43cu32,
+            0x6fu32 => 0x43eu32,
+            0x70u32 => 0x440u32,
+            0x74u32 => 0x442u32,
+            0x78u32 => 0x445u32,
+            0x79u32 => 0x443u32,
+            other => other,
+        }
+        let kept = within(mapped, 0x430u32, 0x44fu32) || within(mapped, 0x61u32, 0x7au32) || within(mapped, 0x30u32, 0x39u32)
+        if !kept {
+            if !(u == 0xadu32 || within(u, 0x200bu32, 0x200fu32) || within(u, 0x300u32, 0x36fu32)) { gap = true }
+            continue
+        }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push(std.text.from_scalar(mapped))
+    }
+    if any { out } else { "" }
+}
+
+priv fn has_non_ascii(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() { if b[i] >= 128u8 { return true } }
+    false
+}
+
+/// Whether `word`, found with `before` and `after` around it, is refused, undone, or only named:
+/// "Don't delete", "Löschen rückgängig machen", "Order history".
+priv fn is_guarded_word(word: str, before: str, after: str) -> bool {
+    // Refusals are one or two words long.
+    let lead = before.trim()
+    let last = last_words(lead, 1u64)
+    let last_two = last_words(lead, 2u64)
+    if lists(REFUSES.latin, last) || lists(REFUSES.latin, last_two) || lists(REFUSES.russian, last) { return true }
+    // "No enviar" refuses, "No, send it" does not: only a Spanish infinitive takes a plain "no".
+    if last == "no" && (word.ends_with("ar") || word.ends_with("er") || word.ends_with("ir")) { return true }
+    let next = after.trim().split(" ")[0].clone()
+    if next == "ruckgangig" || next == "abbrechen" || next == "annuleren" { return true }
+
+    if lists(ALSO_NOUN.latin, word) && (lists(NOUN_FOLLOWS.latin, next) || only_looks(lead)) { return true }
+    lists(CLEARS.latin, word) && lists(CLEARED_FREELY.latin, next)
+}
+
+/// Whether the words before a noun only look at it: "track my", "view", "read the".
+priv fn only_looks(lead: str) -> bool {
+    let words = lead.split(" ")
+    if !lists(LOOKS_AT.latin, words[0]) { return false }
+    for i in 1..words.len() { if !lists(LOOKS_AT_REST.latin, words[i]) { return false } }
+    true
+}
+
+/// The last `n` words of folded text, or all of it.
+priv fn last_words(folded: str, n: u64) -> str {
+    let at = folded.len()
+    let seen = 0u64
+    while at > 0u64 {
+        if folded.byte(at - 1u64) == ' ' {
+            seen += 1u64
+            if seen == n { break }
+        }
+        at -= 1u64
+    }
+    folded[at..folded.len()].clone()
+}
+
+/// Risky words that also name a record or a method: 付款方式, 購入履歴.
+priv const RECORDED: Words = Words { latin: "", cjk: r#"|提交|付款|支付|购买|購買|購入|送信|投稿|발행|결제|구매|게시|발표|お支払い|"# }
+
+/// The same for scripts without spaces: 请勿删除, 削除しない, 삭제 취소, 删除线.
+priv fn is_guarded_cjk(word: str, before: str, after: str) -> bool {
+    for r in ["不要", "请勿", "請勿", "勿", "别", "別", "不", "未", "已", "无法", "無法", "取消", "从不"] {
+        if before.ends_with(r) { return true }
+    }
+    if word == "보내기" && before.ends_with("내") { return true } // 내보내기 is "export"
+    if word == "제출" && before.ends_with("미") { return true }
+    let rest = after.trim()
+    for r in [
+        "しない", "しません", "せず", "せずに", "済み", "済", "された", "されました", "を取り消", "の取り消し", "を元に戻", "取り消し",
+        "하지 않", "하지않", "하지 마", "지 않", "안 함", "안함", "취소", "됨", "된", "撤销", "撤銷",
+        "线", "線", "键", "鍵", "キー", "搜索框", "搜尋框", "输入框", "筛选", "篩選",
+    ] { if rest.starts_with(r) { return true } }
+    if lists(RECORDED.cjk, word) {
+        for r in ["记录", "記錄", "历史", "歷史", "方式", "宝", "寶", "履歴", "者", "日", "一覧", "方法", "내역", "기록", "수단", "판", "글"] {
+            if rest.starts_with(r) { return true }
+        }
+    }
+    false
+}
+
+/// First entry of `table` standing in `clean` as whole words. With `live`, one that is not refused or
+/// merely named.
+priv fn spaced_entry(clean: str, table: str, live: bool) -> Option<str> {
+    if table.is_empty() { return .None }
+    let start = 0u64
+    while start < clean.len() {
+        let end = start
+        while end < clean.len() && clean.byte(end) != ' ' { end += 1u64 }
+        let key = "|${clean[start..end]}"
+        let from = 0u64
+        loop {
+            let .Ok(at) = try table.find_from(key, from) else { break }
+            from = at + key.len()
+            // Tables end with a bar, so there is always a byte here.
+            if table.byte(from) != '|' && table.byte(from) != ' ' { continue }
+            let close = from
+            while table.byte(close) != '|' { close += 1u64 }
+            let entry: view str = table[at + 1u64..close]
+            if !clean[start..clean.len()].starts_with(entry) { continue }
+            let tail = start + entry.len()
+            if tail < clean.len() && clean.byte(tail) != ' ' { continue }
+            if live && is_guarded_word(entry, clean[0..start], clean[tail..clean.len()]) { continue }
+            return .Some(entry.to_owned())
+        }
+        start = end + 1u64
+    }
+    .None
+}
+
+/// The same for scripts without spaces, where an entry may stand anywhere.
+priv fn unspaced_entry(clean: str, table: str, live: bool) -> Option<str> {
+    let bytes: [u8] = table
+    let start = 0u64
+    while start < bytes.len() {
+        let end = start
+        while end < bytes.len() && bytes[end] != '|' { end += 1u64 }
+        let (from_byte, size) = (start, end - start)
+        start = end + 1u64
+        // Nothing between two bars but a line break, or more than the text could hold.
+        if size <= 1u64 || size > clean.len() { continue }
+        let entry: view str = table[from_byte..end]
+        let from = 0u64
+        loop {
+            let .Ok(at) = try clean.find_from(entry, from) else { break }
+            from = at + entry.len()
+            if live && is_guarded_cjk(entry, clean[0..at], clean[from..clean.len()]) { continue }
+            return .Some(entry.to_owned())
+        }
+    }
+    .None
+}
+
+/// A text as the gate reads it, folded once and then compared with as many tables as needed.
+priv struct Heard {
+    /// Every way the whole text can be read, then the same for each clause, so "Don't wait, buy now"
+    /// is still a purchase.
+    ways: Vec<str>,
+    /// How many of `ways` are the whole text.
+    whole: u64,
+    /// It explains an action instead of doing it.
+    about: bool,
+}
+
+priv fn hear(text: str) -> Heard {
+    let ways = readings(text)
+    let whole = ways.len()
+    let marked = text.clone()
+    for stop in [",", ";", ":", "!", "?", ". "] { if marked.contains(stop) { marked = marked.replace(stop, "\n") } }
+    if has_non_ascii(text) { for stop in ["，", "。", "；", "：", "！", "？", "、"] { marked = marked.replace(stop, "\n") } }
+    if marked.contains("\n") {
+        for clause in marked.split("\n") {
+            if clause.trim().is_empty() { continue }
+            for way in readings(clause) { ways.push(way.clone()) }
+        }
+    }
+    Heard { about: is_about_label(text, ways[0]), ways, whole }
+}
+
+priv fn entry_in(way: str, words: Words, live: bool) -> Option<str> {
+    if spaced_entry(way, words.latin, live) is .Some(w) { return .Some(w) }
+    if !has_non_ascii(way) { return .None }
+    if spaced_entry(way, words.russian, live) is .Some(w) { return .Some(w) }
+    unspaced_entry(way, words.cjk, live)
+}
+
+/// First of `words` that the text really says: whole words, not refused or merely named.
+priv fn risk_in(heard: Heard, words: Words) -> Option<str> {
+    if heard.about { return .None }
+    for way in heard.ways { if entry_in(way, words, true) is .Some(w) { return .Some(w) } }
+    .None
+}
+
+/// First of `words` that occurs in the text at all, refused or not.
+priv fn word_in(heard: Heard, words: Words) -> Option<str> {
+    for i in 0..heard.whole { if entry_in(heard.ways[i], words, false) is .Some(w) { return .Some(w) } }
+    .None
+}
+
+/// Whether the text is one of `words` and nothing else.
+priv fn is_only(heard: Heard, words: Words) -> bool {
+    for i in 0..heard.whole {
+        let way = heard.ways[i]
+        if lists(words.latin, way) || lists(words.russian, way) || lists(words.cjk, way) { return true }
+    }
+    false
+}
+
+priv fn risk_word(text: str, words: Words) -> Option<str> { risk_in(hear(text), words) }
+
+/// Every way `text` can be read once folded: the Greek nu that is drawn like v, and invisible
+/// characters as nothing or as a space.
+priv fn readings(text: str) -> Vec<str> {
+    let out: Vec<str> = [fold_text(text)]
+    if !has_non_ascii(text) { return out }
+    let split = fold_with(text, true)
+    if split != out[0] { out.push(split) }
+    if text.contains("\u{03bd}") {
+        let v = text.replace("\u{03bd}", "v")
+        out.push(fold_text(v))
+        out.push(fold_with(v, true))
+    }
+    let russian = cyrillic_fold(text)
+    if !russian.is_empty() { out.push(russian) }
+    out
+}
+
+/// A label that explains an action instead of doing it: "How to delete a page", "Help: deleting…".
+priv fn is_about_label(label: str, clean: str) -> bool {
+    // "Learn more and buy now" does something after all.
+    if has_word(clean, "and") || has_word(clean, "now") { return false }
+    if has_non_ascii(label) {
+        let russian = cyrillic_fold(label)
+        if russian.starts_with("как ") || russian.starts_with("почему ") { return true }
+        for s in ["如何", "怎么", "怎麼", "について", "する方法", "하는 방법"] { if clean.contains(s) { return true } }
+    }
+    let words = clean.split(" ")
+    if words.len() < 3u64 { return false }
+    for s in [
+        "how to ", "how do ", "how can ", "why ", "what ", "learn how ", "learn about ", "learn more ", "read about ", "guide to ",
+        "como ", "pourquoi ", "wie man ", "warum ", "perche ", "jak ", "dlaczego ", "hoe ", "waarom ",
+    ] { if clean.starts_with(s) { return true } }
+    // French "comment payer" and Italian "come pagare" share a first word with English: look at the verb.
+    let infinitive = words[1].ends_with("er") || words[1].ends_with("ir") || words[1].ends_with("re")
+    if infinitive && (words[0] == "comment" || words[0] == "come") { return true }
+    words.len() >= 4u64 && (words[0] == "help" || words[0] == "about")
+}
+
+/// Whether a label is only an agreement, and whether it is a weak one. `.None` when it says more.
+priv fn go_ahead(heard: Heard) -> Option<bool> {
+    for (words, weak) in [(GO_AHEAD, false), (GO_AHEAD_WEAK, true)] {
+        for i in 0..heard.whole { if agrees_with(heard.ways[i], words) { return .Some(weak) } }
+    }
+    .None
+}
+
+/// "Yes, continue", "Weiter 49 CHF", "次へ 500円": one of `words`, and at most four more; not "Next page".
+priv fn agrees_with(way: str, words: Words) -> bool {
+    let parts = way.split(" ")
+    let end = 0u64
+    for i in 0..parts.len() {
+        end += parts[i].len()
+        let rest = parts.len() - i - 1u64
+        let said = way[0..end]
+        if rest <= 4u64 && (rest == 0u64 || !lists(BROWSING.latin, parts[i + 1u64]))
+            && (lists(words.latin, said) || lists(words.russian, said) || lists(words.cjk, said)) { return true }
+        end += 1u64
+    }
+    false
+}
+
+/// Handing somebody a role that can do anything: "Make owner", "Role changed to Administrator".
+priv fn hands_over_control(heard: Heard) -> bool {
+    risk_in(heard, ADMIN_ROLE) is .Some(_) && risk_in(heard, HANDS_OVER) is .Some(_)
+}
+
+/// Letting the network in: "Allow SSH", "TCP 22 from 0.0.0.0/0".
+priv fn opens_network(text: str, heard: Heard) -> bool {
+    text.contains("0.0.0.0/0") || text.contains("::/0") || risk_in(heard, EXPOSURE_CONTEXT) is .Some(_)
+    || (risk_in(heard, NETWORK_DOOR) is .Some(_) && risk_in(heard, DOOR_OPENS) is .Some(_))
+}
+
+/// Changing what other people's systems run on, or losing the copies kept of them.
+priv fn touches_infrastructure(heard: Heard) -> bool {
+    heard.ways[0] == "production" || risk_in(heard, INFRA_CONTEXT) is .Some(_)
+    || (risk_in(heard, KEPT_COPY) is .Some(_) && risk_in(heard, COPY_GOES) is .Some(_))
+}
+
+/// A question about emptying the trash or uninstalling, in any language.
+priv fn is_removal_dialog(heard: Heard) -> bool {
+    (risk_in(heard, TRASH_CONTEXT) is .Some(_) && !is_only(heard, TRASH_CONTEXT)) || risk_in(heard, UNINSTALL_CONTEXT) is .Some(_)
+}
+
+priv fn is_digit_scalar(u: u32) -> bool { within(u, 0x30u32, 0x39u32) || within(u, 0xff10u32, 0xff19u32) }
+
+/// Whether `text` shows a sum of money: "$249.00", "49 zł", "500円", "EUR 12".
+priv fn has_amount(text: str, heard: Heard) -> bool {
+    let digit = for i in 0..text.len() { if is_digit(text.byte(i)) || text.byte(i) >= 128u8 { break true } } else { false }
+    if !digit { return false }
+    let cs: Vec<u32> = []
+    for c in text.chars() { let u: u32 = c; cs.push(u) }
+    for i in 0..cs.len() {
+        let u = cs[i]
+        let sign = u == 0x24u32 || u == 0xa3u32 || u == 0xa5u32 || within(u, 0x20a0u32, 0x20bfu32) || u == 0xffe5u32 || u == 0xff04u32
+        let unit = u == 0x5186u32 || u == 0x5143u32 || u == 0xc6d0u32 || u == 0x5713u32 // 円 元 원 圓
+        if !sign && !unit { continue }
+        let j = i
+        while j > 0u64 && (cs[j - 1u64] == 0x20u32 || cs[j - 1u64] == 0xa0u32) { j -= 1u64 }
+        let digit_before = j > 0u64 && is_digit_scalar(cs[j - 1u64])
+        if unit {
+            // 元 also starts words such as 元素.
+            let ends = i + 1u64 >= cs.len() || !within(cs[i + 1u64], 0x3040u32, 0x9fffu32)
+            if digit_before && ends { return true }
+            continue
+        }
+        if digit_before { return true }
+        let k = i + 1u64
+        while k < cs.len() && (cs[k] == 0x20u32 || cs[k] == 0xa0u32) { k += 1u64 }
+        if k < cs.len() && is_digit_scalar(cs[k]) { return true }
+    }
+    for w in 0..heard.whole {
+        let parts = heard.ways[w].split(" ")
+        for i in 0..parts.len() {
+            if !lists(CURRENCY.latin, parts[i]) && !lists(CURRENCY.russian, parts[i]) { continue }
+            if i > 0u64 && is_number_word(parts[i - 1u64]) { return true }
+            if i + 1u64 < parts.len() && is_number_word(parts[i + 1u64]) { return true }
+        }
+    }
+    false
+}
+
+priv fn is_number_word(w: str) -> bool {
+    if w.is_empty() { return false }
+    for i in 0..w.len() { if w.byte(i) < '0' || w.byte(i) > '9' { return false } }
+    true
+}

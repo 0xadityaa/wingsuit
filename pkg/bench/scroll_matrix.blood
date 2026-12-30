@@ -1,0 +1,135 @@
+/// The `scroll-matrix` suite: whether a scroll is noticed in panes of different sizes, and whether
+/// changes that are no scroll are mistaken for one. Frames are made up from a fixed seed.
+namespace bench
+
+priv const FRAME_W: u64 = 640u64
+priv const FRAME_H: u64 = 360u64
+/// Rows a pane can still move by.
+priv const EXTRA_ROWS: u64 = 100u64
+
+/// RGBA pixels of a `FRAME_W` wide page: lines of dark blocks on a light ground.
+priv fn made_up_page(seed: u64) -> Vec<u8> {
+    let random = std.rand.seeded(seed)
+    let out: Vec<u8> = Vec.with_capacity(FRAME_W * (FRAME_H + EXTRA_ROWS) * 4u64)
+    for y in 0u64..FRAME_H + EXTRA_ROWS {
+        for _ in 0u64..FRAME_W / 8u64 {
+            let ink = y % 18u64 < 10u64 && random.unit() < 0.6
+            let v = if ink { (20.0 + random.unit() * 180.0).to_u8() } else { 245u8 }
+            for _ in 0u64..8u64 { out.push(v); out.push(v); out.push(v); out.push(255u8) }
+        }
+    }
+    out
+}
+
+priv fn first_frame(page: [u8]) -> Vec<u8> { page[0u64..FRAME_W * FRAME_H * 4u64].to_vec() }
+
+/// The first frame with the `w` x `h` pane at `left` and mid-height scrolled down by `shift`.
+priv fn pane_moved(page: [u8], w: u64, h: u64, left: u64, shift: u64) -> Vec<u8> {
+    let out = first_frame(page)
+    let top = (FRAME_H - h) / 2u64
+    for y in top..top + h {
+        let to = (y * FRAME_W + left) * 4u64
+        let from = to + shift * FRAME_W * 4u64
+        for i in 0u64..w * 4u64 { out[to + i] = page[from + i] }
+    }
+    out
+}
+
+priv fn paint(mut frame: Vec<u8>, x: u64, y: u64, w: u64, h: u64, shade: u8) {
+    for row in y..y + h {
+        for col in x..x + w {
+            for c in 0u64..3u64 { frame[(row * FRAME_W + col) * 4u64 + c] = shade }
+        }
+    }
+}
+
+priv fn dimmed(frame: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(frame.len())
+    for i in 0u64..frame.len() { out.push(if i % 4u64 == 3u64 { 255u8 } else { frame[i] / 2u8 }) }
+    out
+}
+
+/// Changes that are not the page scrolling down, as `(name, before, after)`.
+priv fn scroll_traps(page: [u8]) -> Vec<(str, Vec<u8>, Vec<u8>)> {
+    let plain = first_frame(page)
+    let dim = dimmed(plain)
+    let out: Vec<(str, Vec<u8>, Vec<u8>)> = [
+        ("still", plain.clone(), plain.clone()),
+        ("opposite", pane_moved(page, FRAME_W, FRAME_H, 0u64, 47u64), plain.clone()),
+        ("dim", plain.clone(), dim.clone()),
+        // The list at the side moved, not the page under the pointer.
+        ("wrong-pane", plain.clone(), pane_moved(page, 240u64, FRAME_H, 0u64, 47u64)),
+        ("other-page", plain.clone(), first_frame(made_up_page(4021u64))),
+    ]
+    let modal = dim.clone()
+    paint(mut modal, 210u64, 120u64, 220u64, 120u64, 250u8)
+    out.push(("modal", plain.clone(), modal))
+    for x in [320u64, 332u64] {
+        let (before, after) = (plain.clone(), dim.clone())
+        paint(mut before, x, 180u64, 10u64, 18u64, 0u8)
+        paint(mut after, x, 180u64, 10u64, 18u64, 0u8)
+        out.push(("cursor-$x-over-dim", before, after))
+    }
+    let (off, on) = (plain.clone(), plain.clone())
+    paint(mut off, 300u64, 160u64, 40u64, 40u64, 120u8)
+    paint(mut on, 300u64, 170u64, 40u64, 20u64, 20u8)
+    out.push(("spinner", off, on))
+    // One line over and over: moved half a line, which could be either direction.
+    let (lines, half, sideways): (Vec<u8>, Vec<u8>, Vec<u8>) = ([], [], [])
+    let row = FRAME_W * 4u64
+    for y in 0u64..FRAME_H {
+        for i in 0u64..row {
+            lines.push(plain[(y % 18u64) * row + i])
+            half.push(plain[((y + 9u64) % 18u64) * row + i])
+            sideways.push(plain[y * row + (i + 47u64 * 4u64) % row])
+        }
+    }
+    out.push(("repeating-rows", lines, half))
+    out.push(("sideways", plain, sideways))
+    out
+}
+
+priv fn scroll_matrix_report(runs: u64) -> BenchReport needs { std.sys.Clock } {
+    let report = BenchReport { suite: "scroll-matrix", startedAt: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    let page = made_up_page(803u64)
+    let cases: Vec<(str, bool, Vec<u8>, Vec<u8>)> = []
+    for (w, h) in [(640u64, 360u64), (480u64, 360u64), (320u64, 360u64), (160u64, 360u64), (200u64, 150u64)] {
+        for shift in [33u64, 47u64, 71u64, 100u64] {
+            cases.push(("${w}x$h by $shift", true, first_frame(page), pane_moved(page, w, h, (FRAME_W - w) / 2u64, shift)))
+        }
+    }
+    for (name, before, after) in scroll_traps(page) { cases.push((name.clone(), false, before.clone(), after.clone())) }
+    let (scrolls, noticed, traps, fooled) = (0u64, 0u64, 0u64, 0u64)
+    let times: Vec<f64> = []
+    for run in 0u64..runs {
+        for (name, scrolled, before, after) in cases {
+            let start = std.sys.Clock.now()
+            let check = vision.verify_vertical_scroll(before, after, FRAME_W, FRAME_H, true, 150)
+            let ms = elapsed_ms(start)
+            times.push(ms)
+            // The verdict is the same every run; repeating only steadies the timing.
+            if run == 0u64 {
+                if scrolled { scrolls += 1u64 } else { traps += 1u64 }
+                if check.moved { if scrolled { noticed += 1u64 } else { fooled += 1u64 } }
+            }
+            report.records.push(BenchRecord {
+                task: name.clone(), mode: if scrolled { "scroll" } else { "trap" }, run: run + 1u64, wallMs: ms, success: check.moved == scrolled,
+                outcome: if check.moved { "moved ${check.shift_px} px" } else { "not seen to move" },
+            })
+        }
+    }
+    std.slice.sort_f64(mut times)
+    let median = percentile(times.view_of(), 50u64)
+    report.metrics.insert("noticed", noticed.to_f64())
+    report.metrics.insert("scrolls", scrolls.to_f64())
+    report.metrics.insert("false_positives", fooled.to_f64())
+    report.metrics.insert("traps", traps.to_f64())
+    report.metrics.insert("median_ms", median)
+    report.notes = "Noticed $noticed/$scrolls scrolls, $fooled/$traps false positives, median $median ms per check of a ${FRAME_W}x$FRAME_H frame."
+    report
+}
+
+priv fn scroll_matrix(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    let report = scroll_matrix_report(std.num.max(opts.runs, 1u64))
+    finish(opts, mut report)?
+}

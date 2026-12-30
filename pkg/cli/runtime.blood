@@ -457,9 +457,42 @@ needs {
     core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
     std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
 } fails { core.WingsuitError } {
+    let .Listen { session, asr, hands_free, background } = job else { return do_typed_job(job, platform)? }
+    match session.planner {
+        .Anthropic { model, api_key, base_url } => {
+            provide { models.AnthropicPlanner(model, api_key, base_url, 4096u64) } { listen_with(session, asr, hands_free, background, platform)? }
+        },
+        .OpenAICompat { provider, model, api_key, base_url } => {
+            let effort = std.sys.Env.var_non_empty("WINGSUIT_REASONING_EFFORT")
+            provide { models.OpenAICompatPlanner(provider, model, api_key, base_url, effort) } { listen_with(session, asr, hands_free, background, platform)? }
+        },
+        .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
+        .CodexCli(model) => provide { models.CodexCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
+        .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
+        .AgyCli(model) => provide { models.AgyCliPlanner(model) } { listen_with(session, asr, hands_free, background, platform)? },
+        .Unavailable(reason) => provide { NoPlanner(reason) } { listen_with(session, asr, hands_free, background, platform)? },
+    }
+}
+
+priv fn listen_with(session: Session, asr: AsrSpec, hands_free: bool, background: bool, platform: core.Platform) -> u8
+needs {
+    core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim,
+    http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+} fails { core.WingsuitError } {
+    listen_loop(session, asr, hands_free, pilot_config(session.planner, platform, background))?
+}
+
+/// `do_job` for a body that cannot listen. Voice transcribes on another thread, and the compiler
+/// refuses to build it over the X11 library, which is not safe to call from two.
+pub fn do_typed_job(job: Job, platform: core.Platform) -> u8
+needs {
+    core.Environment, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim, http.Client,
+    std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
+} fails { core.WingsuitError } {
     let session = match job {
         .See { som, out_image } => return see_screen(som, out_image)?,
-        .Run { session, .. } | .Listen { session, .. } | .Serve { session, .. } => session,
+        .Run { session, .. } | .Serve { session, .. } => session,
+        .Listen { .. } => fail core.WingsuitError.new("`listen` needs macOS for the microphone and the talk key"),
     }
     match session.planner {
         .Anthropic { model, api_key, base_url } => {
@@ -480,13 +513,12 @@ needs {
 priv fn do_planned(job: Job, platform: core.Platform) -> u8
 needs {
     core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, core.OverlaySvc, platform_mac.MacShim,
-    http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+    http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
 } fails { core.WingsuitError } {
     match job {
         .See { som, out_image } => see_screen(som, out_image)?,
         .Run { session, args } => do_run(session, args, platform)?,
-        .Listen { session, asr, hands_free, background } =>
-            listen_loop(session, asr, hands_free, pilot_config(session.planner, platform, background))?,
+        .Listen { .. } => fail core.WingsuitError.new("listening starts in do_job"),
         .Serve { session, background } => {
             let cfg = pilot_config(session.planner, platform, background)
             provide { RoutedDecider(session.decider), FileAuditSink(session.data.audit_path()) } { serve_mcp(cfg, session.data)? }

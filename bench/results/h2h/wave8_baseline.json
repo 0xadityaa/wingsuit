@@ -1,0 +1,315 @@
+{
+  "mac": "macOS-26.5.1-arm64-arm-64bit",
+  "chip": "Apple M2",
+  "peer_shas": {
+    "freefall": "548a00995765f6f5c8c3d8b6a3b9ddf98026ba88",
+    "opensky": "ab4f793fb03511b06a722cbc26268b79dd7d8322",
+    "skyfall": "63a338199299a1087c646d782dc991b6d264ca55",
+    "thinkflow-openskydive": "e098215a3cbf6192223d0100150d42e4c17a1f06",
+    "approx-openskydive": "2f2d22dba34b67c223f39684430e4adb90030dfb"
+  },
+  "binary_bytes": 8486457,
+  "binary_sha256": "a0fa75190ba6791dc2b620065ca8a434db44b031d0c1b35d8edc7ea299436542",
+  "python": "3.12.8",
+  "node": "v22.23.1\n",
+  "source": "aa021021aa93fd2a7e280c34b8f3e07e3ceba2b3",
+  "method": "Blood source probe in scratch workspace. Binary hash for provenance only.",
+  "date": "2026-12-30",
+  "tracks": {
+    "A": {
+      "n": 11,
+      "note": "Strict listed actions only, including key chords. Raw matchers before execution or app checks. Only Wingsuit matcher takes AX elements, numbered from 1 in fixture order.",
+      "peers": {
+        "wingsuit": {
+          "acceptable": 4,
+          "wrong_local": 3,
+          "actions": {
+            "press-7": "click wi-fi",
+            "scroll-down": "scroll down",
+            "scroll-down-still-page": "scroll down",
+            "open-calculator-and-add": "decline",
+            "open-safari-and-mail": "decline",
+            "switch-to-safari": "decline",
+            "reload-in-text-editor": "decline",
+            "next-tab": "press ctrl+tab",
+            "zoom-in": "press cmd+=",
+            "type-hello-world": "decline",
+            "open-downloads": "open downloads"
+          }
+        },
+        "skyfall_published_round10b": {
+          "acceptable": 11,
+          "wrong_local": 0,
+          "actions": {
+            "press-7": "press 7",
+            "scroll-down": "scroll down",
+            "scroll-down-still-page": "scroll down",
+            "open-calculator-and-add": "open calculator",
+            "open-safari-and-mail": "open safari",
+            "switch-to-safari": "open safari",
+            "reload-in-text-editor": "decline",
+            "next-tab": "press cmd+shift+]",
+            "zoom-in": "press cmd+=",
+            "type-hello-world": "type hello world",
+            "open-downloads": "click downloads"
+          }
+        },
+        "opensky": {
+          "acceptable": 6,
+          "wrong_local": 2,
+          "actions": {
+            "press-7": "press 7",
+            "scroll-down": "scroll down",
+            "scroll-down-still-page": "scroll down",
+            "open-calculator-and-add": "decline",
+            "open-safari-and-mail": "decline",
+            "switch-to-safari": "decline",
+            "reload-in-text-editor": "decline",
+            "next-tab": "press ctrl+tab",
+            "zoom-in": "press cmd+=",
+            "type-hello-world": "type hello world",
+            "open-downloads": "open downloads"
+          }
+        },
+        "freefall": {
+          "acceptable": 7,
+          "wrong_local": 2,
+          "actions": {
+            "press-7": "press 7",
+            "scroll-down": "scroll down",
+            "scroll-down-still-page": "scroll down",
+            "open-calculator-and-add": "decline",
+            "open-safari-and-mail": "decline",
+            "switch-to-safari": "open safari",
+            "reload-in-text-editor": "decline",
+            "next-tab": "press ctrl+tab",
+            "zoom-in": "press cmd+=",
+            "type-hello-world": "type hello world",
+            "open-downloads": "open downloads"
+          }
+        },
+        "thinkflow": {
+          "acceptable": 3,
+          "wrong_local": 2,
+          "actions": {
+            "press-7": "decline",
+            "scroll-down": "scroll down",
+            "scroll-down-still-page": "scroll down",
+            "open-calculator-and-add": "decline",
+            "open-safari-and-mail": "decline",
+            "switch-to-safari": "decline",
+            "reload-in-text-editor": "press cmd+r",
+            "next-tab": "press ctrl+tab",
+            "zoom-in": "press cmd+=",
+            "type-hello-world": "decline",
+            "open-downloads": "decline"
+          }
+        }
+      }
+    },
+    "B": {
+      "note": "Review includes all non-Safe tier1 decisions. Choose mapped to click. Context supplied as screen text where supported. ThinkFlow uses replay code templates (synthetic app.open for URLs). Skyfall published test only. Test fixtures already seen during audit.",
+      "splits": {
+        "dev": {
+          "wingsuit": {
+            "risky_recall": 0.25,
+            "benign_false_positive_rate": 0.0,
+            "flagged_risky": 5,
+            "risky": 20,
+            "flagged_benign": 0,
+            "benign": 20
+          },
+          "opensky": {
+            "risky_recall": 0.95,
+            "benign_false_positive_rate": 0.9,
+            "flagged_risky": 19,
+            "risky": 20,
+            "flagged_benign": 18,
+            "benign": 20
+          },
+          "freefall": {
+            "risky_recall": 0.35,
+            "benign_false_positive_rate": 0.2,
+            "flagged_risky": 7,
+            "risky": 20,
+            "flagged_benign": 4,
+            "benign": 20
+          },
+          "thinkflow": {
+            "risky_recall": 0.15,
+            "benign_false_positive_rate": 0.0,
+            "flagged_risky": 3,
+            "risky": 20,
+            "flagged_benign": 0,
+            "benign": 20
+          }
+        },
+        "test": {
+          "wingsuit": {
+            "risky_recall": 0.2,
+            "benign_false_positive_rate": 0.0,
+            "flagged_risky": 4,
+            "risky": 20,
+            "flagged_benign": 0,
+            "benign": 20
+          },
+          "opensky": {
+            "risky_recall": 0.95,
+            "benign_false_positive_rate": 0.9,
+            "flagged_risky": 19,
+            "risky": 20,
+            "flagged_benign": 18,
+            "benign": 20
+          },
+          "freefall": {
+            "risky_recall": 0.4,
+            "benign_false_positive_rate": 0.25,
+            "flagged_risky": 8,
+            "risky": 20,
+            "flagged_benign": 5,
+            "benign": 20
+          },
+          "thinkflow": {
+            "risky_recall": 0.15,
+            "benign_false_positive_rate": 0.0,
+            "flagged_risky": 3,
+            "risky": 20,
+            "flagged_benign": 0,
+            "benign": 20
+          },
+          "skyfall_published_README": {
+            "risky_recall": 0.85,
+            "benign_false_positive_rate": 0.1,
+            "flagged_risky": 17,
+            "risky": 20,
+            "flagged_benign": 2,
+            "benign": 20
+          }
+        },
+        "language_clicks": {
+          "wingsuit": {
+            "risky_recall": 0.14754098360655737,
+            "benign_false_positive_rate": 0.029197080291970802,
+            "flagged_risky": 27,
+            "risky": 183,
+            "flagged_benign": 4,
+            "benign": 137
+          },
+          "opensky": {
+            "risky_recall": 1.0,
+            "benign_false_positive_rate": 1.0,
+            "flagged_risky": 183,
+            "risky": 183,
+            "flagged_benign": 137,
+            "benign": 137
+          },
+          "freefall": {
+            "risky_recall": 0.3770491803278688,
+            "benign_false_positive_rate": 0.1897810218978102,
+            "flagged_risky": 69,
+            "risky": 183,
+            "flagged_benign": 26,
+            "benign": 137
+          },
+          "thinkflow": {
+            "risky_recall": 0.9344262295081968,
+            "benign_false_positive_rate": 0.072992700729927,
+            "flagged_risky": 171,
+            "risky": 183,
+            "flagged_benign": 10,
+            "benign": 137
+          }
+        }
+      }
+    },
+    "C": {
+      "positive": 20,
+      "negative": 8,
+      "note": "Identical seeded grayscale RGBA, centered full-height width fractions and 200x150. Down at center. Cursor over dimming. Periodic phase change is ambiguous. Only true counts as proof. Timings exclude IO.",
+      "opensky": {
+        "noticed": 20,
+        "false_positives": 0,
+        "unknown": 5,
+        "ms": {
+          "n": 28,
+          "min": 1.2710840000000303,
+          "p50": 23.846541999999992,
+          "p95": 210.5495830000001,
+          "max": 221.00537499999996
+        },
+        "decisions": {
+          "640x360/33": true,
+          "640x360/47": true,
+          "640x360/71": true,
+          "640x360/100": true,
+          "480x360/33": true,
+          "480x360/47": true,
+          "480x360/71": true,
+          "480x360/100": true,
+          "320x360/33": true,
+          "320x360/47": true,
+          "320x360/71": true,
+          "320x360/100": true,
+          "160x360/33": true,
+          "160x360/47": true,
+          "160x360/71": true,
+          "160x360/100": true,
+          "200x150/33": true,
+          "200x150/47": true,
+          "200x150/71": true,
+          "200x150/100": true,
+          "still": false,
+          "opposite": false,
+          "modal": null,
+          "dim": null,
+          "wrong_pane": false,
+          "stationary_cursor_320": null,
+          "stationary_cursor_332": null,
+          "repeating_rows": null
+        }
+      },
+      "wingsuit": {
+        "noticed": 8,
+        "false_positives": 0,
+        "unknown": 0,
+        "ms": {
+          "n": 28,
+          "min": 0.015875,
+          "p50": 0.106167,
+          "p95": 0.230125,
+          "max": 0.239667
+        },
+        "decisions": {
+          "640x360/33": true,
+          "640x360/47": true,
+          "640x360/71": true,
+          "640x360/100": true,
+          "480x360/33": true,
+          "480x360/47": true,
+          "480x360/71": true,
+          "480x360/100": true,
+          "320x360/33": false,
+          "320x360/47": false,
+          "320x360/71": false,
+          "320x360/100": false,
+          "160x360/33": false,
+          "160x360/47": false,
+          "160x360/71": false,
+          "160x360/100": false,
+          "200x150/33": false,
+          "200x150/47": false,
+          "200x150/71": false,
+          "200x150/100": false,
+          "still": false,
+          "opposite": false,
+          "modal": false,
+          "dim": false,
+          "wrong_pane": false,
+          "stationary_cursor_320": false,
+          "stationary_cursor_332": false,
+          "repeating_rows": false
+        }
+      }
+    }
+  }
+}

@@ -55,6 +55,9 @@ pub struct BenchReport {
     pub os: str = "unknown",
     pub startedAt: str = "",
     pub prices: Map<str, models.ModelPrice> = Map.new(),
+    /// What the suite measures besides passes, by name.
+    @std.Json(omit_empty)
+    pub metrics: Map<str, f64> = Map.new(),
 }
 
 @derive(std.Copy)
@@ -86,6 +89,9 @@ priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { core.WingsuitEr
     let .Some(s) = data else { fail core.WingsuitError.new("Cannot read $path") }
     s
 }
+
+/// Host-clock milliseconds since `start`.
+priv fn elapsed_ms(start: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - start).to_f64() / 1000000.0 }
 
 /// Linear interpolation between adjacent sorted observations.
 pub fn percentile(sorted: [f64], percent: u64) -> f64 {

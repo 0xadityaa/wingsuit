@@ -28,6 +28,145 @@ priv struct TurnState {
     last_note: str = "",
     approvals: u64 = 0u64,
     journal: Vec<JournalEntry> = [],
+    /// When `current` was read.
+    read_at_ms: u64 = 0u64,
+    /// What each element said when the line was chosen: the IDs in a line mean these.
+    shown: Map<u64, UIElement> = Map.new(),
+    /// The person said no, or the gate refused: this command is over.
+    declined: bool = false,
+    blocked: bool = false,
+}
+
+/// What a run remembers between turns to tell whether `done` is true.
+priv struct RunMemory {
+    asks_answered: u64 = 0u64,
+    /// A `done` goes back to the planner at most once in a run.
+    sent_back: bool = false,
+    /// That `done` said itself that the task had failed.
+    admitted: bool = false,
+    acted_since: bool = false,
+    /// Why the newest step cannot have finished the task.
+    trouble: Option<str> = .None,
+    /// A step that seemed to change nothing, and the screen before it.
+    maybe_idle: Option<(str, u64)> = .None,
+    /// Whether any step so far changed anything.
+    any_effect: bool = false,
+    last_turn: bool = false,
+}
+
+priv fn elements_by_id(obs: Observation) -> Map<u64, UIElement> {
+    let out: Map<u64, UIElement> = Map.new()
+    for e in obs.elements { out.insert(e.id, e.clone()) }
+    out
+}
+
+/// Read the screen again. Coordinates in the coming lines still belong to the last picture.
+priv fn reread(mut s: TurnState) -> bool needs { Environment, ClockSvc } {
+    let .Ok(fresh) = try Environment.observe(.Never, false) else { return false }
+    if fresh.image_jpeg is .None {
+        fresh.image_scale = s.current.image_scale
+        fresh.image_origin_x = s.current.image_origin_x
+        fresh.image_origin_y = s.current.image_origin_y
+    }
+    s.current = fresh
+    s.read_at_ms = ClockSvc.now_ms()
+    s.dirty = false
+    true
+}
+
+/// How the element a line means differs from the one now under its ID, if it does. The gate judges
+/// the new label, but "click Beta" must not become "click Pay" even where Pay is allowed.
+priv fn relabelled(id: u64, s: TurnState) -> Option<str> {
+    let .Some(was) = s.shown.get_view(id) else { return .None }
+    let .Some(now) = s.current.find_element(id) else { return .None }
+    // An editable element may take its label from its own text, which filling it changes.
+    if was.role == now.role && (same_label(was.label, now.label) || is_editable_role(now.role)) { return .None }
+    .Some("$ERR_RELABELLED: $id was ${was.role} ${std.json.encode(clip_text(was.label, 60u64))} and is now ${now.role} ${std.json.encode(clip_text(now.label, 60u64))}")
+}
+
+/// `summary` without what it quotes from the screen: "Dismissed the 'Couldn't connect' alert". A
+/// quote that never closes, or that holds another opening quote, hides nothing.
+priv fn without_quotes(summary: str) -> str {
+    // One byte each, so that quotes can be looked at bytewise: “ ” ‘ ’.
+    let text = summary.replace("\u{201c}", "\u{1}").replace("\u{201d}", "\u{2}").replace("\u{2018}", "\u{3}").replace("\u{2019}", "\u{4}")
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i = 0u64
+    while i < text.len() {
+        if quote_end(text, i) is .Some(end) { out.push_byte(' '); i = end + 1u64; continue }
+        out.push_byte(text.byte(i))
+        i += 1u64
+    }
+    let kept: Option<str> = try std.text.from_utf8_slice(out.view_of())
+    (kept ?? text).replace("\u{4}", "'")
+}
+
+/// Where the quote opening at `at` closes, if one opens there and does.
+priv fn quote_end(text: str, at: u64) -> Option<u64> {
+    let open = text.byte(at)
+    let close: u8 = match open { '"' => '"', '\'' => '\'', 1u8 => 2u8, 3u8 => 4u8, _ => return .None }
+    let single = open == '\'' || open == 3u8
+    // The apostrophe in "couldn't" opens nothing.
+    if single && at > 0u64 && is_word_byte(text.byte(at - 1u64)) { return .None }
+    for j in at + 1u64..text.len() {
+        let b = text.byte(j)
+        if b == '\n' { return .None }
+        if b == close {
+            let before = is_word_byte(text.byte(j - 1u64)) && j - 1u64 > at
+            let after = j + 1u64 < text.len() && is_word_byte(text.byte(j + 1u64))
+            if !single || !after { return .Some(j) }
+            if !before { return .None }
+        } else if b == open { return .None }
+    }
+    .None
+}
+
+/// The words in a `done` summary that say the task was not done. For a question, "the email does
+/// not say" can be the answer.
+priv fn admits_failure(summary: str, task: str) -> Option<str> {
+    let asked = fold_text(task)
+    let questions: Vec<str> = [
+        "what", "who", "when", "where", "which", "why", "how", "is", "are", "does", "do", "did", "tell", "check", "find", "look", "read",
+        "list", "count", "summarize", "show", "explain",
+    ]
+    if task.contains("?") || (questions.contains(asked.split(" ")[0]) && !has_word(asked, "and")) { return .None }
+    let text = without_quotes(summary)
+    let phrases: Vec<str> = [
+        "could not", "couldn t", "was unable", "were unable", "unable to", "failed to", "was not able", "wasn t able", "were not able",
+        "weren t able", "did not manage", "didn t manage", "not possible to", "i stopped without", "we stopped without", "i have stopped without", "we have stopped without", "cannot complete", "can t complete",
+        "not completed",
+    ]
+    if contains_word(text, phrases) is .Some(w) { return .Some(w) }
+    let stopping = contains_word(task, ["stop", "pause", "halt", "end", "quit"]) is .Some(_)
+    if !stopping && std.text.ascii_lower_str(text.trim()).starts_with("stopped:") { return .Some("stopped") }
+    .None
+}
+
+/// Decide what a `done` is worth. `.None` sends it back to the planner, which happens once.
+priv fn judge_done(summary: str, mut s: TurnState, mut memory: RunMemory) -> Option<RunOutcome> needs { Environment, ClockSvc } {
+    if s.source != "model" { return .Some(.Done(summary.clone())) }
+    let admitted = admits_failure(summary, s.task)
+    if memory.sent_back || memory.last_turn {
+        if admitted is .Some(_) { return .Some(.Failed(summary.clone())) }
+        if memory.admitted && !memory.acted_since {
+            return .Some(.Failed("the task was reported as failed, then as done, with nothing run in between: $summary"))
+        }
+        return .Some(.Done(summary.clone()))
+    }
+    let why: Option<str> = .None
+    if admitted is .Some(words) {
+        why = .Some("your own summary says \"$words\"")
+        memory.admitted = true
+    } else if memory.trouble is .Some(t) {
+        why = .Some(t.clone())
+    } else if memory.maybe_idle is .Some(idle) {
+        let (line, before) = idle
+        if reread(mut s) && s.current.fingerprint() == before { why = .Some("`$line` changed nothing on screen") }
+    }
+    let .Some(reason) = why else { return .Some(.Done(summary.clone())) }
+    memory.sent_back = true
+    memory.acted_since = false
+    s.results.push("${Action.Done(summary.clone()).line()} -> not accepted yet: $reason. Look at the screen: finish the task another way, or if it really is finished or cannot be, say so in `done`.")
+    .None
 }
 
 priv fn collect_texts(obs: Observation) -> Map<str, bool> {
@@ -101,6 +240,7 @@ priv fn record_journal(
         ms: elapsed,
         source: s.source.clone(),
         secret: is_secret,
+        twins: match elem { .Some(e) => count_twins(e, s.current), .None => 0u64 },
     }
     AuditSink.append(s.task, entry.clone())
     s.journal.push(entry)
@@ -144,6 +284,7 @@ needs { Environment, InterruptSvc, ClockSvc } {
         return .Some("screen changed during approval")
     }
     s.current = fresh
+    s.read_at_ms = ClockSvc.now_ms()
     .None
 }
 
@@ -154,7 +295,7 @@ priv fn step_line(
     raw_line: str,
     mut s: TurnState,
     mut trace: Trace,
-    mut asks_answered: u64,
+    mut memory: RunMemory,
 ) -> bool needs { Environment, Decider, InterruptSvc, OverlaySvc, ClockSvc, AuditSink } {
     let trimmed = raw_line.trim()
     if trimmed.is_empty() { return false }
@@ -186,13 +327,14 @@ priv fn step_line(
 
     match action {
         .Done(summary) => {
-            OverlaySvc.emit(.ActionLine(action.line()))
-            s.outcome = .Some(.Done(summary.clone()))
+            let judged = judge_done(summary, mut s, mut memory)
+            if judged is .Some(_) { OverlaySvc.emit(.ActionLine(action.line())) }
+            s.outcome = judged
             return true
         },
         .Ask(question) => {
-            if cfg.unattended && asks_answered < 2u64 {
-                asks_answered += 1u64
+            if cfg.unattended && memory.asks_answered < 2u64 {
+                memory.asks_answered += 1u64
                 s.results.push("${action.line()} -> nobody is available to answer. Make the most reasonable choice and finish the task; note what you assumed in `done`.")
                 return true
             }
@@ -202,10 +344,12 @@ priv fn step_line(
         },
         .Say(msg) => {
             OverlaySvc.emit(.Said(msg.clone()))
+            memory.acted_since = true
             return false
         },
         .Note(memo) => {
             s.notes.push(memo.clone())
+            memory.acted_since = true
             s.results.push("${action.line()} -> noted")
             return false
         },
@@ -241,10 +385,7 @@ priv fn step_line(
             for attempt in 0..10u64 {
                 if attempt > 0u64 { ClockSvc.sleep_ms(100u64) }
                 if attempt > 0u64 || s.dirty {
-                    if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                        s.current = fresh
-                        s.dirty = false
-                    }
+                    let _ = reread(mut s)
                 }
                 for elem in s.current.elements {
                     let check_label = std.text.ascii_lower_str(elem.label)
@@ -282,11 +423,11 @@ priv fn step_line(
     }
 
     // Re-read tree locally if an earlier action in this batch mutated the screen.
-    if s.dirty && (action.element_id() is .Some(_) || action.is_blind()) {
+    // Do the same for an element last read a while ago: a page can change while a model thinks.
+    let stale = action.is_mutating() && action.element_id() is .Some(_) && now >= s.read_at_ms + cfg.stale_read_ms
+    if stale || (s.dirty && (action.element_id() is .Some(_) || action.is_blind())) {
         let rc_start = ClockSvc.now_ms()
-        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-            s.current = fresh
-        }
+        let _ = reread(mut s)
         trace.record("recheck", rc_start, ClockSvc.now_ms())
         s.dirty = false
     }
@@ -302,9 +443,7 @@ priv fn step_line(
             }
             if foc_ok || tries >= 8u64 { break }
             ClockSvc.sleep_ms(100u64)
-            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                s.current = fresh
-            }
+            let _ = reread(mut s)
             tries += 1u64
         }
         if tries > 0u64 { trace.record("wait-for", wf_start, ClockSvc.now_ms()) }
@@ -314,14 +453,23 @@ priv fn step_line(
     if action.element_id() is .Some(id) {
         if s.current.find_element(id) is .None {
             ClockSvc.sleep_ms(120u64)
-            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                s.current = fresh
-            }
+            let _ = reread(mut s)
         }
         if s.current.find_element(id) is .None {
             s.results.push("${action.line()} -> not run: element $id is no longer on screen")
             s.failed = true
+            if action.is_mutating() { memory.trouble = .Some("`${redact_action(action, s.current).0.line()}` did not run") }
             return true
+        }
+        if action.is_mutating() {
+            if relabelled(id, s) is .Some(why) {
+                let (safe, _) = redact_action(action, s.current)
+                s.results.push("${safe.line()} -> not run: $why")
+                record_journal(mut s, trace.turn, action, "not judged", .None, why, false, now, ClockSvc.now_ms())
+                memory.trouble = .Some("`${safe.line()}` did not run")
+                s.failed = true
+                return true
+            }
         }
     }
 
@@ -347,6 +495,8 @@ priv fn step_line(
             OverlaySvc.emit(.Blocked { line: shown_action.line(), reason: reason.clone() })
             s.results.push("${shown_action.line()} -> blocked: $reason")
             record_journal(mut s, trace.turn, action, "block: $reason", .None, "blocked", false, gate_start, gate_end)
+            memory.trouble = .Some("`${shown_action.line()}` was blocked")
+            s.blocked = true
             s.failed = true
             return true
         },
@@ -361,6 +511,10 @@ priv fn step_line(
             if !ok_ap {
                 s.results.push("${shown_action.line()} -> not run: declined by user")
                 record_journal(mut s, trace.turn, action, verdict_text, .Some(false), "declined", false, gate_start, ClockSvc.now_ms())
+                // Stopping here is what the person asked for, so `done` needs no defence.
+                memory.trouble = .None
+                memory.maybe_idle = .None
+                s.declined = true
                 s.failed = true
                 return true
             }
@@ -371,6 +525,7 @@ priv fn step_line(
             if recheck_after_approval(cfg, action, mut s) is .Some(why) {
                 s.results.push("${shown_action.line()} -> not run: $why")
                 record_journal(mut s, trace.turn, action, verdict_text, approved, why, false, gate_start, ClockSvc.now_ms())
+                memory.trouble = .Some("`${shown_action.line()}` did not run")
                 s.failed = true
                 return true
             }
@@ -385,6 +540,7 @@ priv fn step_line(
 
     OverlaySvc.emit(.ActionLine(shown_action.line()))
     let act_start = ClockSvc.now_ms()
+    let before = s.current.fingerprint()
     match try Environment.perform(action, s.current) {
         .Ok(note) => {
             let act_end = ClockSvc.now_ms()
@@ -398,16 +554,24 @@ priv fn step_line(
         .Err(err) => {
             let act_end = ClockSvc.now_ms()
             trace.record("act", act_start, act_end, shown_action.line())
-            let msg = "failed: ${err.message}"
+            // Refused before any input reached the app, because the element is another one now.
+            let msg = if is_relabelled_err(err.message) { "not run: ${err.message}" } else { "failed: ${err.message}" }
             s.results.push("${shown_action.line()} -> $msg")
             OverlaySvc.emit(.Result(msg.clone()))
             record_journal(mut s, trace.turn, action.clone(), verdict_text, approved, msg, false, act_start, act_end)
+            if action.is_mutating() { memory.trouble = .Some("`${shown_action.line()}` $msg") }
+            s.dirty = true
             s.failed = true
             return true
         },
     }
 
     if action is .Wait(_) { return s.ran >= s.cap }
+    memory.trouble = .None
+    memory.maybe_idle = .None
+    memory.acted_since = true
+    let idle = action is .Scroll { .. } && ScrollOutcome.parse(s.last_note) == .Still
+    if idle && !memory.any_effect { memory.trouble = .Some("`${shown_action.line()}` moved nothing") }
     if action is .Menu(_) | .Key(_) | .Click { .. } | .Select { .. } {
         s.type_after_change = action is .Menu(_) | .Key(_)
         s.dirty = true
@@ -428,11 +592,15 @@ priv fn step_line(
                 if res.changed {
                     s.dirty = true
                     s.type_after_change = true
+                } else if action is .Click { .. } | .Select { .. } | .Drag { .. } && !s.current.has_canvas {
+                    // Only these are expected to show something; Copy or Save may well not.
+                    memory.maybe_idle = .Some((shown_action.line(), before))
                 }
                 s.needs_full_settle = true
             }
         },
     }
+    if !idle && memory.maybe_idle is .None && action.is_mutating() { memory.any_effect = true }
     trace.record("settle", settle_start, ClockSvc.now_ms())
     s.ran >= s.cap
 }
@@ -449,13 +617,14 @@ pub fn run_pilot(
     let gate_cfg = GateConfig {
         confirmations: cfg.confirmations,
         platform: cfg.platform,
+        escalate_safe_to_decider: cfg.escalate_safe_to_decider,
     }
     let actions_total = 0u64
     let approvals_total = 0u64
     let turns_total = 0u64
     let source = "model"
     let all_journal: Vec<JournalEntry> = []
-    let asks_answered = 0u64
+    let memory = RunMemory {}
     let preface = ""
 
     // Phase 0: Recipe replay (0 model calls, fallback to model if screen diverged)
@@ -480,8 +649,9 @@ pub fn run_pilot(
                 plan_start_ms: ClockSvc.now_ms(),
                 source: "recipe",
                 cap: rec.steps.len() + 2u64,
+                read_at_ms: ClockSvc.now_ms(),
             }
-            let completed = 0u64
+            let completed: Vec<str> = []
             let broke: Option<str> = .None
             for rec_step in rec.steps {
                 wait_for_human(cfg)
@@ -497,9 +667,7 @@ pub fn run_pilot(
                 if act.element_id() is .Some(_) {
                     if rstate.dirty {
                         let rc = ClockSvc.now_ms()
-                        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                            rstate.current = fresh
-                        }
+                        let _ = reread(mut rstate)
                         trace.record("recheck", rc, ClockSvc.now_ms())
                         rstate.dirty = false
                     }
@@ -507,9 +675,7 @@ pub fn run_pilot(
                     loop {
                         if rec_step.resolve(rstate.current) is .Some(_) || waited >= 10u64 { break }
                         ClockSvc.sleep_ms(120u64)
-                        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                            rstate.current = fresh
-                        }
+                        let _ = reread(mut rstate)
                         waited += 1u64
                     }
                     match rec_step.resolve(rstate.current) {
@@ -525,18 +691,16 @@ pub fn run_pilot(
                         let waited = 0u64
                         loop {
                             let ok_foc = match rstate.current.focused() {
-                                .Some(f) => f.key == wanted_key,
+                                .Some(f) => f.key == wanted_key && same_label(f.label, rec_step.label ?? ""),
                                 .None => false,
                             }
                             if ok_foc || waited >= 10u64 { break }
                             ClockSvc.sleep_ms(120u64)
-                            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
-                                rstate.current = fresh
-                            }
+                            let _ = reread(mut rstate)
                             waited += 1u64
                         }
                         let still_ok = match rstate.current.focused() {
-                            .Some(f) => f.key == wanted_key,
+                            .Some(f) => f.key == wanted_key && same_label(f.label, rec_step.label ?? ""),
                             .None => false,
                         }
                         if !still_ok {
@@ -547,7 +711,8 @@ pub fn run_pilot(
                 }
                 rstate.modal_at_start = rstate.current.has_modal
                 rstate.failed = false
-                let _ = step_line(cfg, gate_cfg, act.line(), mut rstate, mut trace, mut asks_answered)
+                rstate.shown = elements_by_id(rstate.current)
+                let _ = step_line(cfg, gate_cfg, act.line(), mut rstate, mut trace, mut memory)
                 if rstate.outcome is .Some(out) {
                     return RunResult {
                         outcome: out.clone(), turns: 0u64, actions: rstate.ran,
@@ -555,11 +720,20 @@ pub fn run_pilot(
                         source, trace, journal: rstate.journal,
                     }
                 }
+                if rstate.declined {
+                    return RunResult {
+                        outcome: .Failed("not run: you declined ${act.line()}"), turns: 0u64, actions: rstate.ran,
+                        approvals: rstate.approvals, wall_ms: ClockSvc.now_ms() - origin,
+                        source, trace, journal: rstate.journal,
+                    }
+                }
                 if rstate.failed {
-                    broke = .Some("a saved step failed")
+                    broke = .Some(if act is .Expect(_) { "the result did not appear" } else { "a saved step failed" })
                     break
                 }
-                completed += 1u64
+                if !(act is .Expect(_)) {
+                    completed.push(match rec_step.label { .Some(l) if !l.is_empty() => "${rec_step.line} (\"$l\")", _ => rec_step.line.clone() })
+                }
             }
             actions_total += rstate.ran
             approvals_total += rstate.approvals
@@ -567,7 +741,7 @@ pub fn run_pilot(
             match broke {
                 .None => {
                     return RunResult {
-                        outcome: .Done("Replayed $completed saved steps"),
+                        outcome: .Done("Replayed ${completed.len()} saved steps"),
                         turns: 0u64, actions: actions_total, approvals: approvals_total,
                         wall_ms: ClockSvc.now_ms() - origin,
                         source: "recipe", trace, journal: all_journal,
@@ -584,8 +758,8 @@ pub fn run_pilot(
                     }
                     source = "recipe+model"
                     OverlaySvc.emit(.Note("recipe diverged ($reason); handing over to model"))
-                    if completed > 0u64 {
-                        preface = "\n\nSome earlier steps were already executed. Check the screen and finish only what remains."
+                    if !completed.is_empty() {
+                        preface = "\n\nThese steps were already carried out, in this order:\n${std.text.join(completed, "\n")}\nThen it stopped: $reason. Do not repeat them. Check the screen and finish only what remains."
                     }
                 },
             }
@@ -606,9 +780,18 @@ pub fn run_pilot(
                 plan_start_ms: ClockSvc.now_ms(),
                 source: "instant",
                 cap: instant_acts.len() + 1u64,
+                read_at_ms: ClockSvc.now_ms(),
+                shown: elements_by_id(obs_probe),
             }
             for act in instant_acts {
-                let _ = step_line(cfg, gate_cfg, act.line(), mut istate, mut trace, mut asks_answered)
+                let _ = step_line(cfg, gate_cfg, act.line(), mut istate, mut trace, mut memory)
+                if act is .Scroll { .. } && !istate.failed && istate.outcome is .None {
+                    match ScrollOutcome.parse(istate.last_note) {
+                        .Moved => (),
+                        .Still => istate.outcome = .Some(.Done("Nothing moved")),
+                        .Unknown => istate.outcome = .Some(.Done("Sent the scroll; could not tell whether anything moved")),
+                    }
+                }
                 if istate.outcome is .Some(out) {
                     for je in istate.journal { all_journal.push(je.clone()) }
                     return RunResult {
@@ -620,17 +803,24 @@ pub fn run_pilot(
                 }
                 if istate.failed { break }
             }
-            if !istate.failed {
-                for je in istate.journal { all_journal.push(je.clone()) }
+            for je in istate.journal { all_journal.push(je.clone()) }
+            actions_total += istate.ran
+            approvals_total += istate.approvals
+            let last = if istate.results.is_empty() { "" } else { istate.results[istate.results.len() - 1u64].clone() }
+            // A no is a no: the planner would only propose the same step in other words.
+            let ended: Option<RunOutcome> = if istate.declined || istate.blocked { .Some(.Failed(last.clone())) }
+                else if !istate.failed { .Some(.Done("Completed instant command")) }
+                else { .None }
+            if ended is .Some(out) {
                 return RunResult {
-                    outcome: .Done("Completed instant command"),
-                    turns: 0u64, actions: actions_total + istate.ran,
-                    approvals: approvals_total + istate.approvals,
+                    outcome: out.clone(), turns: 0u64, actions: actions_total, approvals: approvals_total,
                     wall_ms: ClockSvc.now_ms() - origin,
                     source: "instant", trace, journal: all_journal,
                 }
             }
-            // Instant guess did not apply; fall through to the model.
+            // The guess did not apply here. The model takes over and hears what happened.
+            preface.push("\n\nA quick attempt was made first: $last. Work from the screen below.")
+            memory = RunMemory {}
         }
     }
 
@@ -752,7 +942,10 @@ pub fn run_pilot(
             plan_start_ms: ClockSvc.now_ms(),
             notes: notes.clone(),
             source: "model",
+            read_at_ms: obs_end,
+            shown: elements_by_id(obs),
         }
+        memory.last_turn = turn == max_turns
         let splitter = LineSplitter.new()
         let held: Vec<str> = []
         let stop_turn = false
@@ -769,7 +962,7 @@ pub fn run_pilot(
                     for ln in lines {
                         if !cfg.stream_execution {
                             held.push(ln.clone())
-                        } else if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut asks_answered) {
+                        } else if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut memory) {
                             stop_turn = true
                             return false
                         }
@@ -793,12 +986,12 @@ pub fn run_pilot(
                 if !cfg.stream_execution {
                     held.push(rest)
                 } else {
-                    let _ = step_line(cfg, gate_cfg, rest, mut state, mut trace, mut asks_answered)
+                    let _ = step_line(cfg, gate_cfg, rest, mut state, mut trace, mut memory)
                 }
             }
         }
         for ln in held {
-            if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut asks_answered) { break }
+            if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut memory) { break }
         }
         trace.record("model", model_start, ClockSvc.now_ms())
 

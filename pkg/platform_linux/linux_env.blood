@@ -22,6 +22,12 @@ pub fn open_linux_display(name: str) -> bool needs { LinuxShim } {
 }
 
 pub layer LiveX11Backend: X11Backend needs { LinuxShim } {
+    fn pointer() -> Option<(f64,f64)> {
+        let x = 0i32
+        let y = 0i32
+        if LinuxShim.pointer(mut x,mut y)==1i32 { return .Some((x.to_f64(),y.to_f64())) }
+        .None
+    }
     fn active() -> ActiveWindow fails { core.WingsuitError } {
         let buf = Vec.filled(65536u64, 0u8)
         let n = LinuxShim.active_window(mut buf, 65536i32)
@@ -101,17 +107,23 @@ priv fn do_scroll(target: Option<core.Target>, dir: core.ScrollDir, amount: u64,
     let n = amount.to_i32()
     let dx = match dir { .Left => -n, .Right => n, _ => 0i32 }
     let dy = match dir { .Up => -n, .Down => n, _ => 0i32 }
-    let before: Option<image.Image> = if dy != 0i32 { .Some(X11Backend.capture()?) } else { .None }
+    let anchor: Option<(f64,f64)> = if target is .None { X11Backend.pointer() } else { .Some((x,y)) }
+    let before: Option<image.Image> = if dy != 0i32 { try X11Backend.capture() } else { .None }
     if !X11Backend.scroll(x, y, target is .Some(_), dx, dy) { fail core.WingsuitError.new("X11 scroll failed") }
     if before is .Some(a) {
         core.ClockSvc.sleep_ms(80u64)
-        let b = X11Backend.capture()?
-        if a.w != b.w || a.h != b.h { return "screen resized during scroll" }
-        let check = vision.verify_vertical_scroll(a.pixels, b.pixels, a.w.to_u64(), a.h.to_u64(), dy > 0i32, 600)
-        if !check.moved { return "no vertical scroll detected" }
-        return "scrolled ${check.shift_px}px"
+        let .Ok(b) = try X11Backend.capture() else { return "scroll unknown" }
+        if a.w != b.w || a.h != b.h { return "scroll unknown" }
+        let w = a.w.to_u64()
+        let h = a.h.to_u64()
+        let .Some((ax,ay)) = anchor else { return "scroll unknown" }
+        if ax<0.0 || ay<0.0 || ax>=w.to_f64() || ay>=h.to_f64() { return "scroll unknown" }
+        let px = ax.to_u64()
+        let py = ay.to_u64()
+        let check = vision.verify_vertical_scroll_at(a.pixels, b.pixels, w, h, dy > 0i32, 600, px, py)
+        return if check.moved { "scrolled" } else { "still" }
     }
-    "scrolled"
+    "scroll unknown"
 }
 
 pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11Backend, core.ClockSvc } {

@@ -196,7 +196,7 @@ pub layer MacEnvironment(cfg: MacEnvConfig): core.Environment needs { MacShim, c
     }
 
     fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
-        let mark = MacShim.screen_change_count()
+        let mark = MacShim.screen_mark()
         let (pid, slots, window) = std.sync.Shared.with_mutex(cell) { st =>
             st.change_mark = mark
             (st.pid, st.slots.clone(), st.window_frame)
@@ -321,6 +321,7 @@ pub fn SettlePace.is_settled(p: SettlePace, waited_ms: u64, still_ms: u64, chang
     if changed { still_ms >= p.quiet_ms } else { waited_ms >= p.start_ms }
 }
 
+/// The stream discounts continuously changing patches before incrementing its counter.
 priv fn settle_by_screen(mark: i32, start: u64, pace: SettlePace) -> core.SettleResult needs { MacShim, core.ClockSvc } {
     let last = mark
     let still_since = start
@@ -371,6 +372,15 @@ priv fn pointer_note(code: i32, done: str, x: f64, y: f64) -> str needs { MacShi
         fail core.WingsuitError.new("a window of $who is on top at that point, so nothing was done; use an element number, a menu command, or a key instead")
     }
     action_note(code, done)?
+}
+
+priv fn scroll_result(a: Shot, b: Shot, x: f64, y: f64, down: bool) -> str {
+    if a.img.w!=b.img.w || a.img.h!=b.img.h || a.scale!=b.scale || a.scale<=0.0 || a.origin_x!=b.origin_x || a.origin_y!=b.origin_y { return "scroll unknown" }
+    let px = (x-a.origin_x)/a.scale
+    let py = (y-a.origin_y)/a.scale
+    if px<0.0 || py<0.0 || px>=a.img.w.to_f64() || py>=a.img.h.to_f64() { return "scroll unknown" }
+    let check = vision.verify_vertical_scroll_at(a.img.pixels,b.img.pixels,a.img.w.to_u64(),a.img.h.to_u64(),down,600,px.to_u64(),py.to_u64())
+    if check.moved { "scrolled" } else { "still" }
 }
 
 priv fn perform_action(
@@ -463,7 +473,12 @@ priv fn perform_action(
                     .None => fail core.WingsuitError.new("there is no window to scroll"),
                 },
             }
-            pointer_note(MacShim.scroll(x, y, 1i32, dx, dy, hands.pid, bg), "scrolled", x, y)?
+            let before: Option<Shot> = if cfg.background || dy==0i32 { .None } else { shot_from_stream(cfg,hands.window) }
+            let _ = pointer_note(MacShim.scroll(x, y, 1i32, dx, dy, hands.pid, bg), "wheel sent", x, y)?
+            let .Some(a) = before else { return "scroll unknown" }
+            core.ClockSvc.sleep_ms(100u64)
+            let .Some(b) = shot_from_stream(cfg,hands.window) else { return "scroll unknown" }
+            scroll_result(a,b,x,y,dy>0i32)
         },
         .Drag { from, to } => {
             check_front(cfg, hands)?

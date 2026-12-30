@@ -21,6 +21,10 @@ needs {
         "hangar" => bench.run_hangar_suite(opts)?,
         "miniwob" => bench.run_miniwob_suite(opts)?,
         "real" => bench.run_real_suite(opts)?,
+        "everyday" => bench.run_everyday_suite(opts)?,
+        "context-risk" => bench.run_context_risk_suite(opts)?,
+        "languages" => bench.run_languages_suite(opts)?,
+        "scroll-matrix" => bench.run_scroll_matrix_suite(opts)?,
         other => fail core.WingsuitError.new("unknown suite \"$other\""),
     }
     report_bench(summary)?
@@ -62,7 +66,11 @@ needs {
         .Help => print_line(help_text())?,
         .Version => print_line("wingsuit $VERSION")?,
         .Demo => print_line(demo_report()?)?,
-        .Doctor { request } => print_line(describe_findings(inspect_computer(request)))?,
+        .Doctor(args) => {
+            // A picture needs a screen, which only `main` may provide.
+            if !args.save_frame.is_empty() { return .None }
+            return .Some(report_findings(inspect_computer(args.request), args.json)?)
+        },
         .BodyServer(args) => return .Some(serve_body(args)?),
         .Bench(opts) => return .Some(run_bench(opts)?),
         .ListRecipes => print_line(describe_recipes(load_recipes(DataDir.from_env()?.recipes_path())?))?,
@@ -135,6 +143,26 @@ pub fn main() -> u8 {
         try {
             let command = parse_args(std.os.args())?
             if run_simple(command)? is .Some(code) { return code }
+            if command is .Doctor(args) {
+                let found = inspect_computer(args.request)
+                found.frame = .Some(match found.host {
+                    // Bodies that only look: no watchdog, no overlay, and nothing here calls `perform`.
+                    .Mac => try {
+                        start_mac(.See { som: false, out_image: "" })?
+                        provide { core.SysClock, platform_mac.MacEnvironment(mac_view_config("")?) } { save_diagnostic_frame(args.save_frame)? }
+                    },
+                    .Linux => try {
+                        if !platform_linux.open_linux_display("") { fail core.WingsuitError.new("cannot open the X11 display; is DISPLAY set?") }
+                        defer platform_linux.LinuxShim.display_close()
+                        provide {
+                            platform_linux.LiveX11Backend, core.SysClock,
+                            platform_linux.LinuxEnvironment(platform_linux.LinuxEnvConfig {}),
+                        } { save_diagnostic_frame(args.save_frame)? }
+                    },
+                    .Other => .Err(core.WingsuitError.new("there is no desktop support here")),
+                })
+                return report_findings(found, args.json)?
+            }
             let (job, body, plan) = plan_job(command, detect_host())?
             let home = std.sys.Env.var("HOME") ?? ""
             match plan.supervisor {
@@ -158,7 +186,7 @@ pub fn main() -> u8 {
                         platform_linux.LiveX11Backend, core.SysClock, platform_linux.LinuxInterrupt(home),
                         TerminalOverlay(can_ask(job)),
                         platform_linux.LinuxEnvironment(platform_linux.LinuxEnvConfig {}),
-                    } { do_job(job, plan.platform)? }
+                    } { do_typed_job(job, plan.platform)? }
                 },
                 .Terminal => provide { core.SysClock, StopfileInterrupt(home), TerminalOverlay(can_ask(job)) } {
                     run_in_browser(job, body)?

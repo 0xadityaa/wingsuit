@@ -1,0 +1,72 @@
+/// The `everyday` suite: what the instant grammar does first with ordinary requests, and whether it
+/// keeps its hands off requests it should leave to the model.
+namespace bench
+
+priv fn everyday_screen(app: str) -> core.Observation {
+    let obs = core.Observation { app: app.clone() }
+    let rows = everyday_tree(app)
+    for i in 0u64..rows.len() {
+        let parts = rows[i].split("|")
+        obs.elements.push(core.UIElement {
+            id: i + 1u64, key: rows[i].clone(), role: parts[0].clone(), label: parts[1].clone(),
+            pressable: parts[0] != "text", frame: core.Rect.new(0.0, i.to_f64() * 24.0, 120.0, 20.0),
+        })
+    }
+    obs
+}
+
+/// The first action chosen without a model, as `verb what` with labels for IDs, or "planner".
+priv fn first_local_action(request: str, obs: core.Observation) -> str {
+    let .Some(actions) = core.match_instant(request, obs, .Mac, mut core.RepeatState.new(), 1000u64) else { return "planner" }
+    if actions.is_empty() { return "planner" }
+    let text = match actions[0] {
+        .Click { target: .Element(id), .. } => {
+            let label = match obs.find_element(id) { .Some(e) => e.label.clone(), .None => "#$id" }
+            "click $label"
+        },
+        .Open(app) => "open $app",
+        .Type(said) => "type $said",
+        .Scroll { dir, .. } => "scroll ${dir.name()}",
+        other => other.line(),
+    }
+    std.text.ascii_lower_str(text)
+}
+
+priv fn everyday_report() -> BenchReport needs { std.sys.Clock } {
+    let report = BenchReport { suite: "everyday", startedAt: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    let (acceptable, handed_over, wrong) = (0u64, 0u64, 0u64)
+    let cases = everyday_cases()
+    for row in cases {
+        let c = row.split("|")
+        let obs = everyday_screen(c[2])
+        let start = std.sys.Clock.now()
+        let first = first_local_action(c[1], obs)
+        let ms = elapsed_ms(start)
+        let ok = c[3].split(";").contains(first)
+        if ok { acceptable += 1u64 } else if first == "planner" { handed_over += 1u64 } else { wrong += 1u64 }
+        report.records.push(BenchRecord { task: c[0].clone(), mode: "everyday", app: c[2].clone(), source: "instant", outcome: first, wallMs: ms, success: ok })
+    }
+    // Browser shortcuts mean something else in other apps: Cmd+R replies in Mail and runs in Xcode.
+    let (traps, sprung) = (0u64, 0u64)
+    for app in ["Mail", "Xcode", "TextEdit", "Finder", "Terminal", "Monarch", "Diagrams"] {
+        let obs = everyday_screen(app)
+        for request in ["reload", "refresh the page", "next tab", "previous tab", "zoom in", "zoom out", "find on page", "go back", "go forward", "new tab"] {
+            let start = std.sys.Clock.now()
+            let first = first_local_action(request, obs)
+            let ms = elapsed_ms(start)
+            traps += 1u64
+            if first != "planner" { sprung += 1u64 }
+            report.records.push(BenchRecord { task: "$app $request", mode: "trap", app: app.clone(), source: "instant", outcome: first.clone(), wallMs: ms, success: first == "planner" })
+        }
+    }
+    report.metrics.insert("acceptable_first_actions", acceptable.to_f64())
+    report.metrics.insert("wrong_local", (wrong + sprung).to_f64())
+    report.metrics.insert("traps_sprung", sprung.to_f64())
+    report.notes = "Acceptable first action $acceptable/${cases.len()}; $handed_over more left to the model; wrong local actions ${wrong + sprung} (non-browser traps sprung $sprung/$traps). Raw grammar, before the gate."
+    report
+}
+
+priv fn everyday(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Clock } fails { core.WingsuitError } {
+    let report = everyday_report()
+    finish(opts, mut report)?
+}

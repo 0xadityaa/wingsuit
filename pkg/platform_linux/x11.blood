@@ -1,6 +1,7 @@
 namespace platform_linux
 
 pub extern service LinuxShim {
+    fn pointer(mut x: i32, mut y: i32) -> i32 = "ws_linux_pointer"
     fn ping() -> i32 = "ws_linux_ping"
     fn display_open(@ptr name: [u8]) -> i32 = "ws_linux_display_open"
     fn display_close() = "ws_linux_display_close"
@@ -68,6 +69,7 @@ pub fn normalize_linux_combo(combo: str) -> str {
 }
 
 pub service X11Backend {
+    fn pointer() -> Option<(f64,f64)>
     fn active() -> ActiveWindow fails { core.WingsuitError }
     fn vaults() -> Vec<core.Rect> fails { core.WingsuitError }
     fn capture() -> image.Image fails { core.WingsuitError }

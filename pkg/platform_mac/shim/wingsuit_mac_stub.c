@@ -140,6 +140,7 @@ int32_t ws_mac_screen_capture_rgba(uint8_t *out, int32_t cap, int32_t *out_w, in
     return WS_ERR_FAILED;
 }
 int32_t ws_mac_screen_change_count(void) { return 0; }
+int32_t ws_mac_screen_mark(void) { return 0; }
 void ws_mac_screen_stop(void) {}
 double ws_mac_screen_scale(void) { return 0.0; }
 void ws_mac_screen_focus(double x, double y, double w, double h) {

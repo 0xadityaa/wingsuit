@@ -46,6 +46,11 @@ pub struct VoiceConfig {
     pub prefetch_ttl_ms: u64 = 400u64,
     /// `false` transcribes only after the endpoint (the baseline for benchmarks).
     pub speculative: bool = true,
+    /// Most recent TTS playback, in ClockSvc time. Empty disables echo filtering.
+    pub last_reply: str = "",
+    pub reply_started_ms: u64 = 0u64,
+    pub reply_ended_ms: u64 = 0u64,
+    pub echo_tail_ms: u64 = 400u64,
 }
 
 /// Loudness of one block, measured around its mean so a DC offset is not signal.

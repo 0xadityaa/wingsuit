@@ -2,7 +2,6 @@
 namespace cli
 
 /// Everything the report is built from. Holds which keys are set, never their values.
-@derive(std.Show)
 pub struct Findings {
     pub host: HostOs,
     /// Missing macOS permissions, as System Settings names them.
@@ -14,7 +13,31 @@ pub struct Findings {
     pub keys: Vec<(str, bool)> = [],
     pub planner: str = "",
     pub decider: str = "",
+    /// What `--save-frame` saved, or why it could not; `.None` when it was not asked for.
+    pub frame: Option<Result<str, core.WingsuitError>> = .None,
 }
+
+/// One line of `wingsuit doctor --json`. The names and fields are an interface: add, do not rename.
+@derive(std.Eq, std.Show, std.Json)
+pub struct DoctorCheck {
+    pub name: str,
+    /// "ok", "missing" for something optional that is not set up, or "fail" for something that stops
+    /// wingsuit from working here.
+    pub status: str,
+    pub text: str,
+    /// What to do about it; empty when there is nothing to do.
+    pub fix: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct DoctorReport {
+    /// No check has the status "fail".
+    pub healthy: bool,
+    pub checks: Vec<DoctorCheck>,
+}
+
+/// The coding CLIs that can plan, by the program they run. `$program-cli` is the provider's name.
+priv const CLI_PROGRAMS: [str; 4] = ["claude", "codex", "opencode", "agy"]
 
 /// Environment variables that hold a credential wingsuit can use.
 priv fn key_names() -> Vec<str> {
@@ -37,23 +60,36 @@ priv fn describe_mic(status: platform_mac.MacMicStatus) -> str {
     }
 }
 
+/// `text` without credentials. A key pasted into `WINGSUIT_MODEL` comes back in an error message or
+/// a model name, so everything built from the environment goes through here.
+priv fn hide_keys(text: str) -> str needs { std.sys.Env } {
+    let out = text.clone()
+    for name in key_names() {
+        let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
+        let key = value.trim()
+        if key.len() >= 4u64 { out = out.replace(key, "(hidden)") }
+    }
+    if core.secret_in_text(out) is .Some(kind) { return "none: WINGSUIT_MODEL or WINGSUIT_DECIDER holds what looks like $kind, not a model name" }
+    out
+}
+
 /// The parts that are the same on every system.
 pub fn inspect_setup(host: HostOs) -> Findings needs { std.sys.Env, std.sys.Fs } {
     let found = Findings { host, display: std.sys.Env.var("DISPLAY") ?? "" }
-    for program in ["claude", "codex"] { found.programs.push((program.clone(), find_program(program))) }
+    for program in CLI_PROGRAMS { found.programs.push((program.clone(), find_program(program))) }
     for name in key_names() {
         let is_set = std.sys.Env.var_non_empty(name) is .Some(_)
         found.keys.push((name.clone(), is_set))
     }
-    found.planner = match try resolve_planner("") { .Ok(spec) => spec.name(), .Err(e) => "none: ${e.message}" }
-    found.decider = match try resolve_decider("") {
+    found.planner = hide_keys(match try resolve_planner("") { .Ok(spec) => spec.name(), .Err(e) => "none: ${e.message}" })
+    found.decider = hide_keys(match try resolve_decider("") {
         .Ok(spec) => match spec {
             .RulesOnly => "none; unclear actions ask you",
             .Heuristic => "heuristic",
             .Gemini { model, .. } | .Jev { model, .. } | .Classifier { model, .. } => model.clone(),
         },
         .Err(e) => "none: ${e.message}",
-    }
+    })
     found
 }
 
@@ -93,5 +129,118 @@ pub fn describe_findings(f: Findings) -> str {
     out.push("")
     out.push("Keys (values are never shown)")
     for (name, is_set) in f.keys { out.push("  $name: ${if is_set { "set" } else { "not set" }}") }
+    if f.frame is .Some(frame) {
+        out.push("")
+        out.push("Picture")
+        out.push(match frame { .Ok(text) => "  $text", .Err(e) => "  none: ${e.message}" })
+    }
     std.text.join(out, "\n")
+}
+
+/// The planner's CLI when the planner is one that is not installed.
+priv fn absent_planner_cli(f: Findings) -> Option<str> {
+    for (program, path) in f.programs {
+        if path is .None && f.planner.starts_with("$program-cli/") { return .Some(program.clone()) }
+    }
+    .None
+}
+
+/// The same findings for programs to read.
+pub fn doctor_report(f: Findings) -> DoctorReport {
+    let checks: Vec<DoctorCheck> = []
+    match f.host {
+        .Mac => {
+            checks.push(DoctorCheck { name: "desktop", status: "ok", text: "macOS" })
+            for name in ["Accessibility", "Screen Recording", "Input Monitoring"] {
+                let id = std.text.ascii_lower_str(name).replace(" ", "_")
+                checks.push(if is_one_of(name, f.missing) {
+                    DoctorCheck {
+                        name: id, status: "fail", text: "not allowed",
+                        fix: "Run `wingsuit doctor --request`, allow the app that runs wingsuit (your terminal) in System Settings > Privacy & Security > $name, then restart it.",
+                    }
+                } else { DoctorCheck { name: id, status: "ok", text: "allowed" } })
+            }
+            // Only `listen` needs it.
+            let heard = f.mic == describe_mic(.Allowed)
+            checks.push(DoctorCheck {
+                name: "microphone", status: if heard { "ok" } else { "missing" }, text: f.mic.clone(),
+                fix: if heard { "" } else { "Run `wingsuit listen` once, or allow it in System Settings > Privacy & Security > Microphone." },
+            })
+        },
+        .Linux => checks.push(if f.display.is_empty() {
+            DoctorCheck { name: "desktop", status: "fail", text: "DISPLAY is not set", fix: "Start wingsuit from an X11 session, or use --cdp or --remote-body." }
+        } else { DoctorCheck { name: "desktop", status: "ok", text: "X11 on DISPLAY ${f.display}" } }),
+        .Other => checks.push(DoctorCheck { name: "desktop", status: "fail", text: "no desktop support here", fix: "Use --cdp or --remote-body." }),
+    }
+    checks.push(if f.planner.starts_with("none") {
+        DoctorCheck {
+            name: "planner", status: "fail", text: f.planner.clone(),
+            fix: "Install Claude Code or Codex and sign in, or set an API key and WINGSUIT_MODEL=provider:model.",
+        }
+    } else if absent_planner_cli(f) is .Some(program) {
+        DoctorCheck { name: "planner", status: "fail", text: "${f.planner}, but $program is not on PATH", fix: "Install $program, or choose another model with WINGSUIT_MODEL." }
+    } else { DoctorCheck { name: "planner", status: "ok", text: f.planner.clone() } })
+    // Having no safety model is a choice; naming one that cannot work stops every run.
+    checks.push(if f.decider.starts_with("none: ") {
+        DoctorCheck { name: "safety_model", status: "fail", text: f.decider.clone(), fix: "Correct or unset WINGSUIT_DECIDER." }
+    } else { DoctorCheck { name: "safety_model", status: "ok", text: f.decider.clone() } })
+    for (program, path) in f.programs {
+        checks.push(match path {
+            .Some(at) => DoctorCheck { name: "cli.$program", status: "ok", text: at.clone() },
+            .None => DoctorCheck { name: "cli.$program", status: "missing", text: "not found on PATH", fix: "Install it to use the $program-cli models." },
+        })
+    }
+    for (name, is_set) in f.keys {
+        checks.push(if is_set { DoctorCheck { name: "key.$name", status: "ok", text: "present" } } else {
+            DoctorCheck { name: "key.$name", status: "missing", text: "missing", fix: "Set $name to use the service it belongs to." }
+        })
+    }
+    if f.frame is .Some(frame) {
+        checks.push(match frame {
+            .Ok(text) => DoctorCheck { name: "frame", status: "ok", text: text.clone() },
+            .Err(e) => DoctorCheck { name: "frame", status: "fail", text: e.message.clone(), fix: "Unlock the screen, bring a window to the front, and allow Accessibility and Screen Recording." },
+        })
+    }
+    let healthy = for c in checks { if c.status == "fail" { break false } } else { true }
+    DoctorReport { healthy, checks }
+}
+
+/// Print the findings. As JSON, anything that needs fixing is a failure; as text, only a picture that
+/// was asked for and not saved.
+priv fn report_findings(f: Findings, json: bool) -> u8 needs { std.sys.Stdio } fails { core.WingsuitError } {
+    if json {
+        let report = doctor_report(f)
+        print_line(std.json.encode(report))?
+        return if report.healthy { 0u8 } else { 1u8 }
+    }
+    print_line(describe_findings(f))?
+    if f.frame is .Some(.Err(_)) { 1u8 } else { 0u8 }
+}
+
+/// Whether every pixel has nearly the same colour, give or take JPEG noise.
+priv fn is_flat(img: image.Image) -> bool {
+    for i in 0u64..img.pixels.len() {
+        if i % 4u64 == 3u64 { continue }
+        let (a, b) = (img.pixels[i], img.pixels[i % 4u64])
+        if (if a > b { a - b } else { b - a }) > 6u8 { return false }
+    }
+    true
+}
+
+/// Save one picture of what the body sees and say what was saved. Only looks: it never calls
+/// `perform`. Password fields are blacked out here as well, whatever the body already did.
+pub fn save_diagnostic_frame(path: str) -> str
+needs { core.Environment, std.sys.Fs, std.sys.Stdio } fails { core.WingsuitError } {
+    let obs = core.Environment.observe(.Always, false)?
+    let .Some(bytes) = obs.image_jpeg else { fail core.WingsuitError.new("the screen gave no picture; is Screen Recording allowed?") }
+    let decoded: Option<image.Image> = try image.decode(bytes, image.Caps.default())
+    let .Some(img) = decoded else { fail core.WingsuitError.new("the screen gave a picture that cannot be read") }
+    if is_flat(img) { fail core.WingsuitError.new("the picture is one flat colour: Screen Recording may be off, or the whole window is protected") }
+    vision.mask_secure_elements(mut img, obs)
+    let encoded: Option<Vec<u8>> = try image.jpeg_encode(img, 82u32)
+    let .Some(jpeg) = encoded else { fail core.WingsuitError.new("could not encode the picture as a JPEG") }
+    save_picture(path, jpeg)?
+    let secure = 0u64
+    for e in obs.elements { if e.secure { secure += 1u64 } }
+    "saved $path, ${img.w} x ${img.h} pixels, $secure password fields blacked out"
 }

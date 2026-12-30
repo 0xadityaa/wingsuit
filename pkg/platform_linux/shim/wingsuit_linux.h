@@ -4,6 +4,7 @@
 
 // Status calls return 1 on success, 0 on failure. JSON calls return byte
 // length excluding the terminating NUL, or 0 on error (including overflow).
+int32_t ws_linux_pointer(int32_t *x, int32_t *y);
 int32_t ws_linux_ping(void);
 int32_t ws_linux_display_open(const char *name);
 void ws_linux_display_close(void);

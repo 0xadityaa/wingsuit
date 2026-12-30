@@ -78,6 +78,7 @@ int32_t ws_mac_screen_start(int32_t max_long_edge);
 int32_t ws_mac_screen_capture_rgba(uint8_t *out, int32_t cap, int32_t *out_w, int32_t *out_h);
 /// Frames so far that differ visibly from the one before.
 int32_t ws_mac_screen_change_count(void);
+int32_t ws_mac_screen_mark(void);
 void ws_mac_screen_stop(void);
 /// Screen points per captured pixel; 0 when the stream is not running.
 double ws_mac_screen_scale(void);

@@ -75,6 +75,7 @@ pub fn format_element_line(e: UIElement) -> str {
     if e.expanded is .Some(exp) {
         s.push(if exp { " *expanded" } else { " *collapsed" })
     }
+    if !e.color.is_empty() { s.push(" color=${clip_text(e.color, 24u64)}") }
     if !e.enabled { s.push(" (disabled)") }
     s
 }
@@ -162,23 +163,36 @@ pub fn estimate_tokens(text: str) -> u64 {
     if n < 1u64 { 1u64 } else { n }
 }
 
+/// An element only a picture explains: a canvas, a clickable drawing, or something to drag.
+priv fn needs_eyes(e: UIElement) -> bool {
+    let role = std.text.ascii_lower_str(e.role)
+    if role == "canvas" || role == "draggable" { return true }
+    let drawing = role == "svg" || role == "graphics-document" || role == "graphics-object" || role == "graphics-symbol"
+    if drawing && (e.pressable || e.label.is_empty()) { return true }
+    contains_word(e.label, ["draggable", "drag handle", "drag to reorder", "drag and drop", "drop here"]) is .Some(_)
+}
+
 /// Determines whether attaching a screenshot + Set-of-Marks will meaningfully improve grounding.
-/// Triggers on sparse AX trees, canvas/SVG presence, or visual/spatial task keywords.
+/// Triggers on sparse AX trees, canvas/SVG/draggable elements, or visual/spatial task keywords.
 pub fn needs_visual_grounding(task: str, obs: Observation, sparse_threshold: u64) -> bool {
     if obs.has_canvas { return true }
     if obs.interactive_count() < sparse_threshold { return true }
-    let t = std.text.ascii_lower_str(task)
-    let visual_words = [
-        "canvas", "svg", "color", "colour", "shade", "shape", "angle", "circle",
+    for e in obs.elements {
+        if needs_eyes(e) { return true }
+    }
+    // Whole words only: "shared" is not "red" and "diagram" is not "ram".
+    let visual_words: Vec<str> = [
+        "canvas", "svg", "color", "colour", "colored", "coloured", "shade", "shape", "angle", "circle",
         "square", "rectangle", "triangle", "pentagon", "hexagon", "polygon",
-        "draw", "sketch", "slider", "swatch", "grid", "chart", "graph",
-        "image", "photo", "icon", "red", "green", "blue", "yellow", "pink",
+        "draw", "drawing", "sketch", "slider", "swatch", "grid", "chart", "graph",
+        "image", "photo", "picture", "icon", "red", "green", "blue", "yellow", "pink",
         "purple", "orange", "grey", "gray", "black", "white", "hue",
-        "bright", "darkest", "lightest", "bisect", "midpoint", "tic-tac-toe",
-        "hot-cold", "warmer", "colder", "colorwheel", "drag ", "coordinate",
+        "bright", "brightest", "darkest", "lightest", "bisect", "midpoint", "tic tac toe",
+        "hot cold", "warmer", "colder", "colorwheel", "drag", "dragging", "coordinate",
     ]
+    let words = " ${fold_text(task)} "
     for w in visual_words {
-        if t.contains(w) { return true }
+        if words.contains(" $w ") || words.contains(" ${w}s ") { return true }
     }
     false
 }

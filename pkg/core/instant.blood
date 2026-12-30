@@ -11,19 +11,37 @@ pub struct RepeatState {
 
 pub fn RepeatState.new() -> RepeatState { RepeatState {} }
 
+/// Whether `app_name` is a web browser. Names match whole, because "Monarch" is not Arc and
+/// "Diagrams" is not Dia. Families with channels ("Google Chrome Canary") match by their first words.
 pub fn is_known_browser(app_name: str) -> bool {
-    let app = std.text.ascii_lower_str(app_name)
-    let browsers = [
-        "safari", "chrome", "chromium", "arc", "firefox", "edge",
-        "brave", "dia", "opera", "vivaldi", "zen", "orion",
+    let app = std.text.ascii_lower_str(app_name.trim())
+    for ext in [".exe", ".app"] {
+        if app.ends_with(ext) { app = app[0..app.len() - ext.len()].trim() }
+    }
+    let names: Vec<str> = [
+        "chrome", "msedge", "edge", "arc", "orion", "zen", "zen browser", "dia", "comet", "vivaldi", "duckduckgo",
+        "librewolf", "tor browser", "mullvad browser", "waterfox", "floorp", "thorium", "whale", "epiphany", "gnome web",
+        "konqueror", "brave", "browser", "web browser",
     ]
-    for b in browsers {
-        if app.contains(b) { return true }
+    if names.contains(app) { return true }
+    let families: Vec<str> = [
+        "google chrome", "google-chrome", "chromium", "microsoft edge", "microsoft-edge", "mozilla firefox", "firefox", "safari",
+        "brave browser", "brave-browser", "opera", "vivaldi", "orion",
+    ]
+    for f in families {
+        if app == f || app.starts_with("$f ") || app.starts_with("$f-") { return true }
     }
     false
 }
 
-priv fn strip_polite_prefix(raw: str) -> str {
+/// A file manager, where "open downloads" means the folder in front of the person.
+priv fn is_file_browser(app_name: str) -> bool {
+    let names: Vec<str> = ["finder", "files", "nautilus", "org.gnome.nautilus", "dolphin", "thunar", "nemo", "pcmanfm", "file explorer", "explorer", "path finder", "forklift"]
+    names.contains(std.text.ascii_lower_str(app_name.trim()))
+}
+
+/// Politeness before the command only: "type yes please" keeps its "please".
+priv fn strip_polite_lead(raw: str) -> str {
     let s = raw.trim()
     let lower = std.text.ascii_lower_str(s)
     let prefixes = [
@@ -32,9 +50,15 @@ priv fn strip_polite_prefix(raw: str) -> str {
     ]
     for p in prefixes {
         if lower.starts_with(p) {
-            return strip_polite_prefix(s[p.len()..s.len()])
+            return strip_polite_lead(s[p.len()..s.len()])
         }
     }
+    s
+}
+
+priv fn strip_polite_prefix(raw: str) -> str {
+    let s = strip_polite_lead(raw)
+    let lower = std.text.ascii_lower_str(s)
     if lower.ends_with(" please") {
         return s[0..s.len() - 7u64].trim()
     }
@@ -138,21 +162,31 @@ priv fn match_scroll_multilingual(raw_trimmed: str) -> Option<(ScrollDir, u64)> 
         "scroll up a lot" => return .Some((.Up, 18u64)),
         _ => (),
     }
-    if lower.starts_with("scroll ") {
-        let parts = lower.split(" ")
-        if parts.len() >= 2u64 {
-            if ScrollDir.parse(parts[1]) is .Some(dir) {
-                if parts.len() == 2u64 { return .Some((dir, 5u64)) }
-                if parse_small_count(parts[2]) is .Some(n) {
-                    let is_pages = parts.len() >= 4u64 && (parts[3] == "page" || parts[3] == "pages" || parts[3] == "screen" || parts[3] == "screens")
-                    let mult = if is_pages { 12u64 } else { 1u64 }
-                    let amt = n * mult
-                    return .Some((dir, if amt > 50u64 { 50u64 } else { amt }))
-                }
-            }
+    counted_scroll(lower)
+}
+
+/// `scroll <dir> [by] [<n> [pages|steps|...]]`, and nothing after it: "scroll down 2 to the
+/// comments" asks for the comments, so it is not this.
+priv fn counted_scroll(lower: str) -> Option<(ScrollDir, u64)> {
+    let parts: Vec<str> = []
+    for p in lower.split(" ") { if !p.is_empty() { parts.push(p.clone()) } }
+    if parts.len() < 2u64 || parts[0] != "scroll" { return .None }
+    let .Some(dir) = ScrollDir.parse(parts[1]) else { return .None }
+    if parts.len() == 2u64 { return .Some((dir, 5u64)) }
+    let at = if parts[2] == "by" { 3u64 } else { 2u64 }
+    if at >= parts.len() { return .None }
+    let .Some(n) = parse_small_count(parts[at]) else { return .None }
+    let mult = 1u64
+    if at + 1u64 < parts.len() {
+        if at + 2u64 < parts.len() { return .None }
+        match parts[at + 1u64] {
+            "page" | "pages" | "screen" | "screens" => mult = 12u64,
+            "time" | "times" | "step" | "steps" | "notch" | "notches" | "line" | "lines" => (),
+            _ => return .None,
         }
     }
-    .None
+    let amt = n * mult
+    .Some((dir, if amt > 50u64 { 50u64 } else { amt }))
 }
 
 priv fn match_shortcut(lower: str, app: str, platform: Platform) -> Option<Action> {
@@ -164,19 +198,21 @@ priv fn match_shortcut(lower: str, app: str, platform: Platform) -> Option<Actio
     if lower == "undo" || lower == "undo that" || lower == "undo it" || lower == "deshacer" || lower == "annuler" {
         return .Some(.Key("${mod_key}+z"))
     }
-    if lower == "next tab" || lower == "switch to next tab" || lower == "go to next tab" {
-        return .Some(.Key("ctrl+tab"))
-    }
-    if lower == "previous tab" || lower == "prev tab" || lower == "switch to previous tab" {
-        return .Some(.Key("ctrl+shift+tab"))
-    }
-    if lower == "zoom in" { return .Some(.Key("${mod_key}+=")) }
-    if lower == "zoom out" { return .Some(.Key("${mod_key}+-")) }
-
     // Browser-only shortcuts (cmd+r means Reply in Mail / Run in Xcode!).
     if !is_known_browser(app) { return .None }
     match lower {
-        "find" | "open find" | "open the find bar" | "find bar" | "find on page"
+        "next tab" | "switch to next tab" | "switch to the next tab" | "go to next tab" | "go to the next tab" => {
+            return .Some(.Key(if platform == .Mac { "cmd+shift+]" } else { "ctrl+tab" }))
+        },
+        "previous tab" | "prev tab" | "switch to previous tab" | "switch to the previous tab" | "go to previous tab" | "go to the previous tab" => {
+            return .Some(.Key(if platform == .Mac { "cmd+shift+[" } else { "ctrl+shift+tab" }))
+        },
+        "zoom in" => return .Some(.Key("${mod_key}+=")),
+        "zoom out" => return .Some(.Key("${mod_key}+-")),
+        _ => (),
+    }
+    match lower {
+        "find" | "open find" | "open the find bar" | "open find bar" | "show the find bar" | "find bar" | "find on page"
         | "buscar en esta página" | "buscar en esta pagina" => .Some(.Key("${mod_key}+f")),
         "back" | "go back" | "go back a page" | "atrás" | "atras" | "ir atrás" => {
             if platform == .Mac { .Some(.Key("cmd+[")) } else { .Some(.Key("alt+left")) }
@@ -192,35 +228,45 @@ priv fn match_shortcut(lower: str, app: str, platform: Platform) -> Option<Actio
 }
 
 /// Resolve an exact or unambiguous fuzzy element label in the current observation.
+/// "#7" is element 7. A bare "7" is only ever the label: on a calculator, element 7 is some other key.
 pub fn resolve_named_control(query: str, obs: Observation) -> Option<UIElement> {
     let target = std.text.ascii_lower_str(query.trim())
     if target.is_empty() { return .None }
-    // Allow direct numeric reference: "click 12"
-    let opt_id: Option<u64> = try std.num.parse_u64(target)
-    if opt_id is .Some(id) {
-        return obs.find_element(id)
+    if target.starts_with("#") {
+        let opt_id: Option<u64> = try std.num.parse_u64(target[1..target.len()])
+        let .Some(id) = opt_id else { return .None }
+        let .Some(e) = obs.find_element(id) else { return .None }
+        return if e.enabled { .Some(e) } else { .None }
     }
-    // Pass 1: exact label match on interactive controls first, then any element.
+    // Pass 1: exact label match on interactive controls first, then text that can be pressed, such as
+    // a sidebar row, then any element.
     let exact_ctrl: Vec<UIElement> = []
+    let exact_pressable: Vec<UIElement> = []
     let exact_any: Vec<UIElement> = []
+    let disabled = false
     for e in obs.elements {
         if std.text.ascii_lower_str(e.label.trim()) == target {
-            if e.role != "text" && e.role != "heading" && e.role != "image" {
-                exact_ctrl.push(e.clone())
-            }
+            if !e.enabled { disabled = true; continue }
+            if !is_static_role(e.role) { exact_ctrl.push(e.clone()) } else if e.pressable { exact_pressable.push(e.clone()) }
             exact_any.push(e.clone())
         }
     }
     if exact_ctrl.len() == 1u64 { return .Some(exact_ctrl[0].clone()) }
-    if exact_any.len() == 1u64 { return .Some(exact_any[0].clone()) }
     if exact_ctrl.len() > 1u64 { return .None } // ambiguous
+    // "Save" is there but greyed out: neither its caption nor "Save As…" is what was asked for.
+    if disabled { return .None }
+    if exact_pressable.len() == 1u64 { return .Some(exact_pressable[0].clone()) }
+    if exact_any.len() == 1u64 { return .Some(exact_any[0].clone()) }
+    let opt_number: Option<u64> = try std.num.parse_u64(target)
+    if opt_number is .Some(_) { return .None }
 
     // Pass 2: high-confidence fuzzy match only when uniquely dominant.
     let best_score: i64 = 0
     let second_score: i64 = 0
     let best_elem: Option<UIElement> = .None
     for e in obs.elements {
-        if e.role == "text" || e.role == "heading" || e.role == "image" || e.label.is_empty() { continue }
+        if !e.enabled || (is_static_role(e.role) && !e.pressable) || e.label.is_empty() { continue }
+        if opposite_labels(target, e.label) { continue }
         let label_lower = std.text.ascii_lower_str(e.label)
         if fuzzy_score(target, label_lower) is .Some(sc) {
             if sc > best_score {
@@ -238,11 +284,134 @@ pub fn resolve_named_control(query: str, obs: Observation) -> Option<UIElement> 
     .None
 }
 
+/// Roles that show something and usually do nothing. "statictext" is what some AX trees call text.
+priv fn is_static_role(role: str) -> bool { role == "text" || role == "statictext" || role == "heading" || role == "image" }
+
+/// Whole words only, so "mute" does not find "Unmute".
 priv fn fuzzy_score(needle: str, haystack: str) -> Option<i64> {
     if haystack == needle { return .Some(100) }
-    if haystack.starts_with(needle) && needle.len() >= 3u64 { return .Some(90) }
-    if haystack.contains(needle) && needle.len() >= 4u64 { return .Some(82) }
+    let (n, h) = (fold_text(needle), " ${fold_text(haystack)} ")
+    if n.is_empty() || !h.contains(" $n ") { return .None }
+    if h.starts_with(" $n ") && needle.len() >= 3u64 { return .Some(90) }
+    if needle.len() >= 4u64 { return .Some(82) }
     .None
+}
+
+/// The app or folder named by `open <rest>` or `switch to <rest>`, or `.None` when it reads like a
+/// task, a pronoun, or a part of the current window.
+priv fn open_name(rest: str) -> Option<str> {
+    let name = rest.trim()
+    loop {
+        let lower = std.text.ascii_lower_str(name)
+        let cut = 0u64
+        for article in ["the ", "a ", "an ", "my "] {
+            if lower.starts_with(article) { cut = article.len(); break }
+        }
+        if cut == 0u64 { break }
+        name = name[cut..name.len()].trim()
+    }
+    for suffix in [" application", " app"] {
+        if std.text.ascii_lower_str(name).ends_with(suffix) { name = name[0..name.len() - suffix.len()].trim(); break }
+    }
+    let words = std.text.ascii_lower_str(name).split(" ")
+    if name.is_empty() || words.len() > 3u64 || words == ["app"] || words == ["application"] { return .None }
+    let refused: Vec<str> = [
+        // Pronouns and pointers.
+        "it", "this", "that", "them", "these", "those", "one", "something", "here", "there", "up", "new", "next", "previous",
+        "last", "first", "second", "other", "another",
+        // Parts of the current window.
+        "bar", "tab", "tabs", "window", "windows", "menu", "dialog", "link", "sidebar", "page", "popup", "panel", "dropdown",
+        "file", "folder", "email", "message", "attachment",
+        // Words that make it a task or a second thought.
+        "in", "on", "to", "from", "at", "of", "and", "then", "which", "if", "actually", "no", "not", "wait", "sorry", "instead",
+        "mode", "view", "theme", "account", "profile",
+    ]
+    for w in words {
+        if refused.contains(w) { return .None }
+    }
+    .Some(name)
+}
+
+/// An item to open in the file browser's own window. Places in the sidebar open with one click and
+/// files with two. `(found, several)`.
+priv fn visible_item(name: str, obs: Observation) -> (Option<Action>, bool) {
+    let target = std.text.ascii_lower_str(name)
+    let found: Vec<UIElement> = []
+    for e in obs.elements {
+        let role = e.role
+        let item = role == "text" || role == "statictext" || role == "cell" || role == "row" || role == "listitem" || role == "treeitem"
+            || role == "link" || role == "option" || role == "image" || role == "gridcell"
+        if item && e.enabled && std.text.ascii_lower_str(e.label.trim()) == target { found.push(e.clone()) }
+    }
+    if found.len() != 1u64 { return (.None, found.len() > 1u64) }
+    let places: Vec<str> = [
+        "airdrop", "recents", "applications", "desktop", "documents", "downloads", "pictures", "music", "movies", "videos",
+        "home", "trash", "bin", "icloud drive", "network", "shared",
+    ]
+    let count = if places.contains(target) || found[0].role == "link" { 1u64 } else { 2u64 }
+    (.Some(.Click { target: .Element(found[0].id), button: .Left, count }), false)
+}
+
+/// `press <key>`: named keys and shortcuts written with `+` or a spoken modifier.
+priv fn spoken_key(name: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(name.trim())
+    for suffix in [" key", " button"] {
+        if lower.ends_with(suffix) { lower = lower[0..lower.len() - suffix.len()].trim(); break }
+    }
+    let single: str = match lower {
+        "enter" | "return" => "return",
+        "escape" | "esc" => "escape",
+        "tab" => "tab",
+        "space" | "spacebar" | "space bar" => "space",
+        "delete" | "backspace" => "delete",
+        "up" | "up arrow" | "arrow up" => "up",
+        "down" | "down arrow" | "arrow down" => "down",
+        "left" | "left arrow" | "arrow left" => "left",
+        "right" | "right arrow" | "arrow right" => "right",
+        "page up" => "pageup",
+        "page down" => "pagedown",
+        "home" => "home",
+        "end" => "end",
+        _ => "",
+    }
+    if !single.is_empty() { return .Some(single) }
+    let parts: Vec<str> = []
+    for p in lower.replace("+", " ").split(" ") { if !p.is_empty() { parts.push(p.clone()) } }
+    if parts.len() < 2u64 || parts.len() > 4u64 { return .None }
+    let mods: Vec<str> = ["cmd", "command", "ctrl", "control", "alt", "option", "shift"]
+    for i in 0..parts.len() - 1u64 {
+        if !mods.contains(parts[i]) { return .None }
+    }
+    let key = parts[parts.len() - 1u64]
+    let one_char = key.len() == 1u64 && is_word_byte(key.byte(0u64))
+    if !one_char && spoken_key(key) is .None { return .None }
+    .Some(normalize_combo(std.text.join(parts, "+")))
+}
+
+/// `type <text>` when the text is all there is and somewhere takes it. `rest` is as spoken.
+priv fn dictation(rest: str, obs: Observation) -> Option<str> {
+    let takes_text = match obs.focused() {
+        .Some(e) => is_editable_role(e.role),
+        .None => {
+            // Not every app reports focus: one with a text area in front is still safe to type into.
+            for e in obs.elements { if is_editable_role(e.role) && !e.secure { break true } } else { false }
+        },
+    }
+    if !takes_text { return .None }
+    let text = rest.trim()
+    if text.len() >= 2u64 && text.starts_with("\"") && text.ends_with("\"") {
+        let inner = text[1..text.len() - 1u64].clone()
+        return if inner.is_empty() || inner.contains("\"") { .None } else { .Some(inner) }
+    }
+    // Speech recognition ends every request with a full stop.
+    if text.ends_with(".") && !text.ends_with("..") { text = text[0..text.len() - 1u64].trim() }
+    let lower = " ${std.text.ascii_lower_str(text)} "
+    if text.is_empty() || text.contains("\"") || has_multi_clause(lower) { return .None }
+    // "type hello in the search box", "type my address": the planner knows where and what.
+    for marker in [" in the ", " in this ", " on the ", " to the ", " my ", " it ", " this ", " that ", " here "] {
+        if lower.contains(marker) { return .None }
+    }
+    .Some(text)
 }
 
 /// Attempt to match a user task to zero-model actions. Returns `.None` if an LLM is needed.
@@ -253,9 +422,18 @@ pub fn match_instant(
     mut repeat: RepeatState,
     now_ms: u64,
 ) -> Option<Vec<Action>> {
-    let cleaned = strip_trailing_punct(strip_polite_prefix(task))
+    let meant = without_corrected_part(task)
+    let cleaned = strip_trailing_punct(strip_polite_prefix(meant))
+    if fix_mishearing(std.text.ascii_lower_str(cleaned)) is .Some(fixed) { cleaned = fixed }
     if cleaned.is_empty() { return .None }
     let lower = std.text.ascii_lower_str(cleaned)
+
+    // 0. Dictation comes first: its text may look like any other command.
+    if lower.starts_with("type ") {
+        let said = strip_polite_lead(meant)
+        let .Some(text) = dictation(said[5..said.len()], obs) else { return .None }
+        return .Some([Action.Type(text), Action.Done("Typed it")])
+    }
 
     // 1. Direct URL
     if is_url_like(lower) {
@@ -299,35 +477,46 @@ pub fn match_instant(
         return .Some([act, Action.Done("Ran shortcut")])
     }
 
-    // 5. Open / Launch / Go to
-    let open_prefixes = ["open ", "launch ", "go to ", "navigate to "]
-    for prefix in open_prefixes {
-        if lower.starts_with(prefix) {
-            let rest = cleaned[prefix.len()..cleaned.len()].trim()
-            if rest.is_empty() { return .None }
-            let words = rest.split(" ")
-            if words.len() > 3u64 { return .None }
-            if is_url_like(std.text.ascii_lower_str(rest)) {
-                return .Some([Action.Url(normalize_url(rest)), Action.Done("Opened $rest")])
-            }
-            if prefix == "go to " || prefix == "navigate to " { return .None }
-            return .Some([Action.Open(rest.clone()), Action.Done("Opened $rest")])
+    // 5. Open / Launch / Go to / Switch to
+    for prefix in ["open ", "launch ", "go to ", "navigate to ", "switch to "] {
+        if !lower.starts_with(prefix) { continue }
+        let rest = cleaned[prefix.len()..cleaned.len()].trim()
+        if prefix != "switch to " && is_url_like(std.text.ascii_lower_str(rest)) {
+            return .Some([Action.Url(normalize_url(rest)), Action.Done("Opened $rest")])
         }
+        if prefix == "go to " || prefix == "navigate to " { return .None }
+        let .Some(name) = open_name(rest) else { return .None }
+        if prefix != "switch to " && is_file_browser(obs.app) {
+            let (item, several) = visible_item(name, obs)
+            if item is .Some(act) { return .Some([act, Action.Done("Opened $name")]) }
+            if several { return .None }
+        }
+        let verb = if prefix == "switch to " { "Switched to" } else { "Opened" }
+        return .Some([Action.Open(name.clone()), Action.Done("$verb $name")])
     }
 
-    // 6. Direct named control click/press ("click Search", "press 12")
-    let click_prefixes = ["click the ", "click ", "press the ", "press ", "tap "]
-    for prefix in click_prefixes {
-        if lower.starts_with(prefix) {
-            let name = cleaned[prefix.len()..cleaned.len()].trim()
-            if resolve_named_control(name, obs) is .Some(elem) {
-                return .Some([
-                    Action.Click { target: .Element(elem.id), button: .Left, count: 1u64 },
-                    Action.Done("Clicked ${elem.label}"),
-                ])
+    // 6. Direct named control click/press ("click Search", "press 7", "press enter")
+    for prefix in ["click on the ", "click on ", "click the ", "click ", "press the ", "press ", "hit ", "tap "] {
+        if !lower.starts_with(prefix) { continue }
+        let name = cleaned[prefix.len()..cleaned.len()].trim()
+        if name.is_empty() { return .None }
+        let keyed = prefix.starts_with("press") || prefix == "hit "
+        if keyed {
+            // A control that says exactly this wins over the key of the same name.
+            let labelled = for e in obs.elements {
+                if is_control(e) && std.text.eq_ignore_ascii_case(e.label.trim(), name) { break true }
+            } else { false }
+            if !labelled && spoken_key(name) is .Some(combo) {
+                return .Some([Action.Key(combo), Action.Done("Pressed $name")])
             }
-            return .None
         }
+        if resolve_named_control(name, obs) is .Some(elem) {
+            return .Some([
+                Action.Click { target: .Element(elem.id), button: .Left, count: 1u64 },
+                Action.Done("Clicked ${elem.label}"),
+            ])
+        }
+        return .None
     }
 
     .None
