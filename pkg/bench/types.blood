@@ -181,6 +181,8 @@ priv fn planned_run(spec: str, prompt: str, cfg: core.PilotConfig, saved: Option
             provide { models.CodexCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
         } else if provider == "opencode-cli" {
             provide { models.OpenCodeCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
+        } else if provider == "agy-cli" {
+            provide { models.AgyCliPlanner(model) } { core.run_pilot(prompt,cfg,saved,mut core.RepeatState.new()) }
         } else {
             let .Some(p) = models.lookup_provider(provider) else { fail core.WingsuitError.new("Unknown provider $provider") }
             let key = if p.key_env is .Some(name) { env_value(name) } else { "" }

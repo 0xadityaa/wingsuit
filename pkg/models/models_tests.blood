@@ -94,6 +94,35 @@ test "opencode JSON lines emit text, usage with cache/cost, and ignore non-JSON"
     assert (try parse_opencode_cli_line("{\"type\":\"error\",\"error\":{\"message\":\"bad model\"}}")) is .Err(_)
 }
 
+test "agy JSON lines emit response text and usage, and ignore everything else" {
+    for line in [
+        "warning: not JSON",
+        "{\"event\":\"init\",\"init\":{\"model\":\"m\"}}",
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"user_input\",\"state\":\"DONE\",\"text_delta\":\"echo\"}}",
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"state\":\"DONE\"}}",
+    ] {
+        let (chunk, done) = parse_agy_cli_line(line)?
+        assert chunk is .None && !done
+    }
+    let (txt, done1) = parse_agy_cli_line("{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"state\":\"ACTIVE\",\"text_delta\":\"done \\\"ok\\\"\"}}")?
+    assert txt is .Some(.Text("done \"ok\"")) && !done1
+    let (usage, done2) = parse_agy_cli_line("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"usage\":{\"input_tokens\":19406,\"output_tokens\":27,\"thinking_tokens\":22,\"cache_read_tokens\":100,\"total_tokens\":19433}}}")?
+    assert done2
+    let .Some(.Usage(u)) = usage else { assert false; return }
+    assert u.input == 19506u64 && u.cached_input == 100u64 && u.output == 27u64
+    let (none, done3) = parse_agy_cli_line("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\"}}")?
+    assert none is .None && done3
+    assert (try parse_agy_cli_line("{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"not signed in\"}}")) is .Err(_)
+}
+
+test "agy runs without inherited session variables, tools or a detached prompt" {
+    let args = agy_args("agy", "m", "--model x")
+    assert args[0] == "-u" && args[1] == "GEMINI_HOME" && args[26] == "agy"
+    assert args[args.len() - 1u64] == "--print=--model x"
+    assert args.contains("--settings") && AGY_SETTINGS.contains("\"deny\":[\"command(*)\"")
+    assert AGY_PREAMBLE.trim().split("\n").len() == 2u64
+}
+
 test "realtime setup and media serialize for both providers" {
     let bytes: Vec<u8> = [1u8, 2u8]
     for provider in [RealtimeProvider.Gemini, RealtimeProvider.OpenAI] {

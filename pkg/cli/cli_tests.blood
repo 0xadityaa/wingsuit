@@ -121,6 +121,7 @@ test "planner specs resolve from names and keys" {
         assert resolve_planner("claude-cli:haiku")?.name() == "claude-cli/haiku"
         assert resolve_planner("codex-cli:m")?.name() == "codex-cli/m"
         assert resolve_planner("opencode-cli:opencode-go/grok-4.7")?.name() == "opencode-cli/opencode-go/grok-4.7"
+        assert resolve_planner("agy-cli:gemini-4-hydrogen-low")?.name() == "agy-cli/gemini-4-hydrogen-low"
         assert resolve_planner("groq:llama")?.name() == "groq/llama"
         // No CLI on PATH, so the key decides.
         let .Anthropic { api_key, .. } = resolve_planner("")? else { assert false; return }
@@ -138,6 +139,7 @@ test "decider and speech specs resolve from names and keys" {
         assert resolve_decider("")? is .Gemini { .. }
         assert (try resolve_decider("jev")) is .Err(_)
         assert (try resolve_decider("claude-cli:haiku")) is .Err(_)
+        assert (try resolve_decider("agy-cli:gemini-4-hydrogen-low")) is .Err(_)
         assert resolve_asr(AsrArgs {})? is .Deepgram(_)
         assert resolve_asr(AsrArgs { engine: "whisper-cpp" })? is .Whisper(_)
         assert resolve_asr(AsrArgs { engine: "whisper-cli", model: "m.bin" })? is .Cli(_)

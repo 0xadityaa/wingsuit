@@ -472,6 +472,7 @@ needs {
         .ClaudeCli(model) => provide { models.ClaudeCliPlanner(model) } { do_planned(job, platform)? },
         .CodexCli(model) => provide { models.CodexCliPlanner(model) } { do_planned(job, platform)? },
         .OpenCodeCli(model) => provide { models.OpenCodeCliPlanner(model) } { do_planned(job, platform)? },
+        .AgyCli(model) => provide { models.AgyCliPlanner(model) } { do_planned(job, platform)? },
         .Unavailable(reason) => provide { NoPlanner(reason) } { do_planned(job, platform)? },
     }
 }

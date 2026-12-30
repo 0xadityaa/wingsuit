@@ -429,6 +429,143 @@ needs { std.sys.Process } fails { core.WingsuitError } {
     if !stopped && !saw_text { fail core.WingsuitError.new("opencode CLI ended before turn completion") }
 }
 
+/// Parse one stdout JSON line from `agy --print=... --output-format stream-json`.
+pub fn parse_agy_cli_line(line: str) -> (Option<core.PlanChunk>, bool) fails { core.WingsuitError } {
+    let opt: Option<std.json.Value> = try std.json.Value.parse(line)
+    let .Some(root) = opt else { return (.None, false) }
+    let event = json_get_str(root, "event") ?? ""
+    if event == "step_update" {
+        if json_get_obj(root, "step_update") is .Some(step) {
+            if json_get_str(step, "step_type") == .Some("agent_response") {
+                if json_get_str(step, "text_delta") is .Some(t) {
+                    if !t.is_empty() { return (.Some(.Text(t)), false) }
+                }
+            }
+        }
+        return (.None, false)
+    }
+    if event == "result" {
+        let .Some(result) = json_get_obj(root, "result") else { return (.None, true) }
+        if json_get_str(result, "status") == .Some("ERROR") {
+            let detail = json_get_str(result, "error") ?? "turn failed"
+            fail core.WingsuitError.new("agy-cli: $detail")
+        }
+        if json_get_obj(result, "usage") is .Some(u) {
+            // `input_tokens` leaves out what came from the cache.
+            let cached = json_get_u64(u, "cache_read_tokens") ?? 0u64
+            return (.Some(.Usage(core.Usage {
+                input: (json_get_u64(u, "input_tokens") ?? 0u64) + cached,
+                cached_input: cached,
+                output: json_get_u64(u, "output_tokens") ?? 0u64,
+            })), true)
+        }
+        return (.None, true)
+    }
+    (.None, false)
+}
+
+/// `agy` is a coding agent by default, so say what this turn is before anything else.
+priv const AGY_PREAMBLE: str = "IMPORTANT: You are acting strictly as Wingsuit's browser/desktop planner. Do NOT call any tools (no file, shell, or browser tools).\nOutput ONLY valid Wingsuit DSL lines ending in done \"...\" once the task is complete. You receive text screen snapshots only (no images), so never emit look or zoom.\n\n"
+
+/// Refuses every tool for this session only. The prompt carries untrusted page text, `agy` reads files
+/// without asking, and `--mode plan` has no effect together with `--disable-slash-commands`.
+priv const AGY_SETTINGS: str = "{\"permissions\":{\"deny\":[\"command(*)\",\"unsandboxed(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\",\"mcp(*)\"]}}"
+
+/// Arguments for `/usr/bin/env`. A surrounding Antigravity or ACP session sets variables that point
+/// `agy` away from the account the user signed in with, so they are removed.
+priv fn agy_args(program: str, model: str, prompt: str) -> Vec<str> {
+    let args: Vec<str> = []
+    for name in [
+        "GEMINI_HOME", "AGY_ACP_FORCE_FILE_STORAGE", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+        "ANTIGRAVITY_AGENT", "ANTIGRAVITY_AGENTAPI_EXE", "ANTIGRAVITY_APP_DATA_DIR",
+        "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_LS_VERSION", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA",
+        "ANTIGRAVITY_TRAJECTORY_ID",
+    ] {
+        args.push("-u")
+        args.push(name.clone())
+    }
+    for arg in [
+        program.clone(), "--model", model.clone(), "--mode", "plan", "--output-format", "stream-json",
+        "--disable-slash-commands", "--print-timeout", "90s", "--settings", AGY_SETTINGS.clone(),
+        // Attached with `=`: a detached `--print` takes the next flag as its prompt.
+        "--print=$prompt",
+    ] {
+        args.push(arg.clone())
+    }
+    args
+}
+
+/// Google Antigravity CLI planner on the user's signed-in subscription. Text only: `agy --print` takes no images.
+pub layer AgyCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    fn name() -> str { "agy-cli/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        if messages.is_empty() { return }
+        let prog = "agy"
+        if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+            let local_bin = "$home/.local/bin/agy"
+            if (try std.sys.Fs.exists(local_bin)) is .Ok(true) { prog = local_bin }
+        }
+        let prompt = "$AGY_PREAMBLE$system"
+        for m in messages {
+            prompt.push(if m.role == .User { "\nUser: " } else { "\nAssistant: " })
+            prompt.push(m.text)
+        }
+        stream_agy("/usr/bin/env", agy_args(prog, model, prompt), on_chunk)?
+    }
+}
+
+priv fn stream_agy(program: str, args: Vec<str>, on_chunk: core.PlanChunk -> bool)
+needs { std.sys.Process } fails { core.WingsuitError } {
+    let deadline = std.perf.now_ns() + CLI_TURN_NS
+    let active_deadline = deadline
+    let child = spawn_cli(cli_command(program, args))?
+    defer child.abort()
+    child.close_stdin()
+    let pending = std.bytes.Bytes.new()
+    let saw_text = false
+    let stopped = false
+    loop {
+        let line_opt = if stopped {
+            match try next_cli_line(mut child, mut pending, "agy", active_deadline) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            next_cli_line(mut child, mut pending, "agy", active_deadline)?
+        }
+        let .Some(line) = line_opt else { break }
+        let parsed = if stopped {
+            match try parse_agy_cli_line(line) {
+                .Ok(v) => v,
+                .Err(_) => return,
+            }
+        } else {
+            parse_agy_cli_line(line)?
+        }
+        let (chunk, done) = parsed
+        if chunk is .Some(ch) {
+            match ch {
+                .Text(_) => {
+                    if !stopped {
+                        saw_text = true
+                        if !on_chunk(ch) {
+                            stopped = true
+                            active_deadline = std.num.min(deadline, std.perf.now_ns() + 3_000_000_000u64)
+                        }
+                    }
+                },
+                .Usage(_) => {
+                    let _ = on_chunk(ch)
+                },
+            }
+        }
+        if done { return }
+    }
+    if !stopped && !saw_text { fail core.WingsuitError.new("agy CLI ended before turn completion") }
+}
+
 /// `codex exec` is a coding agent by default, so say what this turn is before anything else.
 priv const CODEX_PREAMBLE: str = "You are strictly the browser and desktop action planner for Wingsuit, not a coding agent: do not run commands, read files, or use tools.\nReply ONLY with valid Wingsuit action lines, one per line, ending in done \"...\" once the task is complete: no prose, no shell commands, no markdown fences.\n\n"
 

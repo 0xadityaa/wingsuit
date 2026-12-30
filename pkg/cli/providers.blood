@@ -10,6 +10,7 @@ pub enum PlannerSpec {
     ClaudeCli(str),
     CodexCli(str),
     OpenCodeCli(str),
+    AgyCli(str),
     /// No model is set up; using it fails with this reason.
     Unavailable(str),
 }
@@ -21,6 +22,7 @@ pub fn PlannerSpec.name(s: PlannerSpec) -> str {
         .ClaudeCli(model) => "claude-cli/$model",
         .CodexCli(model) => "codex-cli/$model",
         .OpenCodeCli(model) => "opencode-cli/$model",
+        .AgyCli(model) => "agy-cli/$model",
         .Unavailable(_) => "none",
     }
 }
@@ -36,7 +38,7 @@ pub fn find_program(program: str) -> Option<str> needs { std.sys.Env, std.sys.Fs
 }
 
 priv fn provider_ids() -> str {
-    let ids: Vec<str> = ["claude-cli", "codex-cli", "opencode-cli"]
+    let ids: Vec<str> = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"]
     for p in models.known_providers() { ids.push(p.id.clone()) }
     std.text.join(ids, ", ")
 }
@@ -68,6 +70,7 @@ pub fn resolve_planner(spec: str) -> PlannerSpec needs { std.sys.Env, std.sys.Fs
     if id == "claude-cli" { return .ClaudeCli(model) }
     if id == "codex-cli" { return .CodexCli(model) }
     if id == "opencode-cli" { return .OpenCodeCli(model) }
+    if id == "agy-cli" { return .AgyCli(model) }
     let (provider, api_key) = provider_with_key(id)?
     if id == "anthropic" { return .Anthropic { model, api_key, base_url: provider.base_url.clone() } }
     .OpenAICompat { provider: id, model, api_key, base_url: provider.base_url.clone() }
@@ -119,7 +122,7 @@ pub fn resolve_decider(spec: str) -> DeciderSpec needs { std.sys.Env } fails { c
     }
     if id == "gemini" { return .Gemini { model, api_key: required_key("GEMINI_API_KEY")? } }
     if id == "jev" { return .Jev { model, api_key: required_key("TYPESAFE_API_KEY")? } }
-    if id == "anthropic" || id == "claude-cli" || id == "codex-cli" || id == "opencode-cli" {
+    if id == "anthropic" || id == "claude-cli" || id == "codex-cli" || id == "opencode-cli" || id == "agy-cli" {
         fail core.WingsuitError.new("$id cannot be the decider; use gemini, jev, or a provider with a Chat Completions API")
     }
     let (provider, api_key) = provider_with_key(id)?
