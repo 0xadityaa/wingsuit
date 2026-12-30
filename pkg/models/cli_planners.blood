@@ -239,7 +239,8 @@ priv fn claude_command(model: str, system: str) -> std.sys.Command {
         "--output-format", "stream-json",
         "--verbose", "--include-partial-messages",
         "--system-prompt", system.clone(),
-        "--tools", "", "--strict-mcp-config",
+        // `--tools ""` does not cover Claude in Chrome, which a surrounding Claude Code session can switch on.
+        "--tools", "", "--strict-mcp-config", "--no-chrome",
         "--setting-sources", "", "--no-session-persistence",
     ])
 }
@@ -428,14 +429,21 @@ needs { std.sys.Process } fails { core.WingsuitError } {
     if !stopped && !saw_text { fail core.WingsuitError.new("opencode CLI ended before turn completion") }
 }
 
+/// `codex exec` is a coding agent by default, so say what this turn is before anything else.
+priv const CODEX_PREAMBLE: str = "You are strictly the browser and desktop action planner for Wingsuit, not a coding agent: do not run commands, read files, or use tools.\nReply ONLY with valid Wingsuit action lines, one per line, ending in done \"...\" once the task is complete: no prose, no shell commands, no markdown fences.\n\n"
+
+priv fn codex_args(model: str) -> Vec<str> {
+    ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", model.clone(), "-c", "model_reasoning_effort=\"low\""]
+}
+
 /// Codex CLI planner with stdin transcript and optional latest screenshot via `-i`.
 pub layer CodexCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Fs } {
     fn name() -> str { "codex-cli/$model" }
     fn warm(_system: str) {}
     fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
         if messages.is_empty() { return }
-        let args: Vec<str> = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", model.clone()]
-        let prompt = system.clone()
+        let args = codex_args(model)
+        let prompt = "$CODEX_PREAMBLE$system"
         let latest_img: Option<Vec<u8>> = .None
         for m in messages {
             if m.image_jpeg is .Some(jpeg) { latest_img = .Some(jpeg.clone()) }

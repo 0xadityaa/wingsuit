@@ -73,6 +73,14 @@ test "codex JSON lines emit only agent messages and final usage" {
     assert (try parse_codex_cli_line("broken")) is .Err(_)
 }
 
+test "codex runs at low effort and is told it only plans actions" {
+    let args = codex_args("gpt-test")
+    assert args.contains("gpt-test")
+    let last = args.len() - 1u64
+    assert args[last - 1u64] == "-c" && args[last] == "model_reasoning_effort=\"low\""
+    assert CODEX_PREAMBLE.contains("not a coding agent") && CODEX_PREAMBLE.trim().split("\n").len() == 2u64
+}
+
 test "opencode JSON lines emit text, usage with cache/cost, and ignore non-JSON" {
     let (ignored, done0) = parse_opencode_cli_line("starting session...")?
     assert ignored is .None && !done0
@@ -211,6 +219,18 @@ priv fn child_pid(s: ClaudeState) -> u32 {
 }
 
 priv fn is_running(pid: u32) -> bool needs { std.sys.Process } { (try std.sys.Process.kill(pid.to_u64(), 0i32)) is .Ok(_) }
+
+test "the Claude planner starts with no tools and no Claude in Chrome" {
+    let args = claude_command("haiku", "sys").args
+    assert args.contains("--no-chrome") && args.contains("--strict-mcp-config")
+    let after = ""
+    let tools: Option<str> = .None
+    for a in args {
+        if after == "--tools" { tools = .Some(a.clone()) }
+        after = a.clone()
+    }
+    assert tools == .Some("")
+}
 
 test "the Claude session sends only what is new to the process it has open" {
     provide { std.sys.SystemProcess } {

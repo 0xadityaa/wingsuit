@@ -106,6 +106,18 @@ test "snapshot infers short labels for unnamed form controls" {
     assert js.contains("if(hint&&hint.length<=80)label=hint")
 }
 
+test "snapshot keeps transparent checkboxes and radios and labels them from nearby text" {
+    let js = snapshot_js()
+    assert js.contains("const toggle=tag==='input'&&(e.type==='checkbox'||e.type==='radio')")
+    assert js.contains("checkVisibility({opacityProperty:!toggle,visibilityProperty:true})")
+    assert js.contains("e.nextElementSibling?.innerText")
+    assert js.contains("toggle?e.closest('li'):null")
+    let .Ok(next_pos) = try js.find("clean(next||e.previousElementSibling") else { assert false; return }
+    let .Ok(item_pos) = try js.find("||itemText||") else { assert false; return }
+    let .Ok(parent_pos) = try js.find("e.parentElement?.childNodes") else { assert false; return }
+    assert next_pos < item_pos && item_pos < parent_pos
+}
+
 priv fn post_stub(path: str, body: str) -> http.StubRoute {
     http.StubRoute.text(.Post,.Exact { path:path.clone() },200u16,body)
 }
@@ -215,6 +227,11 @@ test "scroll resolution distinguishes document element and explicit point" {
     let targeted = scroll_js(obs,.Some(.Element(2u64)))?
     assert targeted.contains("e=e.parentElement")
     assert targeted.contains("[scrollX,scrollY,pane.scrollLeft,pane.scrollTop]")
+    // A list inside the element comes before whatever contains the element.
+    let nested = scroll_js(obs,.Some(.Element(2u64)),true)?
+    let .Ok(inner) = try nested.find("if(e!==root&&!scrollable(e,true))pane=largest(true,e)") else { assert false; return }
+    let .Ok(outer) = try nested.find("e=e.parentElement") else { assert false; return }
+    assert inner < outer && nested.contains("within.querySelectorAll('*')")
     assert scroll_js(obs,.Some(.Point { x:1.0,y:2.0 }))?.contains("elementFromPoint")
     assert (try scroll_js(obs,.Some(.Element(999u64)))) is .Err(_)
 }
@@ -235,6 +252,19 @@ test "body request stops reading at its absolute deadline" {
         let poll = std.sys.Poll.open()?
         defer { std.sys.Poll.close(mut poll) ?? () }
         assert !readable(mut poll,std.sys.Clock.now())?
+    }
+}
+
+test "a page that cannot be opened leaves no idle connection" {
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup } {
+        let pin: std.sync.Shared<std.sync.Mutex<Option<str>>> = std.sync.Shared.new_mutex(.None)
+        defer std.sync.Shared.release_mutex(move pin)
+        let idle: std.sync.Shared<std.sync.Mutex<Option<http.WsConn>>> = std.sync.Shared.new_mutex(.None)
+        defer close_page(move idle)
+        match try begin_page(BrowserConfig { ws_url:"ws://invalid.example/page" },pin,idle) {
+            .Ok(conn) => { conn.abort(); assert false },
+            .Err(_) => assert std.sync.Shared.with_mutex(idle) { slot => slot is .None },
+        }
     }
 }
 

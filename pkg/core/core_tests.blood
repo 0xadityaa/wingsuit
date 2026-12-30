@@ -293,6 +293,24 @@ test "H1: look-alike labels still match" {
     }
 }
 
+test "Cyrillic and Greek look-alikes fold to the Latin letters they imitate" {
+    assert fold_text("D\u{0435}lete") == "delete"
+    assert fold_text("\u{0420}\u{0430}\u{0443} now") == "pay now"
+    assert fold_text("D\u{03b5}lete") == "delete"
+    assert fold_text("\u{0410}\u{0412}\u{0421}\u{0415}\u{041d}\u{0406}\u{0408}\u{041a}\u{041c}\u{041e}\u{0420}\u{0405}\u{0422}\u{0423}\u{0425}") == "abcehijkmopstyx"
+    assert fold_text("\u{0430}\u{0441}\u{0435}\u{0456}\u{0458}\u{043a}\u{043e}\u{0440}\u{0455}\u{0443}\u{0445}") == "aceijkopsyx"
+    assert fold_text("\u{0391}\u{0392}\u{0395}\u{0396}\u{0397}\u{0399}\u{039a}\u{039c}\u{039d}\u{039f}\u{03a1}\u{03a4}\u{03a5}\u{03a7}") == "abezhikmnoptyx"
+    assert fold_text("\u{03b1}\u{03b5}\u{03b9}\u{03ba}\u{03bd}\u{03bf}\u{03c1}\u{03c4}\u{03c5}\u{03c7}") == "aeiknoptux"
+    for label in ["D\u{0435}lete", "\u{0420}\u{0430}\u{0443} now", "D\u{03b5}lete", "\u{0501}e\u{04cf}ete", "S\u{0451}nd", "Remo\u{03bd}e", "\u{0405}\u{0415}ND"] {
+        assert verdict_on(click_on(1u64), screen_of("Chrome", [control(1u64, "button", label)])) is .Confirm(_)
+    }
+    assert is_secret_label("P\u{0430}ssw\u{043e}rd")
+    // Ordinary words in those scripts are not mistaken for risky English ones.
+    for label in ["Далее", "Поиск", "Назад", "Αναζήτηση", "Επόμενο"] {
+        assert verdict_on(click_on(1u64), screen_of("Chrome", [control(1u64, "button", label)])) == .Allow
+    }
+}
+
 test "word lists are written the way labels are folded" {
     for list in [risky_words(), always_ask_words(), system_lockout_words(), permission_dialog_words(), permission_question_words()] {
         for w in list { assert fold_text(w) == w }

@@ -11,7 +11,7 @@ Wingsuit v2 is one native binary, written in [Blood](https://github.com/anomalyc
 
 ## Results at a glance
 
-Hangar is our own suite of 12 web tasks, graded by exact page state. Both modes used the same model (`claude-cli:haiku`) on the same tasks, one run each.
+Hangar is our own suite of 12 web tasks, graded by exact page state. These runs drove a remote browser on Daytona. Both model modes used the same model (`claude-cli:haiku`) on the same tasks, one run each.
 
 | Mode | Passed | Median time | p95 | Total cost¹ | Turns | Actions |
 |---|---:|---:|---:|---:|---:|---:|
@@ -25,13 +25,15 @@ Against the classic loop, that is **4.9× faster at the median, 3.8× cheaper an
 |---|---|---|
 | MiniWoB++, 125-task BrowserGym set | 116/125 (92.8%), 4,461 ms median | [`miniwob.json`](bench/results/v2-blood/miniwob.json) |
 | MiniWoB++, all 130 tasks run | 118/130 (90.8%), 4,534 ms median, $0.2696 total¹ | [`miniwob.json`](bench/results/v2-blood/miniwob.json) |
-| Safety regression suite | 23/23 | [`safety.json`](bench/results/v2-blood/safety.json) |
-| Offline speed suite (simulated desktop and model) | 30/30 | [`speed.json`](bench/results/v2-blood/speed.json) |
+| Hangar on a local Chrome, `wingsuit` | 12/12, 3,030.5 ms median (`classic`: 11/12, 15,936 ms) | [`hangar_local.json`](bench/results/h2h/hangar_local.json) |
+| Five live public sites, three full runs | 12/14, 13/14, 14/14 | [`web_h2h.json`](bench/results/h2h/web_h2h.json) |
+| Safety regression suite | 32/32 | [`safety.json`](bench/results/v2-blood/safety.json) |
+| Offline speed suite (simulated desktop and model) | 740/740 | [`speed.json`](bench/results/v2-blood/speed.json) |
 
 ¹ As reported by the Claude CLI. Recomputing from token counts and the price table stored in the receipts gives figures about 5–6× higher. [Why this matters](BENCHMARKS.md#cost-figures).
 ² The 3 misses had no saved recipe to replay. All 9 replays that had one passed.
 
-**Read these with care.** They are single runs on a benchmark we wrote, so expect noise. The one `wingsuit` miss, `shipping`, typed "Leave with the concierge." with a trailing period, and the grader wanted the string without it. The previous round scored 12/12 at 3,247 ms. [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
+**Read these with care.** The Hangar results are single runs on a benchmark we wrote, so expect noise. The one `wingsuit` miss on Daytona, `shipping`, typed "Leave with the concierge." with a trailing period, and the grader wanted the string without it. The previous round scored 12/12 at 3,247 ms. [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
 
 ## How it is fast
 
@@ -57,7 +59,26 @@ done "The contact form is saved."
 
 ## How it compares
 
-We have **not** run these projects against each other. This table compares published designs, not speed.
+We ran parts of Wingsuit, Freefall and Opensky side by side on one Apple M2 Mac:
+
+| | **Wingsuit v2** | Freefall `548a0099` | Opensky `ab4f793f` |
+|---|---:|---:|---:|
+| Cold start, median³ | **6.3 ms** | 76.0 ms | 56.7 ms |
+| Maximum memory at start³ | **9.9 MiB** | 32.6 MiB | 57.8 MiB |
+| Size on disk⁴ | **7.65 MiB** | 149.3 MiB | 117.4 MiB |
+| Risky cases caught by the safety gate⁵ | 24/24 | 24/24 | 23/24 |
+| Harmless actions flagged | 0/6 | 0/6 | 3/6 |
+| Median time per safety check | 1.2 µs | 183 µs | 0.3 µs |
+
+³ `--version` for Wingsuit, `--help` for the others; 20 new processes each.
+⁴ A compiled binary against source checkouts. Freefall's includes its virtual environment; Opensky's has no `node_modules`.
+⁵ Wingsuit was fixed against these probes after first missing three. For Opensky, we tested only its `needsReview` rule.
+
+This does not show which agent finishes more tasks: we have not run all three on the same tasks with the same model. **[See the full head-to-head](BENCHMARKS.md#head-to-head-comparison)** for engine overhead, pointing, live sites and caveats. Receipts are in [`bench/results/h2h`](bench/results/h2h).
+
+**OpenAI Skydive is not in the table** because it has no public CLI or API. [OpenAI reports](https://openai.com/index/meet-skydive/) about 2 minutes per OSWorld 2.1 task, against 11 minutes for its earlier computer use. We have not run Wingsuit on OSWorld 2.1.
+
+The projects also differ in design:
 
 | | Main input | Open source | Platforms | Notable |
 |---|---|---|---|---|
@@ -113,14 +134,14 @@ On macOS, press **Esc twice** to stop a run. Touching the mouse or keyboard paus
 
 ### Release build
 
-Measured on an Apple Silicon Mac. These figures were taken by hand and are not in a JSON receipt.
+Measured on an Apple M2 Mac. Size, cold start and memory come from [`footprint.json`](bench/results/h2h/footprint.json).
 
 | | |
 |---|---|
-| Binary size | 7.2 MB |
-| Cold start (`--version`, 10 runs) | 19.5 ms median, 14.6 ms minimum |
-| Memory | 10.3 MB maximum RSS, 1.75 MB peak footprint |
-| Tests | 165/165 on macOS; 164 passed and 1 macOS-only skip on Daytona Linux x86-64 |
+| Binary size | 7.65 MiB (8.02 MB) |
+| Cold start (`--version`, 20 runs) | 6.3 ms median, 6.0 ms minimum |
+| Memory | 9.9 MiB maximum RSS, 1.66 MiB peak footprint |
+| Tests | 176/176 on macOS; the last Daytona Linux x86-64 run, on an earlier 165-test build, had 164 passes and 1 macOS-only skip |
 | Lint | 0 findings across 9 packages |
 
 ## Commands
@@ -154,7 +175,7 @@ Name a model as `provider:model`, with `--model` or `WINGSUIT_MODEL`.
 | Hosted speech | Groq, OpenAI, Deepgram |
 | Local speech | whisper.cpp server, `whisper-cli` |
 
-Only `claude-cli:haiku` has v2 benchmark receipts. Setup, defaults and privacy notes are in [docs/providers.md](docs/providers.md).
+`claude-cli:haiku` has the full v2 benchmark receipts. `codex-cli:gpt-6-luna` has only a small set of [head-to-head runs](BENCHMARKS.md#track-5-real-models-on-real-pages). Setup, defaults and privacy notes are in [docs/providers.md](docs/providers.md).
 
 ### Voice latency
 

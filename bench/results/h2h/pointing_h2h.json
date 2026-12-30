@@ -1,0 +1,5337 @@
+{
+  "meta": {
+    "date": "2026-12-30T05:40:28-0500",
+    "mac": "macOS-26.5.1-arm64-arm-64bit",
+    "chip": "Apple M2",
+    "peer_shas": {
+      "freefall": "548a00995765f6f5c8c3d8b6a3b9ddf98026ba88",
+      "opensky": "ab4f793fb03511b06a722cbc26268b79dd7d8322"
+    },
+    "binary_bytes": 8023465,
+    "binary_sha256": "71486c8eb5609476661ce1bef5168718cef10c1da3f3352b8b0501e687915551",
+    "python": "Python 3.12.8\n",
+    "node": "v22.23.1\n"
+  },
+  "published": {
+    "cmd": [
+      "node",
+      "scripts/results.js"
+    ],
+    "code": 0,
+    "stdout": "┌─────────┬────────────┬──────┬──────────┬─────────┬───────┬───────┬──────────┐\n│ (index) │ connection │ runs │ actionMs │ paintMs │ minMs │ maxMs │ under300 │\n├─────────┼────────────┼──────┼──────────┼─────────┼───────┼───────┼──────────┤\n│ 0       │ 'chatgpt'  │ 10   │ 260.5    │ 266.15  │ 265   │ 269   │ 10       │\n│ 1       │ 'local'    │ 10   │ 260.45   │ 267.15  │ 262.3 │ 270.9 │ 10       │\n└─────────┴────────────┴──────┴──────────┴─────────┴───────┴───────┴──────────┘\n┌─────────┬──────────────────────┬────────────────────────┬──────────┬──────┬───────┬──────────┬──────┐\n│ (index) │ name                 │ model                  │ medianMs │ min  │ max   │ original │ hits │\n├─────────┼──────────────────────┼────────────────────────┼──────────┼──────┼───────┼──────────┼──────┤\n│ 0       │ 'gemma3-4b'          │ 'gemma3:4b'            │ 1576     │ 1411 │ 1652  │ 1        │ 1    │\n│ 1       │ 'qwen-2b-480'        │ 'qwen3-vl:2b-instruct' │ 1919     │ 1767 │ 2096  │ 5        │ 6    │\n│ 2       │ 'qwen-2b-640'        │ 'qwen3-vl:2b-instruct' │ 2023     │ 1955 │ 2084  │ 6        │ 7    │\n│ 3       │ 'qwen-4b-480'        │ 'qwen3-vl:4b-instruct' │ 3130     │ 2770 │ 3854  │ 6        │ 7    │\n│ 4       │ 'qwen-4b-640'        │ 'qwen3-vl:4b-instruct' │ 2867     │ 2361 │ 2952  │ 6        │ 7    │\n│ 5       │ 'qwen3-vl-2b'        │ 'qwen3-vl:2b-instruct' │ 1142     │ 1074 │ 1164  │ 6        │ 7    │\n│ 6       │ 'qwen3-vl-4b-repeat' │ 'qwen3-vl:4b-instruct' │ 1681     │ 1500 │ 2056  │ 6        │ 7    │\n│ 7       │ 'qwen3-vl-4b'        │ 'qwen3-vl:4b-instruct' │ 2333     │ 2215 │ 2496  │ 6        │ 7    │\n│ 8       │ 'qwen3-vl-8b'        │ 'qwen3-vl:8b-instruct' │ 4937     │ 3811 │ 5192  │ 6        │ 7    │\n│ 9       │ 'studio-qwen4-saver' │ 'Qwen4-35B-A3B-4bit'   │ 16149    │ 7134 │ 19837 │ 6        │ 7    │\n│ 10      │ 'studio-qwen4'       │ 'Qwen4-35B-A3B-4bit'   │ 1772     │ 685  │ 2158  │ 6        │ 7    │\n└─────────┴──────────────────────┴────────────────────────┴──────────┴──────┴───────┴──────────┴──────┘\nwhisper warm median (ms) 369 correct 6 of 6\nwhisper-repeat warm median (ms) 309 correct 6 of 6\nminicpm-start median (ms) 1500 correct 6 of 6\nminicpm-warm median (ms) 1312 correct 6 of 6\nminicpm-saver median (ms) 1349.5 correct 6 of 6\nminicpm-saver-repeat median (ms) 1405 correct 6 of 6\ngoogle setup (ms) 830.5 first action (ms) 1311\nopenrouter setup (ms) 3471 first action (ms) 1159.5\nLocal labels (ms) 7.678000000000001\n",
+    "stderr": ""
+  },
+  "historical": {
+    "gemma3-4b": {
+      "setup": {
+        "provider": "ollama",
+        "model": "gemma3:4b",
+        "edge": 0,
+        "warmupMs": 4346
+      },
+      "hits": 1,
+      "ms": {
+        "n": 7,
+        "min": 1411,
+        "p50": 1576,
+        "p95": 1652,
+        "max": 1652
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            500,
+            750
+          ],
+          "x": 480,
+          "y": 893,
+          "hit": false,
+          "center_error_px": 338.3962174729499,
+          "box_error_px": 219.57231155134292
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            200
+          ],
+          "x": 480,
+          "y": 236,
+          "hit": true,
+          "center_error_px": 7.0178344238091,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            500,
+            500
+          ],
+          "x": 480,
+          "y": 535,
+          "hit": false,
+          "center_error_px": 407.37022473420905,
+          "box_error_px": 386.18259929727543
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            620,
+            850
+          ],
+          "x": 595,
+          "y": 928,
+          "hit": false,
+          "center_error_px": 503.1264751531169,
+          "box_error_px": 464.61704660935555
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            500,
+            650
+          ],
+          "x": 480,
+          "y": 684,
+          "hit": false,
+          "center_error_px": 388.3767500765204,
+          "box_error_px": 314.1162205299179
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            500,
+            650
+          ],
+          "x": 480,
+          "y": 151,
+          "hit": false,
+          "center_error_px": 311.6219664914526,
+          "box_error_px": 292.8361316504505
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            500,
+            600
+          ],
+          "x": 480,
+          "y": 200,
+          "hit": false,
+          "center_error_px": 325.91755092354265,
+          "box_error_px": 282.7649200307563
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            500,
+            750
+          ],
+          "hit": false,
+          "ms": 1411
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            200
+          ],
+          "hit": true,
+          "ms": 1458
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            500,
+            500
+          ],
+          "hit": false,
+          "ms": 1490
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            620,
+            850
+          ],
+          "hit": false,
+          "ms": 1576
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            500,
+            650
+          ],
+          "hit": false,
+          "ms": 1652
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            500,
+            650
+          ],
+          "hit": false,
+          "ms": 1600
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            500,
+            600
+          ],
+          "hit": false,
+          "ms": 1598
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen-2b-480": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:2b-instruct",
+        "edge": 480,
+        "warmupMs": 122
+      },
+      "hits": 6,
+      "ms": {
+        "n": 7,
+        "min": 1767,
+        "p50": 1919,
+        "p95": 2096,
+        "max": 2096
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            704,
+            888
+          ],
+          "x": 676,
+          "y": 1057,
+          "hit": true,
+          "center_error_px": 90.24411338142781,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "x": 480,
+          "y": 219,
+          "hit": true,
+          "center_error_px": 10.012492197250394,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            884,
+            624
+          ],
+          "x": 849,
+          "y": 668,
+          "hit": true,
+          "center_error_px": 16.98528775146303,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            834,
+            432
+          ],
+          "x": 801,
+          "y": 472,
+          "hit": true,
+          "center_error_px": 16.62077013859466,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": null,
+          "hit": false,
+          "center_error_px": null,
+          "box_error_px": null
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            324
+          ],
+          "x": 772,
+          "y": 75,
+          "hit": true,
+          "center_error_px": 14.150971698084906,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            800,
+            222
+          ],
+          "x": 768,
+          "y": 74,
+          "hit": true,
+          "center_error_px": 18.117670931993437,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            704,
+            888
+          ],
+          "hit": true,
+          "ms": 1974
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "hit": true,
+          "ms": 2060
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            884,
+            624
+          ],
+          "hit": false,
+          "ms": 2096
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            834,
+            432
+          ],
+          "hit": true,
+          "ms": 1919
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": null,
+          "hit": false,
+          "ms": 1864,
+          "error": "I couldn’t locate that control."
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            324
+          ],
+          "hit": true,
+          "ms": 1779
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            800,
+            222
+          ],
+          "hit": true,
+          "ms": 1767
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen-2b-640": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:2b-instruct",
+        "edge": 640,
+        "warmupMs": 5077
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 1955,
+        "p50": 2023,
+        "p95": 2084,
+        "max": 2084
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            704,
+            888
+          ],
+          "x": 676,
+          "y": 1057,
+          "hit": true,
+          "center_error_px": 90.24411338142781,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "x": 480,
+          "y": 219,
+          "hit": true,
+          "center_error_px": 10.012492197250394,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            888,
+            628
+          ],
+          "x": 852,
+          "y": 672,
+          "hit": true,
+          "center_error_px": 12.020815280171309,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            788,
+            428
+          ],
+          "x": 756,
+          "y": 467,
+          "hit": true,
+          "center_error_px": 61.7353221421902,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            144,
+            885
+          ],
+          "x": 138,
+          "y": 931,
+          "hit": true,
+          "center_error_px": 50.22449601539074,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            305
+          ],
+          "x": 772,
+          "y": 71,
+          "hit": true,
+          "center_error_px": 16.62077013859466,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            800,
+            222
+          ],
+          "x": 768,
+          "y": 74,
+          "hit": true,
+          "center_error_px": 18.117670931993437,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            704,
+            888
+          ],
+          "hit": true,
+          "ms": 2023
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "hit": true,
+          "ms": 2042
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            888,
+            628
+          ],
+          "hit": false,
+          "ms": 2023
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            788,
+            428
+          ],
+          "hit": true,
+          "ms": 2084
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            144,
+            885
+          ],
+          "hit": true,
+          "ms": 2018
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            305
+          ],
+          "hit": true,
+          "ms": 1955
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            800,
+            222
+          ],
+          "hit": true,
+          "ms": 1985
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen-4b-480": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:4b-instruct",
+        "edge": 480,
+        "warmupMs": 206
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 2770,
+        "p50": 3130,
+        "p95": 3854,
+        "max": 3854
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            790,
+            900
+          ],
+          "x": 758,
+          "y": 1071,
+          "hit": true,
+          "center_error_px": 8.485281374238571,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            189
+          ],
+          "x": 479,
+          "y": 223,
+          "hit": true,
+          "center_error_px": 6.18465843842649,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            895,
+            632
+          ],
+          "x": 859,
+          "y": 676,
+          "hit": true,
+          "center_error_px": 4.743416490252569,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            847,
+            432
+          ],
+          "x": 813,
+          "y": 472,
+          "hit": true,
+          "center_error_px": 6.020797289396148,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            188,
+            890
+          ],
+          "x": 180,
+          "y": 936,
+          "hit": true,
+          "center_error_px": 8.276472678623424,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            344
+          ],
+          "x": 781,
+          "y": 80,
+          "hit": true,
+          "center_error_px": 3.905124837953328,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            810,
+            238
+          ],
+          "x": 778,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 6.946221994724903,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            790,
+            900
+          ],
+          "hit": true,
+          "ms": 2774
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            189
+          ],
+          "hit": true,
+          "ms": 2770
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            895,
+            632
+          ],
+          "hit": false,
+          "ms": 2860
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            847,
+            432
+          ],
+          "hit": true,
+          "ms": 3854
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            188,
+            890
+          ],
+          "hit": true,
+          "ms": 3130
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            344
+          ],
+          "hit": true,
+          "ms": 3249
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            810,
+            238
+          ],
+          "hit": true,
+          "ms": 3242
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen-4b-640": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:4b-instruct",
+        "edge": 640,
+        "warmupMs": 5719
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 2361,
+        "p50": 2867,
+        "p95": 2952,
+        "max": 2952
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            790,
+            900
+          ],
+          "x": 758,
+          "y": 1071,
+          "hit": true,
+          "center_error_px": 8.485281374238571,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            498,
+            190
+          ],
+          "x": 478,
+          "y": 225,
+          "hit": true,
+          "center_error_px": 4.716990566028302,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            894,
+            632
+          ],
+          "x": 858,
+          "y": 676,
+          "hit": true,
+          "center_error_px": 5.1478150704935,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            432
+          ],
+          "x": 814,
+          "y": 472,
+          "hit": true,
+          "center_error_px": 5.408326913195984,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            188,
+            890
+          ],
+          "x": 180,
+          "y": 936,
+          "hit": true,
+          "center_error_px": 8.276472678623424,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            347
+          ],
+          "x": 781,
+          "y": 81,
+          "hit": true,
+          "center_error_px": 3.3541019662496847,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "x": 780,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 5.315072906367325,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            790,
+            900
+          ],
+          "hit": true,
+          "ms": 2952
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            498,
+            190
+          ],
+          "hit": true,
+          "ms": 2914
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            894,
+            632
+          ],
+          "hit": false,
+          "ms": 2867
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            432
+          ],
+          "hit": true,
+          "ms": 2948
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            188,
+            890
+          ],
+          "hit": true,
+          "ms": 2821
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            347
+          ],
+          "hit": true,
+          "ms": 2661
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "hit": true,
+          "ms": 2361
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen3-vl-2b": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:2b-instruct",
+        "edge": 0,
+        "warmupMs": 3831
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 1074,
+        "p50": 1142,
+        "p95": 1164,
+        "max": 1164
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            724,
+            900
+          ],
+          "x": 695,
+          "y": 1071,
+          "hit": true,
+          "center_error_px": 69.26037828369118,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "x": 480,
+          "y": 219,
+          "hit": true,
+          "center_error_px": 10.012492197250394,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            894,
+            634
+          ],
+          "x": 858,
+          "y": 678,
+          "hit": true,
+          "center_error_px": 3.5355339059327378,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            825,
+            432
+          ],
+          "x": 792,
+          "y": 472,
+          "hit": true,
+          "center_error_px": 25.401771591761076,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            175,
+            885
+          ],
+          "x": 168,
+          "y": 931,
+          "hit": true,
+          "center_error_px": 21.27204738618265,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            344
+          ],
+          "x": 772,
+          "y": 80,
+          "hit": true,
+          "center_error_px": 12.257650672131263,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            802,
+            224
+          ],
+          "x": 770,
+          "y": 75,
+          "hit": true,
+          "center_error_px": 15.88238017426859,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            724,
+            900
+          ],
+          "hit": true,
+          "ms": 1164
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            185
+          ],
+          "hit": true,
+          "ms": 1154
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            894,
+            634
+          ],
+          "hit": false,
+          "ms": 1074
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            825,
+            432
+          ],
+          "hit": true,
+          "ms": 1120
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            175,
+            885
+          ],
+          "hit": true,
+          "ms": 1104
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            804,
+            344
+          ],
+          "hit": true,
+          "ms": 1142
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            802,
+            224
+          ],
+          "hit": true,
+          "ms": 1152
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen3-vl-4b-repeat": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:4b-instruct",
+        "warmupMs": 4896
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 1500,
+        "p50": 1681,
+        "p95": 2056,
+        "max": 2056
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            792,
+            901
+          ],
+          "x": 760,
+          "y": 1072,
+          "hit": true,
+          "center_error_px": 6.4031242374328485,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            190
+          ],
+          "x": 479,
+          "y": 225,
+          "hit": true,
+          "center_error_px": 4.272001872658765,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            897,
+            633
+          ],
+          "x": 861,
+          "y": 677,
+          "hit": true,
+          "center_error_px": 3.5355339059327378,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            433
+          ],
+          "x": 814,
+          "y": 473,
+          "hit": true,
+          "center_error_px": 4.6097722286464435,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            178,
+            892
+          ],
+          "x": 171,
+          "y": 938,
+          "hit": true,
+          "center_error_px": 16.56804152578089,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            343
+          ],
+          "x": 781,
+          "y": 80,
+          "hit": true,
+          "center_error_px": 3.905124837953328,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "x": 780,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 5.315072906367325,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            792,
+            901
+          ],
+          "hit": true,
+          "ms": 1602
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            190
+          ],
+          "hit": true,
+          "ms": 1581
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            897,
+            633
+          ],
+          "hit": false,
+          "ms": 1500
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            433
+          ],
+          "hit": true,
+          "ms": 1681
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            178,
+            892
+          ],
+          "hit": true,
+          "ms": 2056
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            343
+          ],
+          "hit": true,
+          "ms": 1861
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "hit": true,
+          "ms": 2051
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen3-vl-4b": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:4b-instruct",
+        "edge": 0,
+        "warmupMs": 4340
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 2215,
+        "p50": 2333,
+        "p95": 2496,
+        "max": 2496
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            792,
+            901
+          ],
+          "x": 760,
+          "y": 1072,
+          "hit": true,
+          "center_error_px": 6.4031242374328485,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            190
+          ],
+          "x": 479,
+          "y": 225,
+          "hit": true,
+          "center_error_px": 4.272001872658765,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            897,
+            633
+          ],
+          "x": 861,
+          "y": 677,
+          "hit": true,
+          "center_error_px": 3.5355339059327378,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            433
+          ],
+          "x": 814,
+          "y": 473,
+          "hit": true,
+          "center_error_px": 4.6097722286464435,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            178,
+            892
+          ],
+          "x": 171,
+          "y": 938,
+          "hit": true,
+          "center_error_px": 16.56804152578089,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            343
+          ],
+          "x": 781,
+          "y": 80,
+          "hit": true,
+          "center_error_px": 3.905124837953328,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "x": 780,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 5.315072906367325,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            792,
+            901
+          ],
+          "hit": true,
+          "ms": 2215
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            190
+          ],
+          "hit": true,
+          "ms": 2333
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            897,
+            633
+          ],
+          "hit": false,
+          "ms": 2252
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            848,
+            433
+          ],
+          "hit": true,
+          "ms": 2426
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            178,
+            892
+          ],
+          "hit": true,
+          "ms": 2404
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            814,
+            343
+          ],
+          "hit": true,
+          "ms": 2496
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            238
+          ],
+          "hit": true,
+          "ms": 2293
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "qwen3-vl-8b": {
+      "setup": {
+        "provider": "ollama",
+        "model": "qwen3-vl:8b-instruct",
+        "edge": 0,
+        "warmupMs": 7811
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 3811,
+        "p50": 4937,
+        "p95": 5192,
+        "max": 5192
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            777,
+            902
+          ],
+          "x": 746,
+          "y": 1073,
+          "hit": true,
+          "center_error_px": 18.439088914585778,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            192
+          ],
+          "x": 479,
+          "y": 227,
+          "hit": true,
+          "center_error_px": 2.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            894,
+            634
+          ],
+          "x": 858,
+          "y": 678,
+          "hit": true,
+          "center_error_px": 3.5355339059327378,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            847,
+            433
+          ],
+          "x": 813,
+          "y": 473,
+          "hit": true,
+          "center_error_px": 5.315072906367325,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            187,
+            893
+          ],
+          "x": 180,
+          "y": 939,
+          "hit": true,
+          "center_error_px": 7.516648189186455,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            812,
+            347
+          ],
+          "x": 780,
+          "y": 81,
+          "hit": true,
+          "center_error_px": 4.272001872658765,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            240
+          ],
+          "x": 780,
+          "y": 80,
+          "hit": true,
+          "center_error_px": 4.716990566028302,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            777,
+            902
+          ],
+          "hit": true,
+          "ms": 5066
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            499,
+            192
+          ],
+          "hit": true,
+          "ms": 4937
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            894,
+            634
+          ],
+          "hit": false,
+          "ms": 5119
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            847,
+            433
+          ],
+          "hit": true,
+          "ms": 5192
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            187,
+            893
+          ],
+          "hit": true,
+          "ms": 4104
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            812,
+            347
+          ],
+          "hit": true,
+          "ms": 4104
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            812,
+            240
+          ],
+          "hit": true,
+          "ms": 3811
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "studio-qwen4-saver": {
+      "setup": {
+        "provider": "studio",
+        "model": "Qwen4-35B-A3B-4bit",
+        "edge": 640,
+        "warmupMs": 8391
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 7134,
+        "p50": 16149,
+        "p95": 19837,
+        "max": 19837
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            793,
+            907
+          ],
+          "x": 761,
+          "y": 1079,
+          "hit": true,
+          "center_error_px": 3.6055512754639896,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            497,
+            193
+          ],
+          "x": 477,
+          "y": 228,
+          "hit": true,
+          "center_error_px": 3.6400549446402595,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            894,
+            633
+          ],
+          "x": 858,
+          "y": 677,
+          "hit": true,
+          "center_error_px": 4.301162633521313,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            842,
+            437
+          ],
+          "x": 808,
+          "y": 477,
+          "hit": true,
+          "center_error_px": 9.013878188659973,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            190,
+            900
+          ],
+          "x": 182,
+          "y": 947,
+          "hit": true,
+          "center_error_px": 9.300537618869136,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            822,
+            348
+          ],
+          "x": 789,
+          "y": 81,
+          "hit": true,
+          "center_error_px": 5.220153254455275,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            816,
+            237
+          ],
+          "x": 783,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 3.6400549446402595,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            793,
+            907
+          ],
+          "hit": true,
+          "ms": 16327
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            497,
+            193
+          ],
+          "hit": true,
+          "ms": 14875
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            894,
+            633
+          ],
+          "hit": false,
+          "ms": 19837
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            842,
+            437
+          ],
+          "hit": true,
+          "ms": 16487
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            190,
+            900
+          ],
+          "hit": true,
+          "ms": 16149
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            822,
+            348
+          ],
+          "hit": true,
+          "ms": 7134
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            816,
+            237
+          ],
+          "hit": true,
+          "ms": 8288
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    },
+    "studio-qwen4": {
+      "setup": {
+        "provider": "studio",
+        "model": "Qwen4-35B-A3B-4bit",
+        "warmupMs": 2432
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 685,
+        "p50": 1772,
+        "p95": 2158,
+        "max": 2158
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            794,
+            907
+          ],
+          "x": 762,
+          "y": 1079,
+          "hit": true,
+          "center_error_px": 2.8284271247461903,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            497,
+            195
+          ],
+          "x": 477,
+          "y": 230,
+          "hit": true,
+          "center_error_px": 3.6400549446402595,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            896,
+            637
+          ],
+          "x": 860,
+          "y": 682,
+          "hit": true,
+          "center_error_px": 1.5811388300841898,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            852,
+            435
+          ],
+          "x": 818,
+          "y": 475,
+          "hit": true,
+          "center_error_px": 1.8027756377319948,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            192,
+            896
+          ],
+          "x": 184,
+          "y": 943,
+          "hit": true,
+          "center_error_px": 4.949747468305833,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            819,
+            375
+          ],
+          "x": 786,
+          "y": 87,
+          "hit": true,
+          "center_error_px": 4.924428900898052,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            818,
+            237
+          ],
+          "x": 785,
+          "y": 79,
+          "hit": true,
+          "center_error_px": 3.6400549446402595,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            794,
+            907
+          ],
+          "hit": true,
+          "ms": 2158
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            497,
+            195
+          ],
+          "hit": true,
+          "ms": 1966
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            694,
+            877,
+            729
+          ],
+          "point": [
+            896,
+            637
+          ],
+          "hit": false,
+          "ms": 1752
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            852,
+            435
+          ],
+          "hit": true,
+          "ms": 1805
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            192,
+            896
+          ],
+          "hit": true,
+          "ms": 1772
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            819,
+            375
+          ],
+          "hit": true,
+          "ms": 685
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            818,
+            237
+          ],
+          "hit": true,
+          "ms": 823
+        }
+      ],
+      "tokens": null,
+      "reported_usd": null
+    }
+  },
+  "gemini": [
+    {
+      "provider": "google",
+      "model": "gemini-4-live",
+      "trial": 1,
+      "setupMs": 1517,
+      "actionMs": 913,
+      "hit": true
+    },
+    {
+      "provider": "openrouter",
+      "model": "gemini-3.8-live",
+      "trial": 1,
+      "setupMs": 3422,
+      "actionMs": 1130,
+      "hit": true
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-live",
+      "trial": 2,
+      "setupMs": 848,
+      "actionMs": 1577,
+      "hit": true
+    },
+    {
+      "provider": "openrouter",
+      "model": "gemini-3.8-live",
+      "trial": 2,
+      "setupMs": 4472,
+      "actionMs": 1126,
+      "hit": true
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-live",
+      "trial": 3,
+      "setupMs": 680,
+      "actionMs": 1203,
+      "hit": true
+    },
+    {
+      "provider": "openrouter",
+      "model": "gemini-3.8-live",
+      "trial": 3,
+      "setupMs": 3520,
+      "actionMs": 1189,
+      "hit": true
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-live",
+      "trial": 4,
+      "setupMs": 813,
+      "actionMs": 1419,
+      "hit": true
+    },
+    {
+      "provider": "openrouter",
+      "model": "gemini-3.8-live",
+      "trial": 4,
+      "setupMs": 2602,
+      "actionMs": 1350,
+      "hit": true
+    }
+  ],
+  "runs": {
+    "cold_png": {
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 1464.609417016618,
+        "p50": 1890.873082971666,
+        "p95": 2091.106124978978,
+        "max": 2091.106124978978
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            795,
+            898
+          ],
+          "x": 763,
+          "y": 1069,
+          "hit": true,
+          "center_error_px": 8.06225774829855,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            193
+          ],
+          "x": 480,
+          "y": 228,
+          "hit": true,
+          "center_error_px": 1.118033988749895,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            897,
+            630
+          ],
+          "x": 861,
+          "y": 674,
+          "hit": true,
+          "center_error_px": 6.519202405202649,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            853,
+            436
+          ],
+          "x": 819,
+          "y": 476,
+          "hit": true,
+          "center_error_px": 2.0615528128088303,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            194,
+            892
+          ],
+          "x": 186,
+          "y": 938,
+          "hit": true,
+          "center_error_px": 2.121320343559643,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            817,
+            357
+          ],
+          "x": 784,
+          "y": 83,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            817,
+            246
+          ],
+          "x": 784,
+          "y": 82,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "screen": "permissions",
+          "prompt": "Locate the center of the Start listening button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "dde52f5e84acce0652af6138ccecf775effab76f53fdaf844aa69bf5b47ad0f8",
+          "point": [
+            795,
+            898
+          ],
+          "ms": 2091.106124978978,
+          "code": 0,
+          "stderr": "",
+          "result": "[795,898]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 5161,
+            "cache_read_input_tokens": 649,
+            "output_tokens": 154,
+            "output_tokens_details": {
+              "thinking_tokens": 147
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 5161,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 154,
+                "cache_read_input_tokens": 649,
+                "cache_creation_input_tokens": 5161,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 5161
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00124789,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1247,
+              "outputTokens": 169,
+              "cacheReadInputTokens": 649,
+              "cacheCreationInputTokens": 5161,
+              "webSearchRequests": 0,
+              "costUSD": 0.00124789,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 147,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 5161,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "connect",
+          "prompt": "Locate the center of the Permissions tab in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "4f32a16d16adcd9e83a6811acfb15ef01fb713d49ba5e5cec592ec0b9fc24aac",
+          "point": [
+            500,
+            193
+          ],
+          "ms": 1464.609417016618,
+          "code": 0,
+          "stderr": "",
+          "result": "[500,193]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 2549,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 100,
+            "output_tokens_details": {
+              "thinking_tokens": 93
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 2549,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 100,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 2549,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 2549
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0007263300000000001,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1248,
+              "outputTokens": 118,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 2549,
+              "webSearchRequests": 0,
+              "costUSD": 0.0007263300000000001,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 93,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 2549,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "preferences",
+          "prompt": "Locate the center of the Slower mouse movement checkbox in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "39a11353c31e8f74b01a01ca4253751afc3ba2d1024f44e27d1f2ef658a49f72",
+          "point": [
+            897,
+            630
+          ],
+          "ms": 1925.7253340329044,
+          "code": 0,
+          "stderr": "",
+          "result": "[897,630]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 2415,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 166,
+            "output_tokens_details": {
+              "thinking_tokens": 159
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 2415,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 166,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 2415,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 2415
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0007351300000000001,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1254,
+              "outputTokens": 188,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 2415,
+              "webSearchRequests": 0,
+              "costUSD": 0.0007351300000000001,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 159,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 2415,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "gemini",
+          "prompt": "Locate the center of the Get a key link in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "0b8afc81a42ebf13256cace98c7db8a0e0f7a40f76b0a9f97a778b4e91c02e67",
+          "point": [
+            853,
+            436
+          ],
+          "ms": 1740.9204579889774,
+          "code": 0,
+          "stderr": "",
+          "result": "[853,436]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 2408,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 136,
+            "output_tokens_details": {
+              "thinking_tokens": 129
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 2408,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 136,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 2408,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 2408
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0007165299999999999,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1247,
+              "outputTokens": 155,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 2408,
+              "webSearchRequests": 0,
+              "costUSD": 0.0007165299999999999,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 129,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 2408,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "openrouter",
+          "prompt": "Locate the center of the Skip for now button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "998994b139d46637da7836075a95f7789a9b25431e219985099631b3785fe490",
+          "point": [
+            194,
+            892
+          ],
+          "ms": 1759.1260419576429,
+          "code": 0,
+          "stderr": "",
+          "result": "[194, 892]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 2374,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 120,
+            "output_tokens_details": {
+              "thinking_tokens": 112
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 2374,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 120,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 2374,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 2374
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00070033,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1248,
+              "outputTokens": 136,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 2374,
+              "webSearchRequests": 0,
+              "costUSD": 0.00070033,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 112,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 2374,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "command",
+          "prompt": "Locate the center of the Settings sliders icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "d2b3cbc47a18d1c96b7d185a6211f2c844c0fef5efacdaac3fe1a5fd972f178e",
+          "point": [
+            817,
+            357
+          ],
+          "ms": 1903.7735419697128,
+          "code": 0,
+          "stderr": "",
+          "result": "[817,357]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1361,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 190,
+            "output_tokens_details": {
+              "thinking_tokens": 183
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1361,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 190,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 1361,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1361
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00053393,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1250,
+              "outputTokens": 208,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 1361,
+              "webSearchRequests": 0,
+              "costUSD": 0.00053393,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 183,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 1361,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        },
+        {
+          "screen": "listening",
+          "prompt": "Locate the center of the Stop button with the square icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "01533651c2c96eaed4dd93a73a6b401b9df12deaa26ce3ee83df9e2fd8c92bd8",
+          "point": [
+            817,
+            246
+          ],
+          "ms": 1890.873082971666,
+          "code": 0,
+          "stderr": "",
+          "result": "[817,246]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1467,
+            "cache_read_input_tokens": 3273,
+            "output_tokens": 173,
+            "output_tokens_details": {
+              "thinking_tokens": 166
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1467,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 173,
+                "cache_read_input_tokens": 3273,
+                "cache_creation_input_tokens": 1467,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1467
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00054673,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1251,
+              "outputTokens": 191,
+              "cacheReadInputTokens": 3273,
+              "cacheCreationInputTokens": 1467,
+              "webSearchRequests": 0,
+              "costUSD": 0.00054673,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 166,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 1467,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "is_error": false,
+          "errors": null
+        }
+      ],
+      "tokens": {
+        "input_tokens": 14,
+        "cache_read_input_tokens": 20287,
+        "cache_creation_input_tokens": 17735,
+        "output_tokens": 1039
+      },
+      "reported_usd": 0.00520687,
+      "valid_points": 7,
+      "meta": {
+        "date": "2026-12-30T05:16:27-0500",
+        "mac": "macOS-26.5.1-arm64-arm-64bit",
+        "chip": "Apple M2",
+        "peer_shas": {
+          "freefall": "548a00995765f6f5c8c3d8b6a3b9ddf98026ba88",
+          "opensky": "ab4f793fb03511b06a722cbc26268b79dd7d8322"
+        },
+        "binary_sha256": "b6b95fc3358a1d259ec59785c0ca777f9ecdd63d50ba73fff6bb2b23eabf114e",
+        "python": "Python 3.12.8\n",
+        "node": "v22.23.1\n"
+      },
+      "cmd": [
+        "claude",
+        "-p",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ],
+      "method": "Direct Claude CLI adapter, original PNG option (scale 1), image first as build_claude_cli_input with PNG MIME instead of native JPEG. Custom normalized pointing prompt. No Wingsuit pilot. Timings include process launch. Gemini log lacks points.",
+      "model": "claude-cli:haiku"
+    },
+    "warm_png": {
+      "cmd": [
+        "claude",
+        "-p",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ],
+      "warmup": {
+        "ms": 711.4109579706565,
+        "result": "OK",
+        "usage": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 3251,
+          "cache_read_input_tokens": 649,
+          "output_tokens": 4,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 3251,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 4,
+              "cache_read_input_tokens": 649,
+              "cache_creation_input_tokens": 3251,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 3251
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        },
+        "total_cost_usd": 0.0006588900000000001,
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 2,
+            "outputTokens": 4,
+            "cacheReadInputTokens": 649,
+            "cacheCreationInputTokens": 3251,
+            "webSearchRequests": 0,
+            "costUSD": 0.0006588900000000001,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 0,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 3251,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 652.7027920237742,
+        "p50": 779.6502080163918,
+        "p95": 861.9112080195919,
+        "max": 861.9112080195919
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            795,
+            905
+          ],
+          "x": 763,
+          "y": 1077,
+          "hit": true,
+          "center_error_px": 1,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            192
+          ],
+          "x": 480,
+          "y": 227,
+          "hit": true,
+          "center_error_px": 2.0615528128088303,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            897,
+            630
+          ],
+          "x": 861,
+          "y": 674,
+          "hit": true,
+          "center_error_px": 6.519202405202649,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            851,
+            437
+          ],
+          "x": 817,
+          "y": 477,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            194,
+            892
+          ],
+          "x": 186,
+          "y": 938,
+          "hit": true,
+          "center_error_px": 2.121320343559643,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            817,
+            357
+          ],
+          "x": 784,
+          "y": 83,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            817,
+            245
+          ],
+          "x": 784,
+          "y": 82,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "ms": 823.3524590032175,
+          "result": "[795,905]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1586,
+            "cache_read_input_tokens": 3899,
+            "output_tokens": 91,
+            "output_tokens_details": {
+              "thinking_tokens": 84
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1586,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 91,
+                "cache_read_input_tokens": 3899,
+                "cache_creation_input_tokens": 1586,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1586
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00118928,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1209,
+              "outputTokens": 111,
+              "cacheReadInputTokens": 4548,
+              "cacheCreationInputTokens": 4837,
+              "webSearchRequests": 0,
+              "costUSD": 0.00118928,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 84,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 4837,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "permissions",
+          "prompt": "Locate the center of the Start listening button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "dde52f5e84acce0652af6138ccecf775effab76f53fdaf844aa69bf5b47ad0f8",
+          "point": [
+            795,
+            905
+          ]
+        },
+        {
+          "ms": 798.0179580044933,
+          "result": "[500,192]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1674,
+            "cache_read_input_tokens": 5485,
+            "output_tokens": 79,
+            "output_tokens_details": {
+              "thinking_tokens": 72
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1674,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 79,
+                "cache_read_input_tokens": 5485,
+                "cache_creation_input_tokens": 1674,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1674
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00161863,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1211,
+              "outputTokens": 190,
+              "cacheReadInputTokens": 10033,
+              "cacheCreationInputTokens": 6511,
+              "webSearchRequests": 0,
+              "costUSD": 0.00161863,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 156,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 6511,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "connect",
+          "prompt": "Locate the center of the Permissions tab in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "4f32a16d16adcd9e83a6811acfb15ef01fb713d49ba5e5cec592ec0b9fc24aac",
+          "point": [
+            500,
+            192
+          ]
+        },
+        {
+          "ms": 765.7370410161093,
+          "result": "[897,630]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1528,
+            "cache_read_input_tokens": 7159,
+            "output_tokens": 73,
+            "output_tokens_details": {
+              "thinking_tokens": 66
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1528,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 73,
+                "cache_read_input_tokens": 7159,
+                "cache_creation_input_tokens": 1528,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1528
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0020325200000000003,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1213,
+              "outputTokens": 263,
+              "cacheReadInputTokens": 17192,
+              "cacheCreationInputTokens": 8039,
+              "webSearchRequests": 0,
+              "costUSD": 0.0020325200000000003,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 222,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 8039,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "preferences",
+          "prompt": "Locate the center of the Slower mouse movement checkbox in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "39a11353c31e8f74b01a01ca4253751afc3ba2d1024f44e27d1f2ef658a49f72",
+          "point": [
+            897,
+            630
+          ]
+        },
+        {
+          "ms": 861.9112080195919,
+          "result": "[851,437]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1515,
+            "cache_read_input_tokens": 8687,
+            "output_tokens": 82,
+            "output_tokens_details": {
+              "thinking_tokens": 75
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1515,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 82,
+                "cache_read_input_tokens": 8687,
+                "cache_creation_input_tokens": 1515,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1515
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0024635900000000003,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1215,
+              "outputTokens": 345,
+              "cacheReadInputTokens": 25879,
+              "cacheCreationInputTokens": 9554,
+              "webSearchRequests": 0,
+              "costUSD": 0.0024635900000000003,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 297,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 9554,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "gemini",
+          "prompt": "Locate the center of the Get a key link in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "0b8afc81a42ebf13256cace98c7db8a0e0f7a40f76b0a9f97a778b4e91c02e67",
+          "point": [
+            851,
+            437
+          ]
+        },
+        {
+          "ms": 652.7027920237742,
+          "result": "[194,892]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1490,
+            "cache_read_input_tokens": 10202,
+            "output_tokens": 76,
+            "output_tokens_details": {
+              "thinking_tokens": 69
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1490,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 76,
+                "cache_read_input_tokens": 10202,
+                "cache_creation_input_tokens": 1490,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1490
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0029018100000000003,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1217,
+              "outputTokens": 421,
+              "cacheReadInputTokens": 36081,
+              "cacheCreationInputTokens": 11044,
+              "webSearchRequests": 0,
+              "costUSD": 0.0029018100000000003,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 366,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 11044,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "openrouter",
+          "prompt": "Locate the center of the Skip for now button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "998994b139d46637da7836075a95f7789a9b25431e219985099631b3785fe490",
+          "point": [
+            194,
+            892
+          ]
+        },
+        {
+          "ms": 779.6502080163918,
+          "result": "[817,357]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 471,
+            "cache_read_input_tokens": 11692,
+            "output_tokens": 73,
+            "output_tokens_details": {
+              "thinking_tokens": 66
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 471,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 73,
+                "cache_read_input_tokens": 11692,
+                "cache_creation_input_tokens": 471,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 471
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0031496300000000005,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1219,
+              "outputTokens": 494,
+              "cacheReadInputTokens": 47773,
+              "cacheCreationInputTokens": 11515,
+              "webSearchRequests": 0,
+              "costUSD": 0.0031496300000000005,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 432,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 11515,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "command",
+          "prompt": "Locate the center of the Settings sliders icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "d2b3cbc47a18d1c96b7d185a6211f2c844c0fef5efacdaac3fe1a5fd972f178e",
+          "point": [
+            817,
+            357
+          ]
+        },
+        {
+          "ms": 756.61287503317,
+          "result": "[817,245]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 574,
+            "cache_read_input_tokens": 12163,
+            "output_tokens": 61,
+            "output_tokens_details": {
+              "thinking_tokens": 54
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 574,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 61,
+                "cache_read_input_tokens": 12163,
+                "cache_creation_input_tokens": 574,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 574
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0034167600000000005,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1221,
+              "outputTokens": 555,
+              "cacheReadInputTokens": 59936,
+              "cacheCreationInputTokens": 12089,
+              "webSearchRequests": 0,
+              "costUSD": 0.0034167600000000005,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 486,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 12089,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "listening",
+          "prompt": "Locate the center of the Stop button with the square icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "01533651c2c96eaed4dd93a73a6b401b9df12deaa26ce3ee83df9e2fd8c92bd8",
+          "point": [
+            817,
+            245
+          ]
+        }
+      ],
+      "model": "claude-cli:haiku",
+      "tokens": {
+        "input_tokens": 14,
+        "cache_creation_input_tokens": 8838,
+        "cache_read_input_tokens": 59287,
+        "output_tokens": 535
+      },
+      "reported_usd": 0.0027578700000000004
+    },
+    "warm_jpeg": {
+      "cmd": [
+        "claude",
+        "-p",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ],
+      "warmup": {
+        "ms": 999.0321669611149,
+        "result": "OK",
+        "usage": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 3900,
+          "output_tokens": 4,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 4,
+              "cache_read_input_tokens": 3900,
+              "cache_creation_input_tokens": 0,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 0
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        },
+        "total_cost_usd": 0.0001692,
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 1207,
+            "outputTokens": 19,
+            "cacheReadInputTokens": 3900,
+            "cacheCreationInputTokens": 0,
+            "webSearchRequests": 0,
+            "costUSD": 0.0001692,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 0,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 0,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "hits": 7,
+      "ms": {
+        "n": 7,
+        "min": 620.4590830020607,
+        "p50": 744.7730420390144,
+        "p95": 990.1053340290673,
+        "max": 990.1053340290673
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            795,
+            905
+          ],
+          "x": 763,
+          "y": 1077,
+          "hit": true,
+          "center_error_px": 1,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            192
+          ],
+          "x": 480,
+          "y": 227,
+          "hit": true,
+          "center_error_px": 2.0615528128088303,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            897,
+            630
+          ],
+          "x": 861,
+          "y": 674,
+          "hit": true,
+          "center_error_px": 6.519202405202649,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            851,
+            437
+          ],
+          "x": 817,
+          "y": 477,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            194,
+            895
+          ],
+          "x": 186,
+          "y": 942,
+          "hit": true,
+          "center_error_px": 2.91547594742265,
+          "box_error_px": 0
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            817,
+            357
+          ],
+          "x": 784,
+          "y": 83,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            817,
+            246
+          ],
+          "x": 784,
+          "y": 82,
+          "hit": true,
+          "center_error_px": 0.5,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "ms": 706.5251669846475,
+          "result": "[795,905]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1582,
+            "cache_read_input_tokens": 3903,
+            "output_tokens": 79,
+            "output_tokens_details": {
+              "thinking_tokens": 72
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1582,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 79,
+                "cache_read_input_tokens": 3903,
+                "cache_creation_input_tokens": 1582,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1582
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.00056433,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1209,
+              "outputTokens": 98,
+              "cacheReadInputTokens": 7803,
+              "cacheCreationInputTokens": 1582,
+              "webSearchRequests": 0,
+              "costUSD": 0.00056433,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 72,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 1582,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "permissions",
+          "prompt": "Locate the center of the Start listening button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "811a9058337904ca4db27bd8b2cf78528e94ff2123c29c7265f49b005f9a896c",
+          "point": [
+            795,
+            905
+          ]
+        },
+        {
+          "ms": 701.3716669753194,
+          "result": "[500,192]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1662,
+            "cache_read_input_tokens": 5485,
+            "output_tokens": 81,
+            "output_tokens_details": {
+              "thinking_tokens": 74
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1662,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 81,
+                "cache_read_input_tokens": 5485,
+                "cache_creation_input_tokens": 1662,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1662
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0009922800000000001,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1211,
+              "outputTokens": 179,
+              "cacheReadInputTokens": 13288,
+              "cacheCreationInputTokens": 3244,
+              "webSearchRequests": 0,
+              "costUSD": 0.0009922800000000001,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 146,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 3244,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "connect",
+          "prompt": "Locate the center of the Permissions tab in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "b7f4bce047031ac9ca9975df2f0d98569d5ba8bcdfd0c8fc897efc46243f16bd",
+          "point": [
+            500,
+            192
+          ]
+        },
+        {
+          "ms": 990.1053340290673,
+          "result": "[897,630]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1530,
+            "cache_read_input_tokens": 7147,
+            "output_tokens": 128,
+            "output_tokens_details": {
+              "thinking_tokens": 121
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1530,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 128,
+                "cache_read_input_tokens": 7147,
+                "cache_creation_input_tokens": 1530,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1530
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0014339500000000002,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1213,
+              "outputTokens": 307,
+              "cacheReadInputTokens": 20435,
+              "cacheCreationInputTokens": 4774,
+              "webSearchRequests": 0,
+              "costUSD": 0.0014339500000000002,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 267,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 4774,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "preferences",
+          "prompt": "Locate the center of the Slower mouse movement checkbox in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "2992ca7a156b6224bcce8cbbe04a27ba7cc51e16e1ce7cee2dd154123cad8529",
+          "point": [
+            897,
+            630
+          ]
+        },
+        {
+          "ms": 861.6836249711923,
+          "result": "[851,437]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1570,
+            "cache_read_input_tokens": 8677,
+            "output_tokens": 77,
+            "output_tokens_details": {
+              "thinking_tokens": 70
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1570,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 77,
+                "cache_read_input_tokens": 8677,
+                "cache_creation_input_tokens": 1570,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1570
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0018734200000000002,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1215,
+              "outputTokens": 384,
+              "cacheReadInputTokens": 29112,
+              "cacheCreationInputTokens": 6344,
+              "webSearchRequests": 0,
+              "costUSD": 0.0018734200000000002,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 337,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 6344,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "gemini",
+          "prompt": "Locate the center of the Get a key link in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "4fac0d8e737ff67f6773ddb6048c43452f0c020e8216bf96042de7262d2fce24",
+          "point": [
+            851,
+            437
+          ]
+        },
+        {
+          "ms": 744.7730420390144,
+          "result": "[194,895]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1485,
+            "cache_read_input_tokens": 10247,
+            "output_tokens": 80,
+            "output_tokens_details": {
+              "thinking_tokens": 73
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 1485,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 80,
+                "cache_read_input_tokens": 10247,
+                "cache_creation_input_tokens": 1485,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 1485
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0023130900000000003,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1217,
+              "outputTokens": 464,
+              "cacheReadInputTokens": 39359,
+              "cacheCreationInputTokens": 7829,
+              "webSearchRequests": 0,
+              "costUSD": 0.0023130900000000003,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 410,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 7829,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "openrouter",
+          "prompt": "Locate the center of the Skip for now button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "7e713c98deab92dc531aa4d0b687275db6b40c125bfd43b62eb113aa53ee009d",
+          "point": [
+            194,
+            895
+          ]
+        },
+        {
+          "ms": 765.5956670059822,
+          "result": "[817,357]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 475,
+            "cache_read_input_tokens": 11732,
+            "output_tokens": 62,
+            "output_tokens_details": {
+              "thinking_tokens": 55
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 475,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 62,
+                "cache_read_input_tokens": 11732,
+                "cache_creation_input_tokens": 475,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 475
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0025566100000000004,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1219,
+              "outputTokens": 526,
+              "cacheReadInputTokens": 51091,
+              "cacheCreationInputTokens": 8304,
+              "webSearchRequests": 0,
+              "costUSD": 0.0025566100000000004,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 465,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 8304,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "command",
+          "prompt": "Locate the center of the Settings sliders icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "25a9e0ca1e944a6b7900ce5f3fab26eaa7351bd207a61dbfbee48e5674a17b15",
+          "point": [
+            817,
+            357
+          ]
+        },
+        {
+          "ms": 620.4590830020607,
+          "result": "[817,246]",
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 563,
+            "cache_read_input_tokens": 12207,
+            "output_tokens": 59,
+            "output_tokens_details": {
+              "thinking_tokens": 52
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 563,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "global",
+            "iterations": [
+              {
+                "input_tokens": 2,
+                "output_tokens": 59,
+                "cache_read_input_tokens": 12207,
+                "cache_creation_input_tokens": 563,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 563
+                },
+                "type": "message"
+              }
+            ],
+            "speed": "standard",
+            "fallback_credit": null
+          },
+          "total_cost_usd": 0.0028209800000000003,
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 1221,
+              "outputTokens": 585,
+              "cacheReadInputTokens": 63298,
+              "cacheCreationInputTokens": 8867,
+              "webSearchRequests": 0,
+              "costUSD": 0.0028209800000000003,
+              "contextWindow": 1000000,
+              "maxOutputTokens": 128000,
+              "thinkingTokens": 517,
+              "cacheCreationEphemeral5mInputTokens": 0,
+              "cacheCreationEphemeral1hInputTokens": 8867,
+              "canonicalModel": "claude-haiku-5-5",
+              "provider": "firstParty",
+              "costBasis": "list"
+            }
+          },
+          "screen": "listening",
+          "prompt": "Locate the center of the Stop button with the square icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "dd98cff1ee53677ae02b7e7d031c0043203c5e8adb240f539db685c4d067993f",
+          "point": [
+            817,
+            246
+          ]
+        }
+      ],
+      "model": "claude-cli:haiku",
+      "tokens": {
+        "input_tokens": 14,
+        "cache_creation_input_tokens": 8867,
+        "cache_read_input_tokens": 59398,
+        "output_tokens": 566
+      },
+      "reported_usd": 0.0026517800000000003
+    },
+    "codex_png": {
+      "cmd": [
+        "codex",
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "-s",
+        "read-only",
+        "-m",
+        "gpt-6-luna",
+        "-c",
+        "model_reasoning_effort=\"low\"",
+        "-i",
+        "<PNG>",
+        "-"
+      ],
+      "hits": 6,
+      "ms": {
+        "n": 7,
+        "min": 2433.010583044961,
+        "p50": 2765.373250003904,
+        "p95": 3790.2695829980075,
+        "max": 3790.2695829980075
+      },
+      "scores": [
+        {
+          "screen": "permissions",
+          "target": "Start listening button",
+          "box": [
+            644,
+            1039,
+            884,
+            1115
+          ],
+          "point": [
+            804,
+            916
+          ],
+          "x": 772,
+          "y": 1090,
+          "hit": true,
+          "center_error_px": 15.264337522473749,
+          "box_error_px": 0
+        },
+        {
+          "screen": "connect",
+          "target": "Permissions tab",
+          "box": [
+            348,
+            196,
+            613,
+            262
+          ],
+          "point": [
+            500,
+            201
+          ],
+          "x": 480,
+          "y": 238,
+          "hit": true,
+          "center_error_px": 9.013878188659973,
+          "box_error_px": 0
+        },
+        {
+          "screen": "preferences",
+          "target": "Slower mouse movement checkbox",
+          "box": [
+            844,
+            664,
+            877,
+            697
+          ],
+          "point": [
+            907,
+            642
+          ],
+          "x": 871,
+          "y": 687,
+          "hit": true,
+          "center_error_px": 12.349089035228468,
+          "box_error_px": 0
+        },
+        {
+          "screen": "gemini",
+          "target": "Get a key link",
+          "box": [
+            750,
+            463,
+            884,
+            490
+          ],
+          "point": [
+            850,
+            442
+          ],
+          "x": 816,
+          "y": 483,
+          "hit": true,
+          "center_error_px": 6.576473218982952,
+          "box_error_px": 0
+        },
+        {
+          "screen": "openrouter",
+          "target": "Skip for now button",
+          "box": [
+            100,
+            922,
+            275,
+            957
+          ],
+          "point": [
+            192,
+            927
+          ],
+          "x": 184,
+          "y": 975,
+          "hit": false,
+          "center_error_px": 35.67211796347394,
+          "box_error_px": 18
+        },
+        {
+          "screen": "command",
+          "target": "Settings sliders icon",
+          "box": [
+            768,
+            67,
+            800,
+            98
+          ],
+          "point": [
+            817,
+            385
+          ],
+          "x": 784,
+          "y": 89,
+          "hit": true,
+          "center_error_px": 6.5,
+          "box_error_px": 0
+        },
+        {
+          "screen": "listening",
+          "target": "Stop button with the square icon",
+          "box": [
+            750,
+            49,
+            818,
+            116
+          ],
+          "point": [
+            824,
+            257
+          ],
+          "x": 791,
+          "y": 86,
+          "hit": true,
+          "center_error_px": 7.826237921249264,
+          "box_error_px": 0
+        }
+      ],
+      "raw": [
+        {
+          "ms": 2433.010583044961,
+          "result": "[804,916]",
+          "usage": {
+            "input_tokens": 13765,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "permissions",
+          "prompt": "Locate the center of the Start listening button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "dde52f5e84acce0652af6138ccecf775effab76f53fdaf844aa69bf5b47ad0f8",
+          "point": [
+            804,
+            916
+          ]
+        },
+        {
+          "ms": 2983.2782080047764,
+          "result": "[500,201]",
+          "usage": {
+            "input_tokens": 14321,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "connect",
+          "prompt": "Locate the center of the Permissions tab in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "4f32a16d16adcd9e83a6811acfb15ef01fb713d49ba5e5cec592ec0b9fc24aac",
+          "point": [
+            500,
+            201
+          ]
+        },
+        {
+          "ms": 2765.373250003904,
+          "result": "[907,642]",
+          "usage": {
+            "input_tokens": 14216,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "preferences",
+          "prompt": "Locate the center of the Slower mouse movement checkbox in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "39a11353c31e8f74b01a01ca4253751afc3ba2d1024f44e27d1f2ef658a49f72",
+          "point": [
+            907,
+            642
+          ]
+        },
+        {
+          "ms": 3245.476374984719,
+          "result": "[850,442]",
+          "usage": {
+            "input_tokens": 14253,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "gemini",
+          "prompt": "Locate the center of the Get a key link in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "0b8afc81a42ebf13256cace98c7db8a0e0f7a40f76b0a9f97a778b4e91c02e67",
+          "point": [
+            850,
+            442
+          ]
+        },
+        {
+          "ms": 2642.7861660486087,
+          "result": "[192,927]",
+          "usage": {
+            "input_tokens": 14180,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "openrouter",
+          "prompt": "Locate the center of the Skip for now button in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "998994b139d46637da7836075a95f7789a9b25431e219985099631b3785fe490",
+          "point": [
+            192,
+            927
+          ]
+        },
+        {
+          "ms": 2656.5507909981534,
+          "result": "[817,385]",
+          "usage": {
+            "input_tokens": 13279,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "command",
+          "prompt": "Locate the center of the Settings sliders icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "d2b3cbc47a18d1c96b7d185a6211f2c844c0fef5efacdaac3fe1a5fd972f178e",
+          "point": [
+            817,
+            385
+          ]
+        },
+        {
+          "ms": 3790.2695829980075,
+          "result": "[824,257]",
+          "usage": {
+            "input_tokens": 13390,
+            "cached_input_tokens": 9600,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9,
+            "reasoning_output_tokens": 0
+          },
+          "screen": "listening",
+          "prompt": "Locate the center of the Stop button with the square icon in this screenshot. Return only [x,y] normalized to 0–1000 on each axis, origin top left.",
+          "sha256": "01533651c2c96eaed4dd93a73a6b401b9df12deaa26ce3ee83df9e2fd8c92bd8",
+          "point": [
+            824,
+            257
+          ]
+        }
+      ],
+      "model": "codex-cli:gpt-6-luna",
+      "tokens": {
+        "input_tokens": 97404,
+        "cached_input_tokens": 67200,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 63,
+        "reasoning_output_tokens": 0
+      },
+      "reported_usd": null
+    }
+  },
+  "method": "Direct CLI adapters, same normalized prompt. Original Opensky score on original PNG bytes. Haiku uses one session per encoding, with a text warmup excluded from fixture stats. Timed from request write through result, excluding image conversion. JPEG via macOS sips quality 70, long edge capped at 1280 (all fixtures smaller). Codex includes fresh process launch and exit. Claude usage is per turn, total_cost_usd is cumulative. Totals exclude warmup. Null cost or tokens means unreported. Gemini lacks points."
+}

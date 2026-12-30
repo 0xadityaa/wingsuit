@@ -230,3 +230,90 @@ test "huge and non-finite rects are clipped or skipped, never overflow" {
     // The secure element that covers everything still hides everything.
     assert canvas.pixels[(20u64 * 40u64 + 20u64) * 4u64] == 0u8
 }
+
+/// A page of text-like rows: words of random length and shade on lines of random height.
+priv fn paint_page(mut img: image.Image, scrolled: i64, seed: u64) {
+    let state = seed
+    let y = 0i64
+    while y < 2400 {
+        let x = 24i64
+        while x < img.w.to_i64() - 60 {
+            state = (state * 1103515245u64 + 12345u64) % 2147483648u64
+            let word = 12i64 + (state / 65536u64 % 60u64).to_i64()
+            let shade = (state / 1024u64 % 160u64).to_u8()
+            let top = y - scrolled
+            if top + 9 > 0 && top < img.h.to_i64() { fill_rect_rgba(mut img, x, top, word, 9, shade, shade / 2u8, 60u8, 255u8) }
+            x += word + 8
+        }
+        state = (state * 1103515245u64 + 12345u64) % 2147483648u64
+        y += 14i64 + (state / 65536u64 % 19u64).to_i64()
+    }
+}
+
+/// The search without its coarse stage.
+priv fn exhaustive_shift(before: image.Image, after: image.Image, sign: i64, limit: i64) -> (i64, f64) {
+    let (a, b, w, h) = (before.pixels.view_of(), after.pixels.view_of(), before.w.to_u64(), before.h.to_u64())
+    best_shift(a, b, w, h, sign, 1, limit, vertical_shift_mad(a, b, w, h, 0, FINE_GRID), FINE_GRID)
+}
+
+test "coarse scroll search on large frames agrees with the exhaustive one" {
+    for (seed, shift) in [(1u64, 7i64), (2u64, 23i64), (3u64, 61i64), (4u64, 1i64)] {
+        let before = make_solid_image(640u32, 360u32, 255u8, 255u8, 255u8)
+        let after = make_solid_image(640u32, 360u32, 255u8, 255u8, 255u8)
+        paint_page(mut before, 100, seed)
+        paint_page(mut after, 100 + shift, seed)
+        let down = verify_vertical_scroll(before.pixels.view_of(), after.pixels.view_of(), 640u64, 360u64, true, 64)
+        assert down.moved && down.shift_px == shift
+        let (exact, _) = exhaustive_shift(before, after, 1, 64)
+        assert exact == shift
+        let up = verify_vertical_scroll(after.pixels.view_of(), before.pixels.view_of(), 640u64, 360u64, false, 64)
+        assert up.moved && up.shift_px == -shift
+        assert !verify_vertical_scroll(before.pixels.view_of(), after.pixels.view_of(), 640u64, 360u64, false, 64).moved
+        assert !verify_vertical_scroll(before.pixels.view_of(), before.pixels.view_of(), 640u64, 360u64, true, 64).moved
+    }
+}
+
+test "coarse scroll search is not fooled by rows of a common height" {
+    for pitch in [12i64, 13, 15, 16, 17, 18, 20, 21, 22, 24, 26, 34, 36, 44, 48, 52, 64] {
+        let before = make_solid_image(640u32, 480u32, 255u8, 255u8, 255u8)
+        let after = make_solid_image(640u32, 480u32, 255u8, 255u8, 255u8)
+        for row in 0i64..80i64 {
+            let width = 60 + row * 151 % 500
+            let shade = (row * 67 % 180).to_u8()
+            fill_rect_rgba(mut before, 20, row * pitch, width, pitch * 2 / 3, shade, shade, shade, 255u8)
+            fill_rect_rgba(mut after, 20, row * pitch - 41, width, pitch * 2 / 3, shade, shade, shade, 255u8)
+        }
+        let check = verify_vertical_scroll(before.pixels.view_of(), after.pixels.view_of(), 640u64, 480u64, true, 80)
+        // Neighbouring shifts can tie on rows like these; the full search settles which one is first.
+        let (exact, _) = exhaustive_shift(before, after, 1, 80)
+        assert check.moved && check.shift_px == exact && (41 - exact).abs() <= 3
+    }
+}
+
+test "large frames of repeating stripes or uniform dimming are not scrolls" {
+    let before = make_solid_image(640u32, 360u32, 255u8, 255u8, 255u8)
+    let after = make_solid_image(640u32, 360u32, 255u8, 255u8, 255u8)
+    let y = 0i64
+    while y < 360 {
+        fill_rect_rgba(mut before, 0, y, 640, 10, 20u8, 20u8, 20u8, 255u8)
+        fill_rect_rgba(mut after, 0, y + 10, 640, 10, 20u8, 20u8, 20u8, 255u8)
+        y += 20
+    }
+    assert !verify_vertical_scroll(before.pixels.view_of(), after.pixels.view_of(), 640u64, 360u64, true, 64).moved
+    let page = make_solid_image(640u32, 360u32, 255u8, 255u8, 255u8)
+    paint_page(mut page, 0, 9u64)
+    let dim = page.clone()
+    for i in 0..dim.pixels.len() { dim.pixels[i] = (dim.pixels[i].to_u64() * 3u64 / 4u64).to_u8() }
+    assert !verify_vertical_scroll(page.pixels.view_of(), dim.pixels.view_of(), 640u64, 360u64, true, 64).moved
+}
+
+@budget(max_heap_allocs: 0)
+priv fn scroll_hot_kernel(a: [u8], b: [u8], w: u64, h: u64) -> bool { verify_vertical_scroll(a, b, w, h, true, 64).moved }
+
+test "scroll verifier allocates zero heap bytes" {
+    let before = make_solid_image(320u32, 260u32, 255u8, 255u8, 255u8)
+    let after = make_solid_image(320u32, 260u32, 255u8, 255u8, 255u8)
+    paint_page(mut before, 0, 5u64)
+    paint_page(mut after, 33, 5u64)
+    assert scroll_hot_kernel(before.pixels.view_of(), after.pixels.view_of(), 320u64, 260u64)
+}

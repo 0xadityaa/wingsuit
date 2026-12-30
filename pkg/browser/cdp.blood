@@ -136,7 +136,7 @@ pub fn cdp_screenshot(mut c: http.WsConn, quality: u32, clip: str = "") -> Vec<u
 priv fn scroll_helpers_js() -> str {
     let js = "const root=document.scrollingElement||document.documentElement;"
     js.push("const scrollable=(e,vertical)=>{const s=getComputedStyle(e),ok=v=>['auto','scroll','overlay'].includes(v);return ok(s.overflowY)&&e.scrollHeight>e.clientHeight+2||!vertical&&ok(s.overflowX)&&e.scrollWidth>e.clientWidth+2};")
-    js.push("const largest=vertical=>{let best=root,area=0;for(const e of document.querySelectorAll('*')){if(e===root||!scrollable(e,vertical)||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;const r=e.getBoundingClientRect(),a=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));if(a>area){area=a;best=e}}return best};")
+    js.push("const largest=(vertical,within=document)=>{let best=root,area=0;for(const e of within.querySelectorAll('*')){if(e===root||!scrollable(e,vertical)||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;const r=e.getBoundingClientRect(),a=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));if(a>area){area=a;best=e}}return best};")
     js
 }
 
@@ -154,7 +154,9 @@ pub fn snapshot_js() -> str {
     js.push("if(!active&&covered.has(e))continue;const block=!active&&(tag==='div'||tag==='span');")
     js.push("if(block&&(e.querySelector(controls)||!([...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())||[...e.children].every(n=>n.matches(phrasing)))))continue;\n")
     js.push("const r=e.getBoundingClientRect();\n")
-    js.push("const shown=r.width>0&&r.height>0&&e.isConnected&&e.checkVisibility({opacityProperty:true,visibilityProperty:true});\n")
+    // Styled checkboxes and radios are often a transparent input under a drawn box. They still take the click.
+    js.push("const toggle=tag==='input'&&(e.type==='checkbox'||e.type==='radio');\n")
+    js.push("const shown=r.width>0&&r.height>0&&e.isConnected&&e.checkVisibility({opacityProperty:!toggle,visibilityProperty:true});\n")
     js.push("if(!shown)continue;\n")
     js.push("const visible=r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;\n")
     js.push("if(visible&&(tag==='canvas'||tag==='svg'))has_canvas=true;\n")
@@ -163,7 +165,10 @@ pub fn snapshot_js() -> str {
     js.push("const aria=clean(attr('label')),text=clean(e.innerText);")
     js.push("const both=active&&aria&&text&&aria.toLowerCase()!==text.toLowerCase(),name=aria.slice(0,Math.max(72,147-text.length));")
     js.push("let label=block?text:both?name+' ('+text.slice(0,147-name.length)+')':clean(aria||attr('labelledby')?.split(' ').map(id=>document.getElementById(id)?.textContent).join(' ')||e.labels?.[0]?.innerText||e.placeholder||e.title||e.alt||e.innerText||(e.type==='submit'?e.value:''));\n")
-    js.push("if(!label&&e.matches('input,textarea,select')){const hint=clean(e.previousElementSibling?.innerText||e.closest('td,th')?.previousElementSibling?.innerText||[...(e.parentElement?.childNodes||[])].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '));if(hint&&hint.length<=80)label=hint;}\n")
+    // Text for a toggle usually follows it; the text before it may belong to the previous option.
+    js.push("const next=toggle&&!e.nextElementSibling?.matches(controls)?e.nextElementSibling?.innerText:'',item=toggle?e.closest('li'):null;\n")
+    js.push("const itemText=item?.querySelectorAll('[type=checkbox],[type=radio]').length===1?item.innerText:'';\n")
+    js.push("if(!label&&e.matches('input,textarea,select')){const hint=clean(next||e.previousElementSibling?.innerText||e.closest('td,th')?.previousElementSibling?.innerText||itemText||[...(e.parentElement?.childNodes||[])].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '));if(hint&&hint.length<=80)label=hint;}\n")
     js.push("const ac=(e.getAttribute('autocomplete')||'');\n")
     js.push("const secretRe=/(pass(word|phrase|code)|pin\\b|cvv|cvc|card\\s*number|otp|one[- ]time|secret|api[-_ ]?key|token|ssn)/i;\n")
     js.push("const secure=(tag==='input'&&e.type==='password')||/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(ac)||((tag==='input'||tag==='textarea')&&secretRe.test([label,e.name||'',e.id||'',e.placeholder||''].join(' ')));\n")

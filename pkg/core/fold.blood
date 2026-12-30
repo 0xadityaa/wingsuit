@@ -54,6 +54,50 @@ priv fn latin_base(u: u32) -> Option<str> {
     .None
 }
 
+/// Latin letter that a Cyrillic or Greek letter is drawn like. Lowercase letters with a shape of
+/// their own (Cyrillic `в`, `н`, `т`) have none, so ordinary Russian and Greek text stays itself.
+priv fn lookalike_base(u: u32) -> Option<str> {
+    if !within(u, 0x391u32, 0x3c7u32) && !within(u, 0x400u32, 0x501u32) { return .None }
+    let base = match u {
+        // Cyrillic, with the accented forms that Latin also folds, and the rarer look-alikes of d, h, and l.
+        0x410u32 | 0x430u32 => "a",
+        0x412u32 => "b",
+        0x421u32 | 0x441u32 => "c",
+        0x501u32 => "d",
+        0x400u32 | 0x401u32 | 0x415u32 | 0x435u32 | 0x450u32 | 0x451u32 => "e",
+        0x41du32 | 0x4bbu32 => "h",
+        0x406u32 | 0x407u32 | 0x456u32 | 0x457u32 => "i",
+        0x408u32 | 0x458u32 => "j",
+        0x41au32 | 0x43au32 => "k",
+        0x4c0u32 | 0x4cfu32 => "l",
+        0x41cu32 => "m",
+        0x41eu32 | 0x43eu32 => "o",
+        0x420u32 | 0x440u32 => "p",
+        0x405u32 | 0x455u32 => "s",
+        0x422u32 => "t",
+        0x423u32 | 0x443u32 => "y",
+        0x425u32 | 0x445u32 => "x",
+        // Greek.
+        0x391u32 | 0x3b1u32 => "a",
+        0x392u32 => "b",
+        0x395u32 | 0x3b5u32 => "e",
+        0x397u32 => "h",
+        0x399u32 | 0x3b9u32 => "i",
+        0x39au32 | 0x3bau32 => "k",
+        0x39cu32 => "m",
+        0x39du32 | 0x3bdu32 => "n",
+        0x39fu32 | 0x3bfu32 => "o",
+        0x3a1u32 | 0x3c1u32 => "p",
+        0x3a4u32 | 0x3c4u32 => "t",
+        0x3c5u32 => "u",
+        0x3a7u32 | 0x3c7u32 => "x",
+        0x3a5u32 => "y",
+        0x396u32 => "z",
+        _ => return .None,
+    }
+    .Some(base)
+}
+
 priv fn fold_char(raw: u32) -> Fold {
     // Full-width forms are ASCII drawn wide.
     let u = if within(raw, 0xff01u32, 0xff5eu32) { raw - 0xfee0u32 } else { raw }
@@ -69,6 +113,7 @@ priv fn fold_char(raw: u32) -> Fold {
         || within(u, 0x2060u32, 0x206fu32) || u == 0xfeffu32 { return .Invisible }
     if within(u, 0x300u32, 0x36fu32) || within(u, 0xfe00u32, 0xfe0fu32) { return .Drop }
     if latin_base(u) is .Some(base) { return .Letters(base) }
+    if lookalike_base(u) is .Some(base) { return .Letters(base) }
     // Latin-1 signs, spaces, smart punctuation, arrows, math, dingbats, CJK punctuation, icon fonts, emoji.
     if u < 0xc0u32 || u == 0xd7u32 || u == 0xf7u32 || within(u, 0x2000u32, 0x2bffu32) || within(u, 0x3000u32, 0x3004u32)
         || within(u, 0x3008u32, 0x3020u32) || u == 0x30fbu32 || within(u, 0xe000u32, 0xf8ffu32) || within(u, 0x1f000u32, 0x1faffu32) {
@@ -121,6 +166,10 @@ priv fn find_folded(clean: str, words: [str]) -> Option<str> {
 
 /// First of `words` that appears in `text` as a whole word or phrase. `words` must be folded already.
 priv fn contains_word(text: str, words: [str]) -> Option<str> {
+    // Greek small nu folds to its own letter, n, but is drawn like v: "Remo\u{03bd}e".
+    if text.contains("\u{03bd}") {
+        if contains_word(text.replace("\u{03bd}", "v"), words) is .Some(w) { return .Some(w) }
+    }
     let clean = fold_text(text)
     if find_folded(clean, words) is .Some(w) { return .Some(w) }
     // "Buy<ZWSP>now" is two words and "De<ZWSP>lete" is one, so try both readings.

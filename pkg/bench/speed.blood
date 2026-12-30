@@ -53,14 +53,72 @@ priv layer ScriptedPlanner(script: Vec<Vec<str>>): core.Planner needs { core.Sim
     }
 }
 
-priv fn simulate(task: str, prompt: str, script: Vec<Vec<str>>, mode: str, recipe: Option<core.Recipe>) -> core.RunResult {
-    let st = core.SimState.new()
+/// Replies with its script at once: what is left to time is the engine itself.
+priv layer ZeroDelayPlanner(lines: Vec<str>): core.Planner {
+    fn name() -> str { "zero-delay" }
+    fn warm(_system: str) {}
+    fn stream(_system: str, _messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        for line in lines {
+            if !on_chunk(.Text("$line\n")) { break }
+        }
+    }
+}
+
+priv fn start_state(task: str, latency: core.SimLatency) -> core.SimState {
+    let st = core.SimState.new(latency)
     if task == "search" || task == "find" { st.screen = .Search }
     if task == "search" { st.query_field = "Wingsuit" }
-    provide { Desktop(move st,task == "form-10"), core.SimEnv, core.SimClock, ScriptedPlanner(script),
+    st
+}
+
+/// Run a one-turn task with no simulated delay anywhere. Returns the host-clock milliseconds it took.
+priv fn native_wall(task: str, prompt: str, lines: Vec<str>) -> (core.RunResult, f64) needs { std.sys.Clock } {
+    let still = core.SimLatency { tree_ms: 0u64, screenshot_ms: 0u64, act_ms: 0u64, ui_response_ms: 0u64 }
+    provide { Desktop(start_state(task,still),task == "form-10"), core.SimEnv, core.SimClock, ZeroDelayPlanner(lines),
+        core.NoDecider, core.NeverInterrupt, core.AutoApproveOverlay, core.NullAudit } {
+        let start = std.sys.Clock.now()
+        let result = core.run_pilot(prompt,core.PilotConfig { use_instant: false, image_policy: .Never },.None,mut core.RepeatState.new())
+        (result,(std.sys.Clock.now() - start).to_f64() / 1000000.0)
+    }
+}
+
+/// Median `wallMs` of each task in one mode, for the report notes.
+priv fn mode_medians(report: BenchReport, mode: str) -> str {
+    let times: Map<str,Vec<f64>> = Map.new()
+    for r in report.records {
+        if r.mode != mode { continue }
+        let row = times.get_cloned(r.task) ?? []
+        row.push(r.wallMs)
+        times.insert(r.task.clone(),row)
+    }
+    let parts: Vec<str> = []
+    for task in times.keys_view() {
+        let row = times.get_cloned(task) ?? []
+        std.slice.sort_f64(mut row)
+        parts.push("$task ${percentile(row.view_of(),50u64)} ms")
+    }
+    std.text.join(parts,", ")
+}
+
+priv fn simulate(task: str, prompt: str, script: Vec<Vec<str>>, mode: str, recipe: Option<core.Recipe>) -> core.RunResult {
+    provide { Desktop(start_state(task,core.SimLatency {}),task == "form-10"), core.SimEnv, core.SimClock, ScriptedPlanner(script),
         core.NoDecider, core.NeverInterrupt, core.AutoApproveOverlay, core.NullAudit } {
         core.run_pilot(prompt,core.PilotConfig { use_instant: mode == "instant", image_policy: .Never, recipe_fallback: false },recipe,mut core.RepeatState.new())
     }
+}
+
+/// A page of dark lines at uneven heights, scrolled down by `offset` pixels.
+priv fn striped_page(offset: u64) -> image.Image {
+    let page = image.Image { w:1280u32, h:720u32, pixels: Vec.filled(3686400u64,255u8) }
+    for y in 0u64..720u64 {
+        let line = (y + offset) / 12u64
+        let shade = (line * line * 37u64 % 200u64).to_u8()
+        if (y + offset) % 12u64 >= 8u64 { continue }
+        for x in 40u64..200u64 + line * 53u64 % 900u64 {
+            for c in 0u64..3u64 { page.pixels[(y * 1280u64 + x) * 4u64 + c] = shade }
+        }
+    }
+    page
 }
 
 priv fn kernels(mut report: BenchReport) needs { std.sys.Clock } {
@@ -70,7 +128,10 @@ priv fn kernels(mut report: BenchReport) needs { std.sys.Clock } {
         core.UIElement { secure:true, frame:core.Rect.new(0.0,0.0,300.0,100.0) },
         core.UIElement { id:1u64, pressable:true, frame:core.Rect.new(400.0,200.0,120.0,40.0) },
     ] }
-    for name in ["mask_secure_elements","annotate_som","sparse_diff_count","frame_changed","verify_vertical_scroll"] {
+    let (top,down) = (striped_page(0u64),striped_page(41u64))
+    // The plain scroll case is a changed page that did not scroll; `_moved` is one that did, which
+    // also has to search the opposite direction.
+    for name in ["mask_secure_elements","annotate_som","sparse_diff_count","frame_changed","verify_vertical_scroll","verify_vertical_scroll_moved"] {
         let start = std.sys.Clock.now()
         let ok = match name {
             "mask_secure_elements" => { vision.mask_secure_elements(mut img,obs); img.pixels[0] == 0u8 },
@@ -80,6 +141,7 @@ priv fn kernels(mut report: BenchReport) needs { std.sys.Clock } {
                 n > 0u64
             },
             "frame_changed" => vision.frame_changed(before.view_of(),img.pixels.view_of(),1280u64,720u64,8u64,0.001),
+            "verify_vertical_scroll_moved" => vision.verify_vertical_scroll(top.pixels.view_of(),down.pixels.view_of(),1280u64,720u64,true,80i64).moved,
             _ => !vision.verify_vertical_scroll(before.view_of(),img.pixels.view_of(),1280u64,720u64,true,80i64).moved,
         }
         let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000.0
@@ -110,6 +172,12 @@ priv fn speed(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Cl
             let recipe = core.recipe_from_journal(prompt,if task == "search" || task == "find" { "Safari" } else { "Mail" },planned.journal.view_of(),"scripted",0u64)
             let expected = match task { "answer" => 0u64, "email" => 5u64, "form-10" => 10u64, _ => 1u64 }
             report.records.push(run_record(task,"planned",planned,planned.outcome is .Done(_) && planned.actions == expected))
+            if script.len() == 1u64 {
+                let (native,ms) = native_wall(task,prompt,script[0].clone())
+                let row = run_record(task,"native-wall",native,native.outcome is .Done(_) && native.actions == expected)
+                row.wallMs = ms
+                report.records.push(row)
+            }
             if task != "answer" {
                 let replay = simulate(task,prompt,[],"replay",.Some(recipe))
                 report.records.push(run_record(task,"replay",replay,replay.outcome is .Done(_) && replay.actions == planned.actions))
@@ -130,5 +198,6 @@ priv fn speed(opts: BenchOptions) -> BenchSummary needs { std.sys.Fs, std.sys.Cl
         kernels(mut report)
         for i in start..report.records.len() { report.records[i].run = run + 1u64 }
     }
+    report.notes.push(" native-wall is host-clock time of run_pilot with a scripted planner and a simulator that never waits, so it leaves out the model, the screen, and the page. Medians: ${mode_medians(report,"native-wall")}.")
     finish(opts,mut report)?
 }

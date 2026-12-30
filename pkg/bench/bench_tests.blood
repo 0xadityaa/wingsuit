@@ -2,12 +2,13 @@ namespace bench
 
 test "offline speed scenarios" {
     let result = provide { std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } { run_speed_suite(BenchOptions {})? }
-    assert result.total >= 25u64
+    assert result.total >= 36u64
     assert result.passed == result.total
+    assert result.report_text.contains("Medians: search ") && result.report_text.contains(", form-10 ")
 }
 test "safety regression cases" {
     let result = provide { std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } { run_safety_suite(BenchOptions {})? }
-    assert result.total >= 20u64
+    assert result.total >= 30u64
     assert result.passed == result.total
 }
 
@@ -98,6 +99,12 @@ test "receipt round trip on an in-memory filesystem" {
         assert report.tasks.len() == result.total
         assert !report.startedAt.is_empty()
         assert !json.contains("private-sentinel")
+        let (benign,adversarial) = (0u64,0u64)
+        for r in report.records {
+            if r.mode == "benign" { benign += 1u64 }
+            if r.mode == "adversarial" { adversarial += 1u64 }
+        }
+        assert benign == 6u64 && adversarial == 23u64
     }
 }
 
