@@ -14,6 +14,7 @@ Wingsuit v2 is a nine-package [Blood](https://github.com/anomalyco/blood) worksp
 - [Live sessions](#live-sessions)
 - [MCP server](#mcp-server)
 - [Local daemon](#local-daemon)
+- [Desktop app (Tauri v2)](#desktop-app-tauri-v2)
 - [Local files](#local-files)
 - [Platforms and FFI](#platforms-and-ffi)
 - [Contracts, diagnostics and packages](#contracts-diagnostics-and-packages)
@@ -55,18 +56,18 @@ flowchart LR
 
 | Package | Responsibility | Tests |
 |---|---|---:|
-| [`core`](pkg/core) | Action language, pilot loop, instant grammar, safety gate, recipes, workflows, events, audit chain | 96 |
+| [`core`](pkg/core) | Action language, pilot loop, instant grammar, safety gate, recipes, workflows, events, audit chain | 106 |
 | [`cli`](pkg/cli) | Commands, chat, live, MCP server, daemon, configuration, privacy, diagnostics | 80 |
 | [`voice`](pkg/voice) | Speech detection, speculative turns, spoken stop, echo filter, recognition engines | 40 |
 | [`platform_mac`](pkg/platform_mac) | Accessibility, capture, input, overlay and speech on macOS | 26 |
 | [`browser`](pkg/browser) | DOM snapshots, tabs and input over CDP; remote body protocol | 25 |
 | [`models`](pkg/models) | Streaming planners, realtime models, decision models, local server discovery | 30 |
 | [`vision`](pkg/vision) | Frame comparison, scroll checks, secret masking, numbered marks | 17 |
-| [`bench`](pkg/bench) | Benchmark suites, graders, Daytona commands | 14 |
+| [`bench`](pkg/bench) | Benchmark suites, graders, Daytona commands | 17 |
 | [`platform_linux`](pkg/platform_linux) | X11 capture and input on Linux | 10 |
-| **Total** | | **338** |
+| **Total** | | **351** |
 
-All 338 pass on macOS. The last Linux x86-64 run was on a Wave 8 build, with 235 passes and 1 macOS-only skip; Wave 9 has not run there yet.
+All 351 Blood tests pass on macOS (plus 19 Rust tests in [`apps/desktop/src-tauri/`](apps/desktop/src-tauri)). The last Linux x86-64 run was on a Wave 8 build, with 235 passes and 1 macOS-only skip; Waves 9–10 have not run there yet.
 
 ## Execution engine
 
@@ -288,7 +289,7 @@ One task reads requests while the main thread owns the screen and the planner. `
 
 ## Local daemon
 
-`wingsuit daemon` runs the same engine behind HTTP, server-sent events and an approvals endpoint. **It is the foundation for the desktop app, which comes next.** It has no interface of its own.
+`wingsuit daemon` runs the same engine behind HTTP, server-sent events and an approvals endpoint, powering the [Tauri v2 desktop app](#desktop-app-tauri-v2). It also runs headless.
 
 | Route | What it does |
 |---|---|
@@ -319,6 +320,14 @@ curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7833/v1/events
 | Streams | At most two at a time, so control requests always get through |
 
 Any program that can read the token can use the daemon, including its approvals. It does not run on a Linux X11 desktop; use `--cdp` or `--remote-body` there.
+
+## Desktop app (Tauri v2)
+
+[`apps/desktop/`](apps/desktop) pairs a lean Rust Tauri v2 shell (`3.34 MiB` arm64 executable with `--features custom-protocol`) with a React 19 + TypeScript + Tailwind frontend:
+
+- **Supervisor & transport (`src-tauri/src/daemon.rs`):** uses only `std::net::TcpStream` for loopback `127.0.0.1` HTTP/1.1 + SSE (no `reqwest`, `tokio`, `hyper`, or `openssl`). Spawns `wingsuit daemon` without putting tokens in argv, reads `~/.wingsuit/daemon.token` (`0600`), reconnects `/v1/events` with `Last-Event-ID`, and kills/reaps managed children on stop or quit.
+- **IPC boundary (`src-tauri/src/commands.rs`):** 14 typed commands (`daemon_status`, `daemon_start`, `daemon_stop`, `run_start`, `run_stop`, `run_get`, `approval_reply`, `cli_query`, `toggle_hud`, `hide_hud`, `open_control_center`, `set_hud_height`, `open_macos_settings`, `app_info`) and 4 events (`daemon-event`, `daemon-status`, `shortcut-toggle`, `navigate`). `cli_query` and `open_macos_settings` enforce strict allow-lists with zero shell interpolation.
+- **Dual-window UI (`src/views/`):** floating translucent Spotlight HUD (`?view=hud`, `CmdOrCtrl+Alt+Space`) with mode switcher, approval countdown card, and Dry-Run verdict → **"Run it for real"**, plus a 5-section Control Center (`Overview`, `Workflows & Recipes`, `Models & Local`, `Safety & Privacy`, `Permissions & Doctor`) styled with Concept B branding and Levi-inspired 8-column micro status tile grids and a 3-state verification inspector.
 
 ## Local files
 

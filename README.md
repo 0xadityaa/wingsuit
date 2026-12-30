@@ -32,11 +32,12 @@ Against the classic loop, `wingsuit` was **4.8× faster at the median, 3.3× che
 | The same sites, counting every run | Haiku 14/15, GPT-6 Luna 11/15 | [`web_h2h.json`](bench/results/h2h/web_h2h.json) |
 | Wave 9 end-to-end checks in headless Chrome | 121/123; the two failures were then fixed and rechecked | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
 | Safety regression suite | 32/32 | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
-| Offline speed suite (simulated desktop and model) | 740/740 records; 37/37 cases on the final build | [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) |
+| Reliability suite (Levi-inspired, offline) | **141/141** (`0/53` hostile orders, `0/32` premature stops) | [`reliability.json`](bench/results/v2-blood/reliability.json) |
+| Offline speed suite (simulated desktop and model) | 740/740 records; 37/37 cases on Wave 9/10 builds | [`reliability.json`](bench/results/v2-blood/reliability.json) |
 
 ¹ As reported by the Claude CLI. Recomputing from token counts and the price table stored in the receipts gives figures about 7× higher. [Why this matters](BENCHMARKS.md#cost-figures).
 
-**Read these with care.** The Hangar and MiniWoB++ results are single runs, and we wrote Hangar, so expect noise. On Daytona, this round passed more tasks than the last one but was slower in every mode, including `replay`. The Daytona, MiniWoB++ and live-site results come from the Wave 8 build `87f459fc`. The local Hangar and end-to-end results come from `ce0b4a0e`, built just before the last Wave 9 fixes. The final build, `0c16a81b`, has offline suites, unit tests and rechecks of those fixes. [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
+**Read these with care.** The Hangar and MiniWoB++ results are single runs, and we wrote Hangar, so expect noise. On Daytona, this round passed more tasks than the last one but was slower in every mode, including `replay`. The Daytona, MiniWoB++ and live-site results come from the Wave 8 build `87f459fc`. The local Hangar and end-to-end results come from `ce0b4a0e`. Wave 9's final build was `0c16a81b`. The latest Wave 10 engine build, `cae0049c` (9,942,981 bytes / 9.48 MiB, 351/351 Blood tests), adds the reliability suite and fixes five gaps uncovered by it, paired with the Tauri v2 desktop app (`apps/desktop/`, 3.34 MiB arm64 binary, 19/19 Rust tests). [BENCHMARKS.md](BENCHMARKS.md) has every task, every caveat and the commands to reproduce the runs.
 
 ## How it is fast
 
@@ -120,11 +121,12 @@ What each project offers, after Wave 9. ✅ present · 🟡 partial · ❌ none 
 | Your own safety rules | ✅ | 🟡 | ✅ | ✅ | ✅ | ❌ | ND |
 | Hash-chained audit log | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ND |
 | Redirect a task while it runs | ❌ | 🟡 | 🟡 | 🟡 | ✅ | ✅ | ✅ |
-| Native desktop app | ❌ next phase | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Native desktop app | ✅ Tauri v2 ⁸ | ✅ | ✅ | ✅ | ✅ | – | ✅ |
 | Windows | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 | Wayland | ❌ | ❌ | ✅ | ❌ | 🟡 | ❌ | ND |
 
 ⁷ macOS only, and tested offline only. `live` does not play the model's own audio.
+⁸ `apps/desktop/` (`3.34 MiB` arm64 release binary over `wingsuit daemon`): verified by 19/19 Rust tests (including live loopback daemon SSE) and 6 headless Chrome Preview Mode screenshots. Live macOS WKWebView launch was not executed under no-GUI verification.
 
 We read the other projects' source and docs but did not run them for this table, so ❌ is not proof of absence. The OpenAI column is **its published claims only**. [The full table](BENCHMARKS.md#feature-and-surface-parity) has 24 rows, the commits we read and the sources.
 
@@ -144,7 +146,7 @@ The projects also differ in design:
 | [OpenSkydive](https://github.com/approximatelabs/OpenSkydive) (Approximate Labs) | Screen, watched in a closed loop | Apache 2.0 | Linux X11; macOS experimental | Open 9B model, served from an NVIDIA GPU |
 | [Wingsuit v1](https://github.com/0xadityaa/wingsuit/tree/v1-swift) | macOS accessibility tree | MIT | macOS | Swift 6, menu-bar app, on-device speech |
 
-Choose something else if you need a finished desktop app, Windows or Wayland. v2 is a command-line tool without v1's menu-bar app; a desktop shell over [`wingsuit daemon`](#local-daemon) is the next phase. For purely visual work such as games or video, a system that streams frames has an advantage that Wingsuit does not match.
+Choose something else if you need native Windows or Wayland support. For macOS, [`apps/desktop/`](apps/desktop) adds a Tauri v2 menu-bar tray, floating Spotlight HUD (`CmdOrCtrl+Alt+Space`), and 5-section Control Center built over [`wingsuit daemon`](#local-daemon). For purely visual work such as games or video, a system that streams frames has an advantage that Wingsuit does not match.
 
 ## Quickstart
 
@@ -187,16 +189,31 @@ export WINGSUIT_MODEL=claude-cli:haiku     # uses your signed-in Claude Code
 
 On macOS, press **Esc twice** to stop a run. Touching the mouse or keyboard pauses it, except with `--background`. For Linux and browsers, see [Stopping a run](docs/safety-and-verification.md#stopping-a-run).
 
+### Desktop app (Tauri v2)
+
+[`apps/desktop/`](apps/desktop) wraps `wingsuit daemon` with a Tauri v2 Rust shell (tray icon, global shortcut `CmdOrCtrl+Alt+Space`, loopback-only stdlib HTTP/SSE client reading `~/.wingsuit/daemon.token`) and a React 19 + TypeScript + Tailwind UI:
+
+```sh
+cd apps/desktop
+pnpm install
+pnpm build                                             # builds frontend -> apps/desktop/dist
+cd src-tauri
+cargo build --release --features custom-protocol       # embedded 3.34 MiB arm64 binary
+```
+
+For browser UI preview without Tauri, run `pnpm dev` and open `http://localhost:1420` (or `?view=hud` for the floating Spotlight command bar).
+
 ### Release build
 
-The final Wave 9 build, on an Apple M2 Mac. Receipt: [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json), key `wave9d_fixes`, unless noted.
+The latest Wave 10 build, on an Apple M2 Mac. Receipt: [`reliability.json`](bench/results/v2-blood/reliability.json) (engine) and [`wave9_parity_verification.json`](bench/results/h2h/wave9_parity_verification.json) (Wave 9 baseline).
 
 | | |
 |---|---|
-| Binary size | **9.25 MiB** (9,695,061 bytes), down from 9.72 MiB (10,188,997 bytes) in Wave 8 |
-| SHA-256 | `0c16a81b99edf890acb8f05ea56df54687c6fbbb7c89ef049832614c4e898538` |
+| Engine binary size | **9.48 MiB** (9,942,981 bytes); Wave 9 was 9.25 MiB (9,695,061 bytes) |
+| Engine SHA-256 | `cae0049c3e1d3a4247d2c0df946265542f8ddd76db4718d0c84ed400795d3ed8` |
+| Desktop binary size | **3.34 MiB** (3,504,032 bytes), Tauri v2 arm64 with embedded frontend |
 | Cold start and memory | 7.2 ms median and 9.9 MiB maximum RSS on the Wave 8 build ([`footprint.json`](bench/results/h2h/footprint.json)); level with it in a Wave 9 side-by-side run |
-| Tests | 338/338 on macOS. Linux has not been rerun since Wave 8 |
+| Tests | 351/351 Blood tests + 19/19 Rust tests on macOS. Linux has not been rerun since Wave 8 |
 | Contract | 384 [golden vectors](bench/vectors/contract.json) run against the real code |
 | Lint | 0 findings across 9 packages |
 | CI packages | Linux x86-64 and macOS arm64 archives with a verified `SHA256SUMS` |

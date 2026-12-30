@@ -1,0 +1,40 @@
+[package]
+name = "wingsuit-desktop"
+version = "2.0.0"
+description = "Desktop shell over the local wingsuit daemon"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[lib]
+name = "wingsuit_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+[features]
+# `tauri build` turns this on so the app serves ../dist instead of devUrl.
+custom-protocol = ["tauri/custom-protocol"]
+
+# Debug info for the whole Tauri tree takes gigabytes; keep line tables for this crate only.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

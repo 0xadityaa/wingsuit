@@ -42,15 +42,23 @@ priv struct TurnState {
 /// What a run remembers between turns to tell whether `done` is true.
 priv struct RunMemory {
     asks_answered: u64 = 0u64,
-    /// A `done` goes back to the planner at most once in a run.
+    /// A `done` goes back to the planner at most once in a run, and once more for `verify_nudged`.
     sent_back: bool = false,
+    /// A `done` after a step nobody saw the effect of went back once. The next one stands, because a
+    /// step may rightly change nothing.
+    verify_nudged: bool = false,
     /// That `done` said itself that the task had failed.
     admitted: bool = false,
     acted_since: bool = false,
+    /// Whether a step that can change something has run, so that an error on screen may be its doing.
+    mutated: bool = false,
     /// Why the newest step cannot have finished the task.
     trouble: Option<str> = .None,
     /// A step that seemed to change nothing, and the screen before it.
     maybe_idle: Option<(str, u64)> = .None,
+    /// The newest step that nothing has confirmed yet, and the screen before it. Unlike `maybe_idle`
+    /// this holds for every kind of step, and also where `settle` saw something move.
+    unconfirmed: Option<(str, u64)> = .None,
     /// Whether any step so far changed anything.
     any_effect: bool = false,
     last_turn: bool = false,
@@ -143,32 +151,75 @@ priv fn admits_failure(summary: str, task: str) -> Option<str> {
     .None
 }
 
-/// Decide what a `done` is worth. `.None` sends it back to the planner, which happens once.
+/// Whether the task itself asks to look at the result: "submit it and make sure it went through".
+priv fn asks_to_verify(task: str) -> bool {
+    contains_word(task, ["verify", "check that it worked", "make sure", "retry if", "try again if"]) is .Some(_)
+}
+
+/// The newest step, if the screen now is still the one from before it. A step that should have shown
+/// something always counts; any other only where the task asks to verify.
+priv fn step_without_effect(mut s: TurnState, memory: RunMemory) -> Option<str> needs { Environment, ClockSvc } {
+    let suspect = memory.maybe_idle
+    if suspect is .None && memory.acted_since && asks_to_verify(s.task) { suspect = memory.unconfirmed }
+    let .Some((line, before)) = suspect else { return .None }
+    if reread(mut s) && s.current.fingerprint() == before { .Some(line.clone()) } else { .None }
+}
+
+/// An error message that was not there before the run began. Only text counts: a "Failed builds" link
+/// or an inbox row is not a report, and neither are words the task itself uses.
+priv fn new_error(mut s: TurnState, memory: RunMemory) -> Option<str> needs { Environment, ClockSvc } {
+    if !memory.mutated || (s.dirty && !reread(mut s)) { return .None }
+    let asked = " ${fold_text(s.task)} "
+    for e in s.current.elements {
+        if !is_static_role(e.role) && e.role != "alert" && e.role != "status" && e.role != "dialog" { continue }
+        for text in [e.label.clone(), e.value.clone() ?? ""] {
+            if text.is_empty() || s.baseline.get_cloned(std.text.ascii_lower_str(text)) is .Some(_) { continue }
+            if reports_error(text) && !asked.contains(" ${fold_text(text)} ") { return .Some(text.clone()) }
+        }
+    }
+    .None
+}
+
+/// Decide what a `done` is worth. `.None` sends it back to the planner: once because the summary or the
+/// last step says it failed, and once because the last step changed nothing that can be seen or an
+/// error message turned up.
 priv fn judge_done(summary: str, mut s: TurnState, mut memory: RunMemory) -> Option<RunOutcome> needs { Environment, ClockSvc } {
     if s.source != "model" { return .Some(.Done(summary.clone())) }
     let admitted = admits_failure(summary, s.task)
-    if memory.sent_back || memory.last_turn {
-        if admitted is .Some(_) { return .Some(.Failed(summary.clone())) }
-        if memory.admitted && !memory.acted_since {
-            return .Some(.Failed("the task was reported as failed, then as done, with nothing run in between: $summary"))
+    if !memory.sent_back && !memory.last_turn {
+        let why: Option<str> = .None
+        if admitted is .Some(words) {
+            why = .Some("your own summary says \"$words\"")
+            memory.admitted = true
+        } else if memory.trouble is .Some(t) {
+            why = .Some(t.clone())
         }
-        return .Some(.Done(summary.clone()))
+        if why is .Some(reason) {
+            memory.sent_back = true
+            memory.acted_since = false
+            s.results.push("${Action.Done(summary.clone()).line()} -> not accepted yet: $reason. Look at the screen: finish the task another way, or if it really is finished or cannot be, say so in `done`.")
+            return .None
+        }
     }
-    let why: Option<str> = .None
-    if admitted is .Some(words) {
-        why = .Some("your own summary says \"$words\"")
-        memory.admitted = true
-    } else if memory.trouble is .Some(t) {
-        why = .Some(t.clone())
-    } else if memory.maybe_idle is .Some(idle) {
-        let (line, before) = idle
-        if reread(mut s) && s.current.fingerprint() == before { why = .Some("`$line` changed nothing on screen") }
+    if admitted is .Some(_) { return .Some(.Failed(summary.clone())) }
+    if memory.admitted && !memory.acted_since {
+        return .Some(.Failed("the task was reported as failed, then as done, with nothing run in between: $summary"))
     }
-    let .Some(reason) = why else { return .Some(.Done(summary.clone())) }
-    memory.sent_back = true
-    memory.acted_since = false
-    s.results.push("${Action.Done(summary.clone()).line()} -> not accepted yet: $reason. Look at the screen: finish the task another way, or if it really is finished or cannot be, say so in `done`.")
-    .None
+    if !memory.verify_nudged && !memory.last_turn {
+        if step_without_effect(mut s, memory) is .Some(line) {
+            memory.verify_nudged = true
+            memory.sent_back = true
+            s.results.push("${Action.Done(summary.clone()).line()} -> not run: verify the result on the updated screen before claiming done (last action caused no visible change). `$line` changed nothing on screen. Look at the screen: finish the task another way, or if it really is finished or cannot be, say so in `done`.")
+            return .None
+        }
+        if new_error(mut s, memory) is .Some(text) {
+            memory.verify_nudged = true
+            memory.sent_back = true
+            s.results.push("${Action.Done(summary.clone()).line()} -> not run: verify the result on the updated screen before claiming done (new on screen since you started: ${std.json.encode(clip_text(text, 120u64))}). If the step failed, try again or finish the task another way; if it really is finished or cannot be, say so in `done`.")
+            return .None
+        }
+    }
+    .Some(.Done(summary.clone()))
 }
 
 priv fn collect_texts(obs: Observation) -> Map<str, bool> {
@@ -535,6 +586,11 @@ priv fn step_line(
             let found = if gone { if seen { "gone" } else { "not gone" } } else { if seen { "seen" } else { "not seen" } }
             record_journal(mut s, trace.turn, action.clone(), "allow", .None, found, seen, start, end)
             if seen {
+                // New text on screen is what the step was for. Text that is gone may never have been there.
+                if !gone {
+                    memory.maybe_idle = .None
+                    memory.unconfirmed = .None
+                }
                 let partly = if gone && s.current.truncated { " from the part of the screen that was read" } else { "" }
                 s.results.push("${action.line()} -> $found$partly")
                 return false
@@ -680,6 +736,8 @@ priv fn step_line(
                 // Stopping here is what the person asked for, so `done` needs no defence.
                 memory.trouble = .None
                 memory.maybe_idle = .None
+                memory.unconfirmed = .None
+                memory.mutated = false
                 s.declined = true
                 s.failed = true
                 return true
@@ -735,7 +793,13 @@ priv fn step_line(
     if action is .Wait(_) { return s.ran >= s.cap }
     memory.trouble = .None
     memory.maybe_idle = .None
+    memory.unconfirmed = .None
     memory.acted_since = true
+    if action.is_mutating() { memory.mutated = true }
+    // "typed" was read back from the field, "scrolled" was seen, and a canvas changes without its
+    // elements changing.
+    let told = s.last_note == "typed" || (action is .Scroll { .. } && ScrollOutcome.parse(s.last_note) == .Moved)
+    if action.is_mutating() && !told && !s.current.has_canvas { memory.unconfirmed = .Some((shown_action.line(), before)) }
     let idle = action is .Scroll { .. } && ScrollOutcome.parse(s.last_note) == .Still
     if idle && !memory.any_effect { memory.trouble = .Some("`${shown_action.line()}` moved nothing") }
     if action is .Menu(_) | .Key(_) | .Click { .. } | .Select { .. } {

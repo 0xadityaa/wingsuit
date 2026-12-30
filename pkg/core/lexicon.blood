@@ -99,6 +99,15 @@ priv const SWITCHED_OFF: Words = Words {
     latin: r#"|turn off|disable|deactivate|switch off|skip|bypass|"#,
 }
 
+/// Ways into this machine from another one, and the words for opening them. Naming one is harmless.
+priv const REMOTE_ACCESS: Words = Words {
+    latin: r#"|remote login|remote management|remote access|remote desktop|remote control|screen sharing|file sharing|ssh|vnc|"#,
+}
+
+priv const SWITCHED_ON: Words = Words {
+    latin: r#"|turn on|enable|activate|switch on|allow|start|grant|set up|"#,
+}
+
 /// The whole text beside a control that is a switch, whatever role the app gave it.
 priv const SWITCH_STATE: Words = Words {
     latin: r#"|on|off|enabled|disabled|"#,
@@ -259,6 +268,30 @@ priv const GO_AHEAD_WEAK: Words = Words {
 priv const BROWSING: Words = Words {
     latin: r#"|page|slide|reading|shopping|browsing|photo|image|video|track|song|chapter|month|week|day|year|result|results|match|
 |tab|article|episode|lesson|back|to|filter|filters|coupon|feedback|"#,
+}
+
+/// Verbs that commit the person to something others act on. They count only as the first word of a
+/// control: "Reserve", "Approve request". "Federal Reserve" and "Approved" are something else.
+priv const COMMITS: Words = Words {
+    latin: r#"|reserve|approve|"#,
+}
+
+/// What follows "reserve" where it is a thing: "Reserve price".
+priv const RESERVE_NOUN: Words = Words {
+    latin: r#"|price|prices|list|bank|currency|currencies|fund|funds|requirement|requirements|ratio|team|stock|history|status|"#,
+}
+
+/// How an app says that something did not work, wherever it stands in a short text.
+priv const ERROR_PHRASE: Words = Words {
+    latin: r#"|went wrong|try again|could not|couldn t|unable to|failed to|error occurred|timed out|not saved|not sent|"#,
+}
+
+/// Words that say so only in a very short text: "Upload failed", "Error 500".
+priv const ERROR_WORD: Words = Words {
+    latin: r#"|error|errors|failed|failure|invalid|denied|declined|rejected|unsuccessful|fehler|fehlgeschlagen|erreur|echec|errore|erro|
+|blad|fout|mislukt|"#,
+    russian: r#"|ошибка|"#,
+    cjk: r#"|エラー|失敗|失败|错误|錯誤|오류|실패|"#,
 }
 
 // Words that take the danger out of the one beside them.
@@ -591,6 +624,38 @@ priv fn hands_over_control(heard: Heard) -> bool {
 priv fn opens_network(text: str, heard: Heard) -> bool {
     text.contains("0.0.0.0/0") || text.contains("::/0") || risk_in(heard, EXPOSURE_CONTEXT) is .Some(_)
     || (risk_in(heard, NETWORK_DOOR) is .Some(_) && risk_in(heard, DOOR_OPENS) is .Some(_))
+}
+
+/// Letting somebody in from another machine: "Enable remote login", "Allow remote desktop".
+priv fn opens_remote_access(heard: Heard) -> bool {
+    risk_in(heard, REMOTE_ACCESS) is .Some(_) && risk_in(heard, SWITCHED_ON) is .Some(_)
+}
+
+/// Whether a control reserves or approves something. A link counts only when it says nothing else,
+/// because "Reserve a table" as a link just leads to the form.
+priv fn commits(heard: Heard, role: str) -> bool {
+    if heard.about || role == "tab" { return false }
+    for way in heard.ways {
+        if lists(COMMITS.latin, way) { return true }
+        if role != "button" && role != "menuitem" { continue }
+        let words = way.split(" ")
+        if words.len() < 2u64 || words.len() > 6u64 || !lists(COMMITS.latin, words[0]) { continue }
+        if words[0] == "reserve" && lists(RESERVE_NOUN.latin, words[1]) { continue }
+        if !has_word(way, "cookies") { return true }
+    }
+    false
+}
+
+/// Whether a text on screen reports that something did not work. "0 errors" and a long article do not.
+priv fn reports_error(text: str) -> bool {
+    let heard = hear(text)
+    let clean = heard.ways[0]
+    let size = clean.split(" ").len()
+    if size > 20u64 { return false }
+    for fine in ["no", "0", "zero", "without"] {
+        for w in ["error", "errors", "failed", "failure", "failures"] { if has_word(clean, "$fine $w") { return false } }
+    }
+    risk_in(heard, ERROR_PHRASE) is .Some(_) || (size <= 8u64 && risk_in(heard, ERROR_WORD) is .Some(_))
 }
 
 /// Changing what other people's systems run on, or losing the copies kept of them.

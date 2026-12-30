@@ -2,7 +2,7 @@
 namespace bench
 
 /// Every suite, the offline ones first.
-pub const SUITES: [str; 9] = ["speed", "safety", "everyday", "context-risk", "languages", "scroll-matrix", "hangar", "miniwob", "real"]
+pub const SUITES: [str; 10] = ["speed", "safety", "everyday", "context-risk", "languages", "scroll-matrix", "reliability", "hangar", "miniwob", "real"]
 
 @derive(std.Eq, std.Show, std.Json)
 pub struct BenchOptions {

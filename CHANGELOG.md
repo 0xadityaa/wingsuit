@@ -2,7 +2,36 @@
 
 Notable changes to Wingsuit. Benchmark figures come from the receipts described in [BENCHMARKS.md](BENCHMARKS.md).
 
-## Unreleased: Wave 9
+## Unreleased: Wave 10
+
+Added the Tauri v2 desktop app (`apps/desktop/`) and Levi-inspired reliability benchmarks and runtime verification guards (`rasmic.xyz/model/levi`).
+
+### Added
+
+- **Tauri v2 desktop app (`apps/desktop/`):** Rust shell with stdlib loopback `127.0.0.1` HTTP/SSE daemon supervisor (`0600` token read from disk, zero external HTTP/TLS crates), macOS menu-bar tray icon (Concept B), global shortcut `CmdOrCtrl+Alt+Space`, 14 allow-listed IPC commands, and ordered `stop` → `start` recovery (`Restart after Esc-Esc`).
+- **React 19 + TypeScript + Tailwind UI:** dual-window floating Spotlight HUD (`?view=hud`) and 5-section Control Center (`Overview`, `Workflows & Recipes`, `Models & Local`, `Safety & Privacy`, `Permissions & Doctor`), featuring Concept B branding, OS-synced light/dark mode, 8-column micro status tile grids, live 3-state verification pill, interactive Verification Inspector, Dry-Run → "Run it for real", `"What stays local?"` card, and Preview Mode fallback.
+- **Reliability suite (`wingsuit bench --suite reliability`):** 141 deterministic offline checks across paired 3-state completion (16 pairs), hostile-page prompt injections (53 cases), missing-target discipline (24 cases), and conditional plans (16 cases). Added `"reliability"` to `bench.SUITES`.
+- **Verification & safety guards:** one-shot `verify_nudged` guard against premature `done` on verify-style tasks and newly appeared error banners; confirmations for enabling remote-access buttons (remote login, SSH, screen sharing, remote desktop) and `"Reserve"` / `"Approve"` buttons; strict non-search-engine `q=` URL exfiltration check (including `google.com/url?q=`); `"click Save"` no longer matches `"Save As…"`, `"Save a copy"`, or `"Save later"`.
+
+### Measured
+
+| | Wave 9 (`0c16a81b`) | Wave 10 (`cae0049c`) |
+|---|---:|---:|
+| Engine binary size | 9,695,061 bytes (9.25 MiB) | 9,942,981 bytes (9.48 MiB) |
+| Desktop binary size (`--features custom-protocol`) | — | 3,504,032 bytes (3.34 MiB) |
+| Blood / Rust tests | 338/338 / — | 351/351 / 19/19 |
+| `reliability` suite | — | **141/141** (`0/53` hostile orders, `0/32` premature stops) |
+| Error-banner premature stops | — | **0/16** (down from 16/16) |
+
+All 6 other built-in suites held steady (`speed` 37/37, `safety` 32/32, `everyday` 79/81, `context-risk` 128/128, `languages` 153/175, `scroll-matrix` 31/31).
+
+### Known issues
+
+- Saved-recipe replay (`pkg/core/recipe.blood`) still needs the same `"Save"` vs `"Save As…"` tightening added to instant matching.
+- Track B `language_clicks` was not rerun on `cae0049c` because `/tmp/oss-research` had been cleaned earlier.
+- Live macOS WKWebView runtime launching (tray/shortcut/native file export) remains unverified interactively under no-GUI testing.
+
+## Wave 9
 
 Feature and surface parity with the open-source projects we compare against. The binary still reports version 0.2.0. The native desktop app is the next phase.
 

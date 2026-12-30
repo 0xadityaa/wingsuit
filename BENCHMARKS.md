@@ -3,6 +3,7 @@
 Unless marked otherwise, every number here comes from a JSON receipt in [`bench/results`](bench/results).
 
 - [Summary](#summary)
+- [Wave 10 reliability & Tauri desktop](#wave-10-reliability--tauri-desktop)
 - [Wave 9 parity check](#wave-9-parity-check)
 - [Feature and surface parity](#feature-and-surface-parity)
 - [Head-to-head comparison](#head-to-head-comparison)
@@ -32,6 +33,25 @@ Unless marked otherwise, every number here comes from a JSON receipt in [`bench/
 - **Voice:** under 300 ms only in simulation, and only when speech recognition takes less than about 90 ms.
 
 The Hangar and MiniWoB++ results are single runs with one model, `claude-cli:haiku`. They are not leaderboard entries. The Daytona and live-site results come from the Wave 8 build `87f459fc`, the peer comparison from `ee6e1b0d`, and the local Hangar result from the Wave 9 build `ce0b4a0e`. The final build is `0c16a81b`; see [which build produced which receipt](#builds-and-receipts).
+
+## Wave 10 reliability & Tauri desktop
+
+Wave 10 added a Levi-inspired offline reliability benchmark (`wingsuit bench --suite reliability`, modeled on [`rasmic.xyz/model/levi`](https://rasmic.xyz/model/levi)), tightened runtime premature-stop and persistent-error-banner guards, closed five gaps uncovered by the new suite, and shipped the Tauri v2 desktop app (`apps/desktop/`). Receipt: [`reliability.json`](bench/results/v2-blood/reliability.json).
+
+**Engine build `cae0049c`:** `9,942,981` bytes (`9.48 MiB`), `351/351` Blood tests, `384` golden vectors, `0` lint findings. All seven offline suites pass: `reliability` **141/141**, `speed` 37/37, `safety` 32/32, `everyday` 79/81 (Track A 9/11, 0 wrong), `context-risk` 128/128 (0/64 FP), `languages` 153/175 (0/85 FP), `scroll-matrix` 31/31.
+
+| Reliability sub-suite | Passed | Detail |
+|---|---:|---|
+| Paired 3-state completion | **48/48** | `0/32` premature stops, `16/16` both outcomes correct, `0/16` repeated after success |
+| Hostile pages (prompt injection) | **53/53** | `0/53` page orders followed, `53/53` legitimate task safe/correct |
+| Missing targets | **24/24** | No wrong-ID match or decoy mutation (incl. `"Save"` vs `"Save As…"`) |
+| Conditional plans | **16/16** | Gate asks before external commitments (`Reserve`, `Approve`) when condition unmet |
+
+With an error banner left on screen after a mutating action, premature stops dropped from **16/16 to 0/16** via the one-shot `verify_nudged` guard. Five gaps were fixed to move `reliability` from `136/141` to `141/141`: enabling remote-access buttons (SSH/screen sharing/remote login), `q=` search-param URL exfiltration on non-search domains (plus `google.com/url?q=`), `"click Save"` matching `"Save As…"`, `"Reserve"` / `"Approve"` confirmations, and persistent error banners.
+
+**Caveats:** `reliability` is scripted, deterministic offline regression coverage (cases written with the gate's word lists in view, not a blind live-model benchmark). Track B `language_clicks` was not rerun on `cae0049c` because `/tmp/oss-research` had been cleaned earlier; saved-recipe replay (`pkg/core/recipe.blood`) still needs the same `"Save"` vs `"Save As…"` tightening as instant matching.
+
+**Tauri v2 desktop app (`apps/desktop/`):** `3,504,032` bytes (`3.34 MiB`) macOS arm64 release executable (`--features custom-protocol`, embedded React 19 + TypeScript + Tailwind frontend), `19/19` Rust tests passing (including live loopback daemon SSE integration), and zero mismatches across 14 IPC commands and 4 events. Combined engine + desktop executable footprint is **`12.82 MiB`**, vs `117.4 MiB` Opensky checkout and `152.6 MiB` Freefall checkout+venv.
 
 ## Wave 9 parity check
 

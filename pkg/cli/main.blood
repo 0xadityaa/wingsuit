@@ -37,6 +37,7 @@ needs {
     let summary = match opts.suite {
         "speed" => bench.run_speed_suite(opts)?,
         "safety" => bench.run_safety_suite(opts)?,
+        "reliability" => bench.run_reliability_suite(opts)?,
         "hangar" => bench.run_hangar_suite(opts)?,
         "miniwob" => bench.run_miniwob_suite(opts)?,
         "real" => bench.run_real_suite(opts)?,

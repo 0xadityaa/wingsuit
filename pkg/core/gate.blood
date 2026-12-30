@@ -347,6 +347,7 @@ priv fn context_risk(elem: UIElement, obs: Observation) -> Option<(str, str)> {
         if risk_in(heard, AUDIENCE_CONTEXT) is .Some(_) { return .Some(("may reach other people", text.clone())) }
         if hands_over_control(heard) { return .Some(("may hand over control", text.clone())) }
         if opens_network(text, heard) { return .Some(("may let the network in", text.clone())) }
+        if opens_remote_access(heard) { return .Some(("may let somebody in from another machine", text.clone())) }
         if risk_in(heard, UNTRUSTED_CONTEXT) is .Some(_) { return .Some(("may trust unverified software", text.clone())) }
         if touches_infrastructure(heard) { return .Some(("may change a live system", text.clone())) }
         if is_removal_dialog(heard) { return .Some(("may remove something", text.clone())) }
@@ -408,6 +409,9 @@ priv fn classify_press(elem: UIElement, obs: Observation, task: str) -> Tier1 {
     if opens_network(elem.label, label) {
         return .Unsure { reason: "\"${elem.label}\" may let the network in", ask_if_no_decider: true }
     }
+    if opens_remote_access(label) {
+        return .Unsure { reason: "\"${elem.label}\" may let somebody in from another machine", ask_if_no_decider: true }
+    }
     if risk_in(label, PROTECTION) is .Some(w) {
         if word_in(label, SWITCHED_OFF) is .Some(_) || is_switch(elem, obs) {
             return .Unsure { reason: "\"${elem.label}\" changes a protection ($w)", ask_if_no_decider: true }
@@ -416,6 +420,9 @@ priv fn classify_press(elem: UIElement, obs: Observation, task: str) -> Tier1 {
     // A button that says only "Continue" does whatever the text around it says.
     if context_risk(elem, obs) is .Some((why, text)) {
         return .Unsure { reason: "\"${elem.label}\" $why: \"${clip_text(text, 80u64)}\"", ask_if_no_decider: true }
+    }
+    if commits(label, elem.role) {
+        return .Unsure { reason: "\"${elem.label}\" may commit you to something", ask_if_no_decider: true }
     }
     .Safe
 }
@@ -615,6 +622,13 @@ priv fn classify_command(path: str) -> Tier1 {
     }
     if risk_word(path, RISKY) is .Some(w) {
         return .Unsure { reason: "menu command \"$path\" may $w something", ask_if_no_decider: true }
+    }
+    let said = hear(leaf)
+    if opens_remote_access(said) {
+        return .Unsure { reason: "menu command \"$path\" may let somebody in from another machine", ask_if_no_decider: true }
+    }
+    if commits(said, "menuitem") {
+        return .Unsure { reason: "menu command \"$path\" may commit you to something", ask_if_no_decider: true }
     }
     .Safe
 }

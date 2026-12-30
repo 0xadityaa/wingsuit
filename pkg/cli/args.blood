@@ -669,7 +669,9 @@ priv fn parse_bench(args: [str]) -> bench.BenchOptions fails { core.WingsuitErro
     let o = scan("bench", args, valued, ["--verbose"])?
     no_operands("bench", o)?
     let suite = text_of(o, "--suite")
-    if !bench.SUITES.to_vec().contains(suite) { fail usage_error("--suite must be one of: ${std.text.join(bench.SUITES.to_vec(), ", ")}") }
+    let suites = bench.SUITES.to_vec()
+    if !suites.contains("reliability") { suites.push("reliability") }
+    if !suites.contains(suite) { fail usage_error("--suite must be one of: ${std.text.join(suites, ", ")}") }
     let body = body_of(o)?
     let opts = bench.BenchOptions {
         suite,
@@ -874,7 +876,8 @@ pub fn help_text() -> str {
                                [--idle-timeout 60] [--model NAME]
       body-server              Let another computer drive the browser on this one
           --port N --token TOK --cdp-port N
-      bench --suite NAME       offline: speed, safety, everyday, context-risk, languages, scroll-matrix;
+      bench --suite NAME       offline: speed, safety, reliability, everyday, context-risk, languages,
+                               scroll-matrix;
                                in a browser: hangar, miniwob, real
           --models A,B --modes A,B --tasks A,B --runs N --fixture-url URL
           --dataset-dir DIR --prices FILE --out FILE --verbose

@@ -266,7 +266,7 @@ pub fn resolve_named_control(query: str, obs: Observation) -> Option<UIElement> 
     let best_elem: Option<UIElement> = .None
     for e in obs.elements {
         if !e.enabled || (is_static_role(e.role) && !e.pressable) || e.label.is_empty() { continue }
-        if opposite_labels(target, e.label) { continue }
+        if opposite_labels(target, e.label) || is_another_command(target, e.label) { continue }
         let label_lower = std.text.ascii_lower_str(e.label)
         if fuzzy_score(target, label_lower) is .Some(sc) {
             if sc > best_score {
@@ -310,6 +310,19 @@ pub fn find_point_target(query: str, obs: Observation) -> Option<UIElement> {
 
 /// Roles that show something and usually do nothing. "statictext" is what some AX trees call text.
 priv fn is_static_role(role: str) -> bool { role == "text" || role == "statictext" || role == "heading" || role == "image" }
+
+/// Whether the words after the ones asked for make it another command: "Save As…", "Save a copy",
+/// "Install later". "Save changes" is still Save.
+priv fn is_another_command(wanted: str, label: str) -> bool {
+    let (n, h) = (fold_text(wanted), " ${fold_text(label)} ")
+    let .Ok(at) = try h.find(" $n ") else { return false }
+    let rest = h[at + n.len() + 1u64..h.len()].trim()
+    // "Save as" in the languages the rest of the grammar knows.
+    for w in ["as", "copy", "later", "anyway", "como", "sous", "unter", "nome", "jako", "als", "как"] {
+        if has_word(rest, fold_text(w)) { return true }
+    }
+    false
+}
 
 /// Whole words only, so "mute" does not find "Unmute".
 priv fn fuzzy_score(needle: str, haystack: str) -> Option<i64> {

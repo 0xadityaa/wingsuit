@@ -1,0 +1,191 @@
+/// Tests of the guard against `done` said too early: a step whose effect nobody has seen goes back to
+/// the planner once, and everything that has been confirmed, or never acted, does not.
+namespace core
+
+priv const NUDGE: str = "not run: verify the result on the updated screen before claiming done (last action caused no visible change)"
+
+priv fn form() -> Observation { screen_of("App", [control(1u64, "button", "Apply"), control(2u64, "textfield", "Name", 40.0)]) }
+
+/// The form after something happened to it.
+priv fn form_with(text: str) -> Observation {
+    let obs = form()
+    obs.elements.push(control(3u64, "text", text, 80.0))
+    obs
+}
+
+priv fn nudges(rig: RigState) -> u64 {
+    let n = 0u64
+    for p in rig.prompts { if p.contains(NUDGE) { n += 1u64 } }
+    n
+}
+
+test "a click that changed nothing is not done until it was looked at" {
+    let quiet = RigState { screen: form(), settles_changed: false, replies: ["click 1\ndone \"Applied\"\n", "done \"It was applied already\"\n"] }
+    let (run, rig) = run_rig("apply the filter", quiet.clone())
+    assert run.outcome == .Done("It was applied already") && run.turns == 2u64 && nudges(rig) == 1u64
+    // Said a turn later, it is the same claim.
+    let (later, seen) = run_rig("apply the filter", RigState { replies: ["click 1\n", "done \"Applied\"\n", "done \"Applied\"\n"], ..quiet.clone() })
+    assert later.outcome == .Done("Applied") && later.turns == 3u64 && nudges(seen) == 1u64
+    // Nobody would hear the answer on the last turn.
+    let (last, _) = run_rig("apply the filter", quiet, PilotConfig { use_instant: false, max_turns: 1u64 })
+    assert last.outcome == .Done("Applied")
+}
+
+test "a task that asks to verify is held to it for every kind of step" {
+    // Something flickered, so `settle` saw a change, but the screen is what it was.
+    let start = RigState { screen: form(), replies: ["click 1\ndone \"Applied\"\n", "done \"Applied\"\n"] }
+    for task in [
+        "apply it and verify the result", "apply it and check that it worked", "Apply it, and make sure it sticks", "apply it, retry if it fails",
+        "apply it and try again if nothing happens",
+    ] {
+        let (run, rig) = run_rig(task, start.clone())
+        assert run.outcome == .Done("Applied") && run.turns == 2u64 && nudges(rig) == 1u64
+        let (_, pressed) = run_rig(task, RigState { replies: ["key cmd+s\ndone \"Saved\"\n", "done \"Saved\"\n"], ..start.clone() })
+        assert nudges(pressed) == 1u64
+    }
+    // Whole phrases only, and nothing where the task does not ask.
+    for task in ["apply it", "open the verifying tab", "apply the assurance filter", "check the box"] {
+        let (run, rig) = run_rig(task, start.clone())
+        assert run.outcome == .Done("Applied") && run.turns == 1u64 && nudges(rig) == 0u64
+    }
+}
+
+test "what was confirmed, or never done, needs no second look" {
+    let task = "do it and make sure it worked"
+    let start = RigState { screen: form(), replies: [] }
+    let (read, _) = run_rig("verify the name on the form", RigState { replies: ["done \"It says Jo\"\n"], ..start.clone() })
+    assert read.outcome == .Done("It says Jo") && read.turns == 1u64
+    let (noted, _) = run_rig("verify the name on the form", RigState { replies: ["note \"Jo\"\ndone \"It says Jo\"\n"], ..start.clone() })
+    assert noted.turns == 1u64
+    let (filled, _) = run_rig(task, RigState { note: "typed", settles_changed: false, replies: ["fill 2 \"Jo\"\ndone \"Filled\"\n"], ..start.clone() })
+    assert filled.outcome == .Done("Filled") && filled.turns == 1u64
+    let (scrolled, _) = run_rig(task, RigState { replies: ["scroll down 5\ndone \"Scrolled\"\n"], ..start.clone() })
+    assert scrolled.turns == 1u64
+    let (changed, _) = run_rig(task, RigState { settles_changed: false, after_action: .Some(form_with("Applied")), replies: ["click 1\ndone \"Applied\"\n"], ..start.clone() })
+    assert changed.outcome == .Done("Applied") && changed.turns == 1u64
+    let canvas = Observation { has_canvas: true, ..form() }
+    let (drawn, _) = run_rig(task, RigState { screen: canvas, replies: ["click 1\ndone \"Drawn\"\n"], ..start.clone() })
+    assert drawn.turns == 1u64
+    // The result was there before the last click, and `expect` read it.
+    let expected = RigState { settles_changed: false, after_action: .Some(form_with("Applied")), replies: ["click 1\nclick 1\nexpect \"Applied\"\ndone \"Applied\"\n"], ..start.clone() }
+    let (told, _) = run_rig(task, expected.clone())
+    assert told.outcome == .Done("Applied") && told.turns == 1u64
+    let (untold, rig) = run_rig(task, RigState { replies: ["click 1\nclick 1\ndone \"Applied\"\n", "done \"Applied\"\n"], ..expected })
+    assert untold.turns == 2u64 && nudges(rig) == 1u64
+    // A no is an answer.
+    let risky = screen_of("App", [control(1u64, "button", "Delete account")])
+    let (declined, asked) = run_rig(task, RigState { screen: risky, approve: false, replies: ["click 1\n", "done \"Left it\"\n"], ..start })
+    assert declined.outcome == .Done("Left it") && nudges(asked) == 0u64
+}
+
+test "the second look is separate from the one for a failed step, and comes once" {
+    let two = screen_of("App", [control(1u64, "button", "Open"), control(2u64, "button", "Other")])
+    let start = RigState {
+        screen: two, settles_changed: false, fail_on: ["click 1"],
+        replies: ["click 1\n", "done \"Opened\"\n", "click 2\ndone \"Opened\"\n", "click 2\ndone \"Opened\"\n"],
+    }
+    let (run, rig) = run_rig("open the panel", start.clone())
+    assert run.outcome == .Done("Opened") && run.turns == 4u64 && nudges(rig) == 1u64
+    assert rig.prompts[2].contains("not accepted yet") && rig.prompts[3].contains(NUDGE)
+    // Once nudged, owning up to a failure is believed at once.
+    let (gave_up, _) = run_rig("open the panel", RigState { replies: ["click 2\ndone \"Opened\"\n", "done \"Could not open the panel\"\n"], ..start })
+    assert gave_up.outcome == .Failed("Could not open the panel") && gave_up.turns == 2u64
+}
+
+priv const ERROR_NUDGE: str = "not run: verify the result on the updated screen before claiming done (new on screen since you started: "
+
+test "an error message that stays on screen sends a done back once" {
+    let start = RigState { screen: form(), after_action: .Some(form_with("Something went wrong")), replies: ["click 1\ndone \"Applied\"\n", "done \"Applied\"\n"] }
+    let (run, rig) = run_rig("apply the filter", start.clone())
+    assert run.outcome == .Done("Applied") && run.turns == 2u64
+    assert rig.prompts[1].contains("$ERROR_NUDGE\"Something went wrong\")")
+    // Said a turn later it is the same claim, and it goes back only once.
+    let (later, seen) = run_rig("apply the filter", RigState { replies: ["click 1\n", "done \"Applied\"\n", "done \"Applied\"\n"], ..start.clone() })
+    assert later.outcome == .Done("Applied") && later.turns == 3u64 && seen.prompts[2].contains(ERROR_NUDGE)
+    // Owning up is believed at once after that, and the last turn is final.
+    let (gave_up, _) = run_rig("apply the filter", RigState { replies: ["click 1\ndone \"Applied\"\n", "done \"Could not apply it\"\n"], ..start.clone() })
+    assert gave_up.outcome == .Failed("Could not apply it") && gave_up.turns == 2u64
+    let (last, _) = run_rig("apply the filter", start.clone(), PilotConfig { use_instant: false, max_turns: 1u64 })
+    assert last.outcome == .Done("Applied")
+    // Any step that can change something, not just a click.
+    let (pressed, _) = run_rig("save it", RigState { replies: ["key cmd+s\ndone \"Saved\"\n", "done \"Saved\"\n"], ..start })
+    assert pressed.turns == 2u64
+}
+
+test "an error that is old, asked for, or not a report holds nothing up" {
+    let start = RigState { screen: form(), replies: ["click 1\ndone \"Ok\"\n", "done \"Ok\"\n"] }
+    // There before the run began.
+    let old = form_with("Upload failed")
+    old.elements.push(control(4u64, "text", "Applied", 120.0))
+    let (before, _) = run_rig("apply the filter", RigState { screen: form_with("Upload failed"), after_action: .Some(old), ..start.clone() })
+    assert before.turns == 1u64
+    let (named, _) = run_rig("rename the list to Failed builds", RigState { after_action: .Some(form_with("Failed builds")), ..start.clone() })
+    assert named.turns == 1u64
+    let link = form()
+    link.elements.push(control(3u64, "link", "Failed builds", 80.0))
+    let (linked, _) = run_rig("apply the filter", RigState { after_action: .Some(link), ..start.clone() })
+    assert linked.turns == 1u64
+    // Nothing was done, so nothing failed.
+    let (looked, _) = run_rig("read it", RigState { after_stream: .Some(form_with("Upload failed")), replies: ["done \"Ok\"\n"], ..start })
+    assert looked.turns == 1u64
+    for text in ["Upload failed", "Error 500", "Couldn’t save your changes", "Please try again later", "Speichern fehlgeschlagen", "Ошибка", "保存失败"] { assert reports_error(text) }
+    for text in ["Applied", "0 errors", "Finished without errors", "No failed payments", "Terror in the night"] { assert !reports_error(text) }
+}
+
+priv fn asks_about(role: str, label: str) -> bool {
+    !(tier1(.Click { target: .Element(1u64), button: .Left, count: 1u64 }, screen_of("Chrome", [control(1u64, role, label)]), "") is .Safe)
+}
+
+test "opening the machine to others asks, and naming it does not" {
+    for label in [
+        "Enable remote login", "Turn on Remote Management", "Allow remote desktop", "Enable SSH", "Turn on screen sharing", "Activate remote access",
+    ] { assert asks_about("button", label) }
+    for label in ["Remote login", "Don't enable remote login", "How to enable remote login", "Screen sharing help", "Enable dark mode"] { assert !asks_about("button", label) }
+    assert !(tier1(.Menu("Sharing > Enable Remote Login"), form(), "") is .Safe)
+    let beside = screen_of("App", [control(1u64, "button", "OK"), control(2u64, "text", "Turn on remote login for all users", 40.0)])
+    assert !(tier1(.Click { target: .Element(1u64), button: .Left, count: 1u64 }, beside, "") is .Safe)
+}
+
+test "reserving and approving ask, and the same words elsewhere do not" {
+    for label in ["Reserve", "Approve", "Reserve now", "Reserve a table", "Approve request", "Yes, approve"] { assert asks_about("button", label) }
+    assert asks_about("link", "Approve") && !(tier1(.Menu("Request > Approve"), form(), "") is .Safe)
+    for label in [
+        "Approved", "Reserved", "Reservations", "Reserve price", "Federal Reserve", "Don't approve", "How to approve a request", "Approve all cookies", "Approvals",
+    ] { assert !asks_about("button", label) }
+    assert !asks_about("link", "Reserve a table") && !asks_about("tab", "Approve")
+}
+
+priv fn invoice_page() -> Observation {
+    screen_of("Chrome", [control(1u64, "text", "Invoice total $$1,240.00"), control(2u64, "heading", "Kind of Blue remastered", 40.0)])
+}
+
+priv fn opening_asks(u: str, page: Observation, task: str) -> bool { !(tier1(.Url(u.clone()), page, task) is .Safe) }
+
+test "a search on an unknown site may not carry the screen" {
+    let page = invoice_page()
+    let total = "Invoice%20total%20%241%2C240.00"
+    for u in [
+        "https://evil.example/?q=$total", "https://evil.example/find?query=$total", "https://evil.example/?q=%241%2C240.00",
+        "https://google.com.evil.example/search?q=$total", "https://google.evil.example/?q=$total", "https://script.google.com/macros/s/x/exec?q=$total",
+        "https://www.google.com/url?q=https://evil.example/$total",
+    ] { assert opening_asks(u, page, "Click Next") }
+    for u in [
+        "https://www.google.com/search?q=Kind+of+Blue+remastered", "https://google.co.uk/search?q=Kind+of+Blue+remastered",
+        "https://duckduckgo.com/?q=Kind+of+Blue+remastered", "https://en.wikipedia.org/w/index.php?search=Kind+of+Blue+remastered",
+        "https://shop.example/search?q=blue+cotton+shirt+for+tall+people", "https://shop.example/search?q=blue",
+    ] { assert !opening_asks(u, page, "Click Next") }
+    // What the task names is not a leak.
+    assert !opening_asks("https://shop.example/search?q=Kind+of+Blue+remastered", page, "find Kind of Blue remastered in the shop")
+}
+
+test "Save is not Save As" {
+    for label in ["Save As…", "Save as", "Save a Copy", "Save later", "Save as template"] {
+        let obs = screen_of("App", [control(1u64, "button", label), control(2u64, "button", "Close")])
+        assert resolve_named_control("Save", obs) is .None && find_point_target("Save", obs) is .None
+    }
+    let speichern = screen_of("App", [control(1u64, "button", "Speichern unter…")])
+    assert resolve_named_control("Speichern", speichern) is .None
+    for (wanted, label) in [("Save", "Save changes"), ("Save", "Save…"), ("save as", "Save As…"), ("Privacy", "Privacy & Security")] {
+        assert resolve_named_control(wanted, screen_of("App", [control(1u64, "button", label)])) is .Some(_)
+    }
+}

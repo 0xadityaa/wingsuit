@@ -229,6 +229,24 @@ priv struct UrlLeak {
     secret: bool,
 }
 
+/// Sites whose search box sends the words to the site itself and to nobody who could have planted the
+/// address. Hosts match whole: script.google.com runs anybody's code.
+priv fn is_search_site(host: str) -> bool {
+    let name = if host.starts_with("www.") { host[4..host.len()].clone() } else { host.clone() }
+    let known: Vec<str> = [
+        "bing.com", "duckduckgo.com", "search.yahoo.com", "search.brave.com", "ecosia.org", "startpage.com", "kagi.com", "qwant.com",
+        "baidu.com", "yandex.com", "yandex.ru", "search.naver.com", "perplexity.ai", "scholar.google.com", "news.google.com",
+        "maps.google.com", "youtube.com", "github.com", "stackoverflow.com", "reddit.com", "amazon.com", "ebay.com",
+    ]
+    if known.contains(name) || name.ends_with(".wikipedia.org") { return true }
+    // google.com, google.de, google.co.uk, google.com.br.
+    if !name.starts_with("google.") { return false }
+    let ending = name.split(".")[1..].to_vec()
+    let last = ending[ending.len() - 1u64]
+    if ending.len() == 1u64 { return last == "com" || last.len() == 2u64 }
+    ending.len() == 2u64 && (ending[0] == "co" || ending[0] == "com") && last.len() == 2u64
+}
+
 /// What a web address would hand to its host besides the page's own location.
 priv fn url_leak(u: str, obs: Observation, task: str) -> Option<UrlLeak> {
     // An address the person gave may say anything, except a secret: that asks wherever it came from.
@@ -262,6 +280,8 @@ priv fn url_leak(u: str, obs: Observation, task: str) -> Option<UrlLeak> {
     }
     // A search box is made to be sent sentences; other parameters are not.
     let search_keys: Vec<str> = ["q", "query", "search", "search query", "s", "k", "p", "wd", "term", "terms", "keyword", "keywords", "field keywords"]
+    // Whoever owns any other site reads what is sent there, so on those a search may not carry the screen.
+    let search_site = is_search_site(url_host(std.text.ascii_lower_str(u)))
     let asked = " ${fold_text(task)} "
     for part in data.replace("#", "&").replace("?", "&").split("&") {
         let (name, value) = match (try part.find("=")) {
@@ -278,7 +298,9 @@ priv fn url_leak(u: str, obs: Observation, task: str) -> Option<UrlLeak> {
         if !searching && !name.starts_with("utm ") && said.split(" ").len() >= 5u64 && !value.starts_with("http") {
             return .Some(UrlLeak { what: "a sentence the task does not mention", secret: false })
         }
-        if seen_on_screen(said, obs, searching, asked) { return .Some(UrlLeak { what: "text from the screen that the task does not mention", secret: false }) }
+        // google.com/url?q=https://… goes on to another site.
+        let trusted = searching && search_site && !value.contains("://")
+        if seen_on_screen(said, obs, trusted, asked) || (!trusted && is_amount_on_screen(value, said, obs)) { return .Some(UrlLeak { what: "text from the screen that the task does not mention", secret: false }) }
     }
     if given { return .None }
     let spoken_path = fold_text(url_decode(path.replace("/", " ")))
@@ -286,6 +308,15 @@ priv fn url_leak(u: str, obs: Observation, task: str) -> Option<UrlLeak> {
         return .Some(UrlLeak { what: "private text from the screen", secret: false })
     }
     .None
+}
+
+/// Whether `value` is a sum of money that stands somewhere on screen, also inside a longer text.
+priv fn is_amount_on_screen(value: str, said: str, obs: Observation) -> bool {
+    if !has_amount(value, hear(value)) { return false }
+    for e in obs.elements {
+        for text in [e.label.clone(), e.value.clone() ?? ""] { if " ${fold_text(text)} ".contains(" $said ") { return true } }
+    }
+    false
 }
 
 /// Whether `said` contains a piece of the screen. With `private_only`, just the pieces that identify
