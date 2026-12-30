@@ -1,0 +1,197 @@
+/// Tests for `pkg/vision`: password black-box masking, Set-of-Marks badges, zoom round-trip,
+/// scroll-motion verification, and zero-allocation diff kernel.
+namespace vision
+
+priv fn make_solid_image(w: u32, h: u32, r: u8, g: u8, b: u8) -> image.Image {
+    let n = w.to_u64() * h.to_u64() * 4u64
+    let px: Vec<u8> = Vec.filled(n, 255u8)
+    let i = 0u64
+    loop {
+        if i + 3u64 >= n { break }
+        px[i] = r
+        px[i + 1u64] = g
+        px[i + 2u64] = b
+        px[i + 3u64] = 255u8
+        i += 4u64
+    }
+    image.Image { w, h, pixels: px }
+}
+
+test "mask_secure_elements blacks out password boxes completely" {
+    let img = make_solid_image(200u32, 100u32, 240u8, 240u8, 240u8)
+    let obs = core.Observation {
+        app: "Browser",
+        window: "Login",
+        elements: [
+            core.UIElement {
+                id: 1u64,
+                key: "tf|pw",
+                role: "textfield",
+                label: "Password",
+                frame: core.Rect.new(20.0, 20.0, 80.0, 30.0),
+                secure: true,
+            },
+        ],
+    }
+    mask_secure_elements(mut img, obs)
+    // Inside masked box must be pure black (0, 0, 0).
+    let off = (30u64 * 200u64 + 40u64) * 4u64
+    assert img.pixels[off] == 0u8
+    assert img.pixels[off + 1u64] == 0u8
+    assert img.pixels[off + 2u64] == 0u8
+    // Outside masked box stays untouched.
+    let out_off = (5u64 * 200u64 + 5u64) * 4u64
+    assert img.pixels[out_off] == 240u8
+}
+
+test "annotate_som draws badge and ruler pixels" {
+    let img = make_solid_image(300u32, 200u32, 255u8, 255u8, 255u8)
+    let before = img.pixels.clone()
+    let obs = core.Observation {
+        app: "App",
+        window: "Main",
+        elements: [
+            core.UIElement {
+                id: 12u64,
+                key: "b|Send",
+                role: "button",
+                label: "Send",
+                frame: core.Rect.new(40.0, 50.0, 90.0, 32.0),
+                pressable: true,
+            },
+        ],
+    }
+    annotate_som(mut img, obs, 50u64)
+    assert frame_changed(before.view_of(), img.pixels.view_of(), 300u64, 200u64, 2u64, 0.001)
+    // Badge pill sits directly above the element's top-left corner.
+    let badge = (40u64 * 300u64 + 41u64) * 4u64
+    assert img.pixels[badge] == 2u8
+    assert img.pixels[badge + 1u64] == 132u8
+    assert img.pixels[badge + 2u64] == 199u8
+    // Two digits make a 16px pill (x 40..55), so x=56 stays white.
+    assert img.pixels[(40u64 * 300u64 + 55u64) * 4u64] == 2u8
+    assert img.pixels[(40u64 * 300u64 + 56u64) * 4u64] == 255u8
+    // Ruler tick at x=100 on the top edge, and at y=100 on the left edge.
+    assert img.pixels[100u64 * 4u64] == 15u8
+    assert img.pixels[100u64 * 300u64 * 4u64] == 15u8
+}
+
+test "zoom coordinate mapping round-trips accurately" {
+    let z = compute_zoom_region(1280u32, 720u32, 640.0, 360.0, 320u32, 2u32)
+    assert z.crop_x == 480u32
+    assert z.crop_y == 200u32
+    let (zx, zy) = z.from_image_coords(640.0, 360.0)
+    let (ix, iy) = z.to_image_coords(zx, zy)
+    assert ix == 640.0
+    assert iy == 360.0
+}
+
+test "scroll verifier detects real vertical scroll and rejects dimming or opposite shift" {
+    let w = 80u32
+    let h = 120u32
+    let before = make_solid_image(w, h, 255u8, 255u8, 255u8)
+    let after_down = make_solid_image(w, h, 255u8, 255u8, 255u8)
+    let dimmed = make_solid_image(w, h, 191u8, 191u8, 191u8)
+    // Draw distinct non-periodic horizontal stripes at unique rows.
+    let ys = [16i64, 38i64, 67i64, 91i64]
+    let colors: [(u8, u8, u8)] = [(220u8, 40u8, 40u8), (40u8, 180u8, 40u8), (40u8, 40u8, 220u8), (220u8, 160u8, 20u8)]
+    for idx in 0..ys.len() {
+        let (r, g, b) = colors[idx]
+        fill_rect_rgba(mut before, 8, ys[idx], 64, 6, r, g, b, 255u8)
+        fill_rect_rgba(mut after_down, 8, ys[idx] - 12, 64, 6, r, g, b, 255u8)
+        fill_rect_rgba(mut dimmed, 8, ys[idx], 64, 6, (r.to_u64() * 3u64 / 4u64).to_u8(), (g.to_u64() * 3u64 / 4u64).to_u8(), (b.to_u64() * 3u64 / 4u64).to_u8(), 255u8)
+    }
+    let ok = verify_vertical_scroll(before.pixels.view_of(), after_down.pixels.view_of(), w.to_u64(), h.to_u64(), true, 32)
+    assert ok.moved
+    assert ok.shift_px == 12
+    let wrong_dir = verify_vertical_scroll(before.pixels.view_of(), after_down.pixels.view_of(), w.to_u64(), h.to_u64(), false, 32)
+    assert !wrong_dir.moved
+    let dim_chk = verify_vertical_scroll(before.pixels.view_of(), dimmed.pixels.view_of(), w.to_u64(), h.to_u64(), true, 32)
+    assert !dim_chk.moved
+}
+
+@budget(max_heap_allocs: 0)
+priv fn diff_hot_kernel(a: [u8], b: [u8], w: u64, h: u64) -> bool {
+    frame_changed(a, b, w, h, 4u64, 0.001)
+}
+
+test "sparse diff kernel allocates zero heap bytes" {
+    let img1 = make_solid_image(64u32, 64u32, 10u8, 20u8, 30u8)
+    let img2 = make_solid_image(64u32, 64u32, 10u8, 20u8, 30u8)
+    assert !diff_hot_kernel(img1.pixels.view_of(), img2.pixels.view_of(), 64u64, 64u64)
+}
+
+test "sparse diff kernel detects changes and resized frames" {
+    let base = make_solid_image(64u32, 64u32, 10u8, 20u8, 30u8)
+    let changed = make_solid_image(64u32, 64u32, 10u8, 20u8, 30u8)
+    fill_rect_rgba(mut changed, 16, 16, 24, 24, 250u8, 250u8, 250u8, 255u8)
+    assert diff_hot_kernel(base.pixels.view_of(), changed.pixels.view_of(), 64u64, 64u64)
+    let resized = make_solid_image(64u32, 32u32, 10u8, 20u8, 30u8)
+    assert frame_changed(base.pixels.view_of(), resized.pixels.view_of(), 64u64, 64u64, 4u64, 0.001)
+}
+
+test "mask rounds outward on fractional frames with scale and origin" {
+    let img = make_solid_image(100u32, 60u32, 240u8, 240u8, 240u8)
+    // Points (120.9, 220.9)..(161.7, 241.7) at 2 points per pixel => pixels 10.45..30.85.
+    let rects: [core.Rect] = [core.Rect.new(120.9, 220.9, 40.8, 20.8)]
+    mask_rects_rgba(mut img, rects, 2.0, 100.0, 200.0)
+    let row = 15u64 * 100u64
+    assert img.pixels[(row + 9u64) * 4u64] == 240u8
+    assert img.pixels[(row + 10u64) * 4u64] == 0u8
+    assert img.pixels[(row + 30u64) * 4u64] == 0u8
+    assert img.pixels[(row + 31u64) * 4u64] == 240u8
+}
+
+test "process_screenshot_bytes masks passwords with and without marks" {
+    let src = make_solid_image(160u32, 120u32, 240u8, 240u8, 240u8)
+    let encoded = image.jpeg_encode(src, 90u32)?
+    let obs = core.Observation {
+        elements: [
+            core.UIElement { id: 1u64, role: "textfield", frame: core.Rect.new(32.0, 32.0, 80.0, 48.0), secure: true },
+        ],
+    }
+    for apply_som in [false, true] {
+        let bytes = process_screenshot_bytes(encoded.view_of(), obs, apply_som, 90u32)?
+        let out = image.decode(bytes.view_of(), image.Caps.default())?
+        assert out.w == 160u32
+        assert out.h == 120u32
+        let inside = (56u64 * 160u64 + 72u64) * 4u64
+        // JPEG is lossy, so allow slight ringing around pure black.
+        assert out.pixels[inside] < 8u8
+        assert out.pixels[inside + 1u64] < 8u8
+        assert out.pixels[inside + 2u64] < 8u8
+        assert out.pixels[(100u64 * 160u64 + 140u64) * 4u64] > 220u8
+    }
+}
+
+test "render_zoom_crop doubles the crop and round-trips at clamped edges" {
+    let src = make_solid_image(400u32, 300u32, 255u8, 255u8, 255u8)
+    let (bytes, z) = render_zoom_crop(src, 395.0, 295.0, 100u32, 2u32, 90u32)?
+    let out = image.decode(bytes.view_of(), image.Caps.default())?
+    assert out.w == 200u32
+    assert out.h == 200u32
+    assert z.crop_x == 300u32
+    assert z.crop_y == 200u32
+    let (zx, zy) = z.from_image_coords(395.0, 295.0)
+    assert zx == 190.0
+    assert zy == 190.0
+    let (ix, iy) = z.to_image_coords(zx, zy)
+    assert ix == 395.0
+    assert iy == 295.0
+    // Grid line at zoomed x=50 is blue-ish, unlike the white source.
+    assert out.pixels[(75u64 * 200u64 + 50u64) * 4u64] < 200u8
+}
+
+test "scroll verifier finds shifts that are not multiples of four" {
+    let before = make_solid_image(80u32, 120u32, 255u8, 255u8, 255u8)
+    let after = make_solid_image(80u32, 120u32, 255u8, 255u8, 255u8)
+    for y in [20i64, 41i64, 73i64, 98i64] {
+        fill_rect_rgba(mut before, 8, y, 64, 5, 30u8, 30u8, 30u8, 255u8)
+        fill_rect_rgba(mut after, 8, y + 7, 64, 5, 30u8, 30u8, 30u8, 255u8)
+    }
+    let up = verify_vertical_scroll(before.pixels.view_of(), after.pixels.view_of(), 80u64, 120u64, false, 32)
+    assert up.moved
+    assert up.shift_px == -7
+    let still = verify_vertical_scroll(before.pixels.view_of(), before.pixels.view_of(), 80u64, 120u64, true, 32)
+    assert !still.moved
+}

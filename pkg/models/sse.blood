@@ -1,0 +1,102 @@
+/// Streaming SSE client over `http.Client.open` + `http.SseParser` with early mid-stream cancellation.
+namespace models
+
+/// POST JSON and stream each parsed `data:` payload string into `on_data`.
+/// Returning `false` from `on_data` closes the body handle immediately so unused tokens stop generating.
+pub fn stream_sse_post(
+    url: str,
+    headers: [(str, str)],
+    json_body: str,
+    on_data: str -> bool,
+) needs { http.Client } fails { core.WingsuitError } {
+    let req = http.ClientRequest.post(url)
+        .with_json_body(json_body)
+        .with_timeout(http.ClientTimeout { connect_ms: 10_000u64, headers_ms: 30_000u64, idle_ms: 45_000u64, total_ms: 180_000u64 })
+        .with_max_response_bytes(32u64 * 1024u64 * 1024u64)
+    for (k, v) in headers {
+        let .Ok(next) = try req.with_header(k, v) else {
+            fail core.WingsuitError.new("invalid HTTP header: $k")
+        }
+        req = next
+    }
+    let opened = try { http.Client.open(req)? } catch {
+        err => fail core.WingsuitError.new("HTTP request failed: ${err}")
+    }
+    let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if status < 200u16 || status >= 300u16 {
+        let err_buf = std.bytes.Bytes.new()
+        loop {
+            if err_buf.len() >= 2000u64 { break }
+            let chunk_opt: Option<http.ClientBodyChunk> = try http.Client.read_body(mut handle, 2048u64)
+            let .Some(chunk) = chunk_opt else { break }
+            if !chunk.data.is_empty() {
+                err_buf.push_bytes(chunk.data.view_of())
+            }
+            if chunk.done { break }
+        }
+        let msg_opt: Option<str> = try std.text.from_utf8_slice(err_buf.view_of())
+        let detail = msg_opt ?? ""
+        fail core.WingsuitError.new("HTTP $status from $url: $detail")
+    }
+    let parser = http.SseParser.new()
+    let cancelled = false
+    loop {
+        if cancelled { break }
+        let chunk_res = try http.Client.read_body(mut handle, 16384u64)
+        let .Ok(chunk) = chunk_res else {
+            fail core.WingsuitError.new("stream read error from $url")
+        }
+        let data_slice = chunk.data.view_of()
+        let at = 0u64
+        loop {
+            if at >= data_slice.len() || cancelled { break }
+            let .Ok(ev_opt) = try parser.step(data_slice, mut at) else {
+                fail core.WingsuitError.new("invalid SSE event")
+            }
+            if ev_opt is .Some(ev) {
+                let payload = ev.data.trim()
+                if payload == "[DONE]" {
+                    cancelled = true
+                    break
+                }
+                if !payload.is_empty() && !on_data(payload) {
+                    cancelled = true
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        if chunk.done { break }
+    }
+}
+
+/// Simple buffered POST JSON returning body text (for deciders and REST APIs).
+pub fn post_json(
+    url: str,
+    headers: [(str, str)],
+    json_body: str,
+    timeout_ms: u64,
+) -> str needs { http.Client } fails { core.WingsuitError } {
+    let req = http.ClientRequest.post(url)
+        .with_json_body(json_body)
+        .with_timeout(http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, idle_ms: timeout_ms, total_ms: timeout_ms })
+        .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
+    for (k, v) in headers {
+        let .Ok(next) = try req.with_header(k, v) else {
+            fail core.WingsuitError.new("invalid HTTP header: $k")
+        }
+        req = next
+    }
+    let resp = try { http.Client.execute(req)? } catch {
+        err => fail core.WingsuitError.new("HTTP POST failed: $err")
+    }
+    let body_opt: Option<str> = try std.text.from_utf8_slice(resp.body.view_of())
+    let body_text = body_opt ?? ""
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        let clip = if body_text.len() > 400u64 { body_text[0..body_text.floor_char_boundary(400u64)].clone() } else { body_text }
+        fail core.WingsuitError.new("HTTP ${resp.status} from $url: $clip")
+    }
+    body_text
+}

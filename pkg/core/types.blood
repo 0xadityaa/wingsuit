@@ -1,0 +1,412 @@
+/// Core data types shared across every Wingsuit layer. Pure Blood, zero OS/FFI dependencies.
+namespace core
+
+/// Axis-aligned rectangle in screen points (top-left origin).
+@derive(std.Copy, std.Eq, std.Show, std.Json)
+pub struct Rect {
+    pub x: f64 = 0.0,
+    pub y: f64 = 0.0,
+    pub w: f64 = 0.0,
+    pub h: f64 = 0.0,
+}
+
+pub fn Rect.zero() -> Rect { Rect {} }
+
+pub fn Rect.new(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn Rect.center_x(r: Rect) -> f64 { r.x + r.w * 0.5 }
+pub fn Rect.center_y(r: Rect) -> f64 { r.y + r.h * 0.5 }
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+
+pub fn Rect.contains(r: Rect, px: f64, py: f64) -> bool {
+    px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h
+}
+
+pub fn Rect.intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+/// One UI element read from an OS accessibility tree or browser DOM/AX tree.
+@derive(std.Eq, std.Show)
+pub struct UIElement {
+    /// Short stable numeric ID shown to the model for the whole session.
+    pub id: u64 = 0u64,
+    /// Semantic identity surviving re-reads: role | label | ancestry.
+    pub key: str = "",
+    pub role: str = "",
+    pub label: str = "",
+    pub value: Option<str> = .None,
+    pub placeholder: Option<str> = .None,
+    pub href: Option<str> = .None,
+    pub input_type: Option<str> = .None,
+    pub frame: Rect = Rect.zero(),
+    pub enabled: bool = true,
+    pub focused: bool = false,
+    pub checked: Option<bool> = .None,
+    pub selected: Option<bool> = .None,
+    pub expanded: Option<bool> = .None,
+    pub depth: u64 = 0u64,
+    /// True when the OS/browser can press this directly with no pointer move.
+    pub pressable: bool = false,
+    /// True for password/OTP/secret fields; values are always redacted.
+    pub secure: bool = false,
+}
+
+/// Scroll viewport metrics so the model knows when more content lies below/above.
+@derive(std.Copy, std.Eq, std.Show, std.Json)
+pub struct ViewportInfo {
+    pub scroll_x: f64 = 0.0,
+    pub scroll_y: f64 = 0.0,
+    pub content_w: f64 = 0.0,
+    pub content_h: f64 = 0.0,
+    pub viewport_w: f64 = 0.0,
+    pub viewport_h: f64 = 0.0,
+}
+
+pub fn ViewportInfo.scroll_pct(v: ViewportInfo) -> Option<u64> {
+    if v.content_h <= v.viewport_h + 4.0 || v.viewport_h <= 0.0 { return .None }
+    let max_scroll = v.content_h - v.viewport_h
+    let clamped = if v.scroll_y < 0.0 { 0.0 } else if v.scroll_y > max_scroll { max_scroll } else { v.scroll_y }
+    .Some(((clamped / max_scroll) * 100.0).to_u64())
+}
+
+pub fn ViewportInfo.has_more_below(v: ViewportInfo) -> bool {
+    v.content_h > v.viewport_h + v.scroll_y + 8.0
+}
+
+pub fn ViewportInfo.has_more_above(v: ViewportInfo) -> bool {
+    v.scroll_y > 8.0
+}
+
+/// Snapshot of the screen/window at one instant.
+pub struct Observation {
+    pub app: str = "",
+    pub window: str = "",
+    pub url: Option<str> = .None,
+    pub elements: Vec<UIElement> = [],
+    pub has_modal: bool = false,
+    pub viewport: Option<ViewportInfo> = .None,
+    /// JPEG bytes attached only when visual grounding is needed.
+    pub image_jpeg: Option<Vec<u8>> = .None,
+    pub image_width: u64 = 0u64,
+    pub image_height: u64 = 0u64,
+    /// Screen points per image pixel. Multiply model pixel coords by this.
+    pub image_scale: f64 = 1.0,
+    pub image_origin_x: f64 = 0.0,
+    pub image_origin_y: f64 = 0.0,
+    /// Pre-formatted text view for non-control environments (terminals, games).
+    pub raw: Option<str> = .None,
+    /// Whether this observation contains canvas/svg visual elements.
+    pub has_canvas: bool = false,
+    pub captured_at_ms: u64 = 0u64,
+}
+
+pub fn Observation.find_element(o: Observation, id: u64) -> Option<UIElement> {
+    for e in o.elements {
+        if e.id == id { return .Some(e.clone()) }
+    }
+    .None
+}
+
+pub fn Observation.focused(o: Observation) -> Option<UIElement> {
+    for e in o.elements {
+        if e.focused { return .Some(e.clone()) }
+    }
+    .None
+}
+
+pub fn Observation.interactive_count(o: Observation) -> u64 {
+    let count: u64 = 0u64
+    for e in o.elements {
+        if e.role != "text" && e.role != "heading" && e.role != "image" && e.role != "cell" {
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Fingerprint of the tree for stall detection and change checks (FNV-1a 64-bit).
+pub fn Observation.fingerprint(o: Observation) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    h = fnv_str(h, o.app)
+    h = fnv_str(h, o.window)
+    for e in o.elements {
+        h = fnv_str(h, e.key)
+        if e.value is .Some(v) { h = fnv_str(h, v) }
+        h = fnv_byte(h, if e.focused { 1u8 } else { 0u8 })
+        h = fnv_byte(h, if e.enabled { 1u8 } else { 0u8 })
+        if e.checked is .Some(c) { h = fnv_byte(h, if c { 2u8 } else { 3u8 }) }
+        if e.selected is .Some(s) { h = fnv_byte(h, if s { 4u8 } else { 5u8 }) }
+    }
+    if o.viewport is .Some(vp) {
+        h = fnv_u64(h, vp.scroll_y.to_u64())
+    }
+    if o.raw is .Some(r) { h = fnv_str(h, r) }
+    h
+}
+
+@overflow(wrap)
+priv fn fnv_byte(h: u64, b: u8) -> u64 {
+    (h ^ b.to_u64()) * 1099511628211u64
+}
+
+priv fn fnv_str(h: u64, s: str) -> u64 {
+    let acc = h
+    for i in 0..s.len() {
+        acc = fnv_byte(acc, s.byte(i))
+    }
+    fnv_byte(acc, 0xffu8)
+}
+
+priv fn fnv_u64(h: u64, v: u64) -> u64 {
+    let acc = h
+    for shift in 0..8u64 {
+        acc = fnv_byte(acc, ((v >> (shift * 8u64)) & 0xffu64).to_u8())
+    }
+    acc
+}
+
+/// How eager perception should be about attaching screenshots.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ImagePolicy {
+    Never,
+    Auto,
+    Always,
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct SettleResult {
+    pub changed: bool = false,
+    pub waited_ms: u64 = 0u64,
+}
+
+/// Token & cost accounting for a model call or whole run.
+@derive(std.Copy, std.Eq, std.Show, std.Json)
+pub struct Usage {
+    pub input: u64 = 0u64,
+    pub cached_input: u64 = 0u64,
+    pub cache_write: u64 = 0u64,
+    pub output: u64 = 0u64,
+    pub cost_usd: f64 = 0.0,
+}
+
+pub fn Usage.zero() -> Usage { Usage {} }
+
+pub fn Usage.add(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input: a.input + b.input,
+        cached_input: a.cached_input + b.cached_input,
+        cache_write: a.cache_write + b.cache_write,
+        output: a.output + b.output,
+        cost_usd: a.cost_usd + b.cost_usd,
+    }
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+pub struct ChatMessage {
+    pub role: ChatRole,
+    pub text: str,
+    pub image_jpeg: Option<Vec<u8>> = .None,
+}
+
+pub enum PlanChunk {
+    Text(str),
+    Usage(Usage),
+}
+
+/// Structured error for Wingsuit operations.
+@derive(std.Eq, std.Show)
+pub struct WingsuitError {
+    pub message: str,
+}
+
+pub fn WingsuitError.new(message: str) -> WingsuitError {
+    WingsuitError { message: message.clone() }
+}
+
+/// Final outcome of a Pilot run.
+@derive(std.Eq, std.Show)
+pub enum RunOutcome {
+    Done(str),
+    Asked(str),
+    Stopped,
+    Failed(str),
+}
+
+/// Live events emitted during a run for overlays, logs, and traces.
+pub enum PilotEvent {
+    Turn(u64),
+    Observed { elements: u64, image: bool, ms: u64 },
+    Note(str),
+    ActionLine(str),
+    Result(str),
+    Confirm { line: str, reason: str },
+    Blocked { line: str, reason: str },
+    Paused,
+    Resumed,
+    Said(str),
+    InstantMatched(str),
+    RecipeMatched(u64),
+    StallDetected(u64),
+}
+
+/// One flight-recorder line for audit logging and recipe learning.
+@derive(std.Eq, std.Show, std.Json)
+pub struct JournalEntry {
+    pub turn: u64,
+    pub line: str,
+    pub role: Option<str> = .None,
+    pub label: Option<str> = .None,
+    pub key: Option<str> = .None,
+    pub app: str,
+    pub verdict: str,
+    pub approved: Option<bool> = .None,
+    pub result: str,
+    pub ok: bool,
+    pub at_ms: u64,
+    pub ms: u64,
+    pub source: str,
+    pub secret: bool = false,
+}
+
+/// One recorded timing span.
+@derive(std.Eq, std.Show, std.Json)
+pub struct TraceSpan {
+    pub name: str,
+    pub turn: u64,
+    pub start_ms: u64,
+    pub ms: u64,
+    pub note: str = "",
+}
+
+/// Full timing + usage trace collected during a run.
+pub struct Trace {
+    pub origin_ms: u64 = 0u64,
+    pub turn: u64 = 0u64,
+    pub spans: Vec<TraceSpan> = [],
+    pub usage: Usage = Usage.zero(),
+}
+
+pub fn Trace.new(origin_ms: u64) -> Trace {
+    Trace { origin_ms }
+}
+
+pub fn Trace.record(mut t: Trace, name: str, start_ms: u64, end_ms: u64, note: str = "") {
+    let elapsed = if end_ms >= start_ms { end_ms - start_ms } else { 0u64 }
+    let rel_start = if start_ms >= t.origin_ms { start_ms - t.origin_ms } else { 0u64 }
+    t.spans.push(TraceSpan { name: name.clone(), turn: t.turn, start_ms: rel_start, ms: elapsed, note: note.clone() })
+}
+
+pub fn Trace.record_duration(mut t: Trace, name: str, now_ms: u64, ms: u64, note: str = "") {
+    let rel = if now_ms >= t.origin_ms + ms { now_ms - t.origin_ms - ms } else { 0u64 }
+    t.spans.push(TraceSpan { name: name.clone(), turn: t.turn, start_ms: rel, ms, note: note.clone() })
+}
+
+pub fn Trace.add_usage(mut t: Trace, u: Usage) {
+    t.usage = Usage.add(t.usage, u)
+}
+
+pub fn Trace.phase_total(t: Trace, name: str) -> u64 {
+    let sum: u64 = 0u64
+    for s in t.spans {
+        if s.name == name { sum += s.ms }
+    }
+    sum
+}
+
+pub fn Trace.first_span_ms(t: Trace, name: str) -> Option<u64> {
+    for s in t.spans {
+        if s.name == name { return .Some(s.ms) }
+    }
+    .None
+}
+
+/// Summary returned by `Pilot.run`.
+pub struct RunResult {
+    pub outcome: RunOutcome,
+    pub turns: u64,
+    pub actions: u64,
+    pub approvals: u64,
+    pub wall_ms: u64,
+    /// "model", "recipe", "recipe+model", or "instant".
+    pub source: str,
+    pub trace: Trace,
+    pub journal: Vec<JournalEntry>,
+}
+
+/// Runtime configuration controlling every speed/accuracy ablation knob.
+@derive(std.Eq, std.Show)
+pub struct PilotConfig {
+    pub max_turns: u64 = 30u64,
+    pub max_actions_per_turn: u64 = 12u64,
+    pub unattended: bool = false,
+    pub image_policy: ImagePolicy = .Auto,
+    pub settle_timeout_ms: u64 = 1500u64,
+    pub human_quiet_ms: u64 = 1000u64,
+    pub use_instant: bool = true,
+    pub use_diffs: bool = true,
+    pub stream_execution: bool = true,
+    pub fixed_sleep_ms: Option<u64> = .None,
+    pub show_tree: bool = true,
+    pub use_expect: bool = true,
+    pub use_som: bool = true,
+    pub use_visual_heuristics: bool = true,
+    pub recipe_fallback: bool = true,
+    pub sparse_threshold: u64 = 5u64,
+    pub compact_after_turn: u64 = 8u64,
+    pub keep_recent_turns: u64 = 3u64,
+    pub stall_limit: u64 = 2u64,
+    pub confirmations: bool = true,
+    pub platform: Platform = .Mac,
+    pub system_prompt_override: Option<str> = .None,
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Platform {
+    Mac,
+    Linux,
+    Browser,
+    Sim,
+}
+
+/// Wait/Decision question sent to Tier-2 classifier models.
+pub enum QuestionKind {
+    YesNo,
+    Choice(Vec<(str, str)>),
+}
+
+pub struct Question {
+    pub key: str,
+    pub kind: QuestionKind,
+    pub instructions: str,
+}
+
+pub struct Answer {
+    pub yes: Option<f64> = .None,
+    pub choice: Option<str> = .None,
+}
+
+/// Verdict returned by the two-tier safety gate.
+@derive(std.Eq, std.Show)
+pub enum Verdict {
+    Allow,
+    Confirm(str),
+    Block(str),
+}
+
+/// Tier 1 local gate classification.
+@derive(std.Eq, std.Show)
+pub enum Tier1 {
+    Safe,
+    Risky(str),
+    Deny(str),
+    Unsure { reason: str, ask_if_no_decider: bool },
+}

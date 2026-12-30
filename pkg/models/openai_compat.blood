@@ -1,0 +1,98 @@
+/// OpenAI Chat Completions compatible streaming planner.
+/// Works with OpenAI, Gemini (OpenAI compat), OpenRouter, Groq, Cerebras, DeepSeek, Ollama, LM Studio, llama.cpp, vLLM.
+namespace models
+
+/// Build JSON body for `/chat/completions` streaming endpoint.
+pub fn build_openai_body(
+    model: str,
+    system: str,
+    messages: [core.ChatMessage],
+    reasoning_effort: Option<str>,
+) -> str {
+    let out = "{\"model\":"
+    out.push(std.json.encode(model))
+    out.push(",\"stream\":true,\"stream_options\":{\"include_usage\":true}")
+    if reasoning_effort is .Some(eff) {
+        if !eff.is_empty() {
+            out.push(",\"reasoning_effort\":")
+            out.push(std.json.encode(eff))
+        }
+    }
+    out.push(",\"messages\":[{\"role\":\"system\",\"content\":")
+    out.push(std.json.encode(system))
+    out.push("}")
+    for m in messages {
+        let role = if m.role == .User { "user" } else { "assistant" }
+        out.push(",{\"role\":\"$role\",\"content\":")
+        if m.image_jpeg is .Some(img) {
+            let b64 = std.enc.base64_str(img.view_of(), .Standard)
+            out.push("[{\"type\":\"text\",\"text\":")
+            out.push(std.json.encode(m.text))
+            out.push("},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,$b64\"}}]}")
+        } else {
+            out.push(std.json.encode(m.text))
+            out.push("}")
+        }
+    }
+    out.push("]}")
+    out
+}
+
+/// Parse one OpenAI-compat SSE JSON chunk into text and/or usage chunks.
+pub fn parse_openai_event(payload: str) -> Vec<core.PlanChunk> {
+    let out: Vec<core.PlanChunk> = []
+    let val_opt: Option<std.json.Value> = try std.json.decode<std.json.Value>(payload)
+    let .Some(root) = val_opt else { return out }
+    if json_get_arr(root, "choices") is .Some(choices) {
+        if !choices.is_empty() {
+            if json_get_obj(choices[0], "delta") is .Some(delta) {
+                if json_get_str(delta, "content") is .Some(text) {
+                    if !text.is_empty() { out.push(.Text(text)) }
+                }
+            }
+        }
+    }
+    if json_get_obj(root, "usage") is .Some(u) {
+        let input = json_get_u64(u, "prompt_tokens") ?? 0u64
+        let output = json_get_u64(u, "completion_tokens") ?? 0u64
+        let cached = match json_get_obj(u, "prompt_tokens_details") {
+            .Some(d) => json_get_u64(d, "cached_tokens") ?? 0u64,
+            .None => 0u64,
+        }
+        out.push(.Usage(core.Usage { input, cached_input: cached, output }))
+    }
+    out
+}
+
+/// Blood layer implementing `core.Planner` for any OpenAI-compatible HTTP endpoint.
+pub layer OpenAICompatPlanner(
+    provider_label: str,
+    model: str,
+    api_key: str,
+    base_url: str,
+    reasoning_effort: Option<str>,
+): core.Planner needs { http.Client } {
+    fn name() -> str { "$provider_label/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        let url = base_url.clone()
+        if url.ends_with("/") {
+            url.push("chat/completions")
+        } else {
+            url.push("/chat/completions")
+        }
+        let body = build_openai_body(model, system, messages, reasoning_effort)
+        let headers: Vec<(str, str)> = []
+        if !api_key.is_empty() {
+            let auth = "Bearer "
+            auth.push(api_key)
+            headers.push(("authorization", auth))
+        }
+        stream_sse_post(url, headers.view_of(), body) { payload =>
+            for chunk in parse_openai_event(payload) {
+                if !on_chunk(chunk) { return false }
+            }
+            true
+        }?
+    }
+}

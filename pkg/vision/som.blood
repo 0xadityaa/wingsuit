@@ -1,0 +1,195 @@
+/// Pixel buffer helpers, password/secret black-box masking, and Set-of-Marks + coordinate ruler annotation.
+namespace vision
+
+/// Compact 5x7 bitmap font digits 0-9 (each byte is a 5-bit row, MSB on left).
+priv fn digit_glyph(d: u64) -> [u8; 7] {
+    match d {
+        0u64 => [0x0eu8, 0x11u8, 0x13u8, 0x15u8, 0x19u8, 0x11u8, 0x0eu8],
+        1u64 => [0x04u8, 0x0cu8, 0x04u8, 0x04u8, 0x04u8, 0x04u8, 0x0eu8],
+        2u64 => [0x0eu8, 0x11u8, 0x01u8, 0x06u8, 0x08u8, 0x10u8, 0x1fu8],
+        3u64 => [0x1fu8, 0x02u8, 0x04u8, 0x06u8, 0x01u8, 0x11u8, 0x0eu8],
+        4u64 => [0x02u8, 0x06u8, 0x0au8, 0x12u8, 0x1fu8, 0x02u8, 0x02u8],
+        5u64 => [0x1fu8, 0x10u8, 0x1eu8, 0x01u8, 0x01u8, 0x11u8, 0x0eu8],
+        6u64 => [0x06u8, 0x08u8, 0x10u8, 0x1eu8, 0x11u8, 0x11u8, 0x0eu8],
+        7u64 => [0x1fu8, 0x01u8, 0x02u8, 0x04u8, 0x08u8, 0x08u8, 0x08u8],
+        8u64 => [0x0eu8, 0x11u8, 0x11u8, 0x0eu8, 0x11u8, 0x11u8, 0x0eu8],
+        _ => [0x0eu8, 0x11u8, 0x11u8, 0x0fu8, 0x01u8, 0x02u8, 0x0cu8],
+    }
+}
+
+/// Set one RGBA pixel in-bounds.
+pub fn set_pixel_rgba(mut img: image.Image, x: i64, y: i64, r: u8, g: u8, b: u8, a: u8) {
+    if x < 0 || y < 0 { return }
+    let ux = x.to_u64()
+    let uy = y.to_u64()
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    if ux >= w || uy >= h { return }
+    let off = (uy * w + ux) * 4u64
+    if off + 3u64 >= img.pixels.len() { return }
+    img.pixels[off] = r
+    img.pixels[off + 1u64] = g
+    img.pixels[off + 2u64] = b
+    img.pixels[off + 3u64] = a
+}
+
+/// Fill an axis-aligned rectangle in RGBA buffer (clipped safely to image bounds).
+pub fn fill_rect_rgba(mut img: image.Image, x0: i64, y0: i64, rw: i64, rh: i64, r: u8, g: u8, b: u8, a: u8) {
+    if rw <= 0 || rh <= 0 { return }
+    let w = img.w.to_i64()
+    let h = img.h.to_i64()
+    let cx0 = if x0 < 0 { 0 } else { x0 }
+    let cy0 = if y0 < 0 { 0 } else { y0 }
+    let cx1 = if x0 + rw > w { w } else { x0 + rw }
+    let cy1 = if y0 + rh > h { h } else { y0 + rh }
+    if cx0 >= cx1 || cy0 >= cy1 { return }
+    let stride = w.to_u64() * 4u64
+    for y in cy0..cy1 {
+        let row = y.to_u64() * stride
+        for x in cx0..cx1 {
+            let off = row + x.to_u64() * 4u64
+            img.pixels[off] = r
+            img.pixels[off + 1u64] = g
+            img.pixels[off + 2u64] = b
+            img.pixels[off + 3u64] = a
+        }
+    }
+}
+
+/// Stroke a 1px or 2px rectangle border in RGBA buffer.
+pub fn stroke_rect_rgba(mut img: image.Image, x0: i64, y0: i64, rw: i64, rh: i64, thickness: i64, r: u8, g: u8, b: u8) {
+    fill_rect_rgba(mut img, x0, y0, rw, thickness, r, g, b, 255u8)
+    fill_rect_rgba(mut img, x0, y0 + rh - thickness, rw, thickness, r, g, b, 255u8)
+    fill_rect_rgba(mut img, x0, y0, thickness, rh, r, g, b, 255u8)
+    fill_rect_rgba(mut img, x0 + rw - thickness, y0, thickness, rh, r, g, b, 255u8)
+}
+
+/// Draw a decimal unsigned integer using the built-in 5x7 font at integer scale.
+pub fn draw_number_rgba(mut img: image.Image, num: u64, x0: i64, y0: i64, scale: i64, r: u8, g: u8, b: u8) {
+    let text = "$num"
+    let cx = x0
+    for idx in 0..text.len() {
+        let ch = text.byte(idx)
+        if ch < '0' || ch > '9' { continue }
+        let glyph = digit_glyph((ch - '0').to_u64())
+        for row in 0..7u64 {
+            let bits = glyph[row]
+            for col in 0..5u64 {
+                if ((bits >> (4u64 - col).to_u8()) & 1u8) != 0u8 {
+                    fill_rect_rgba(mut img, cx + col.to_i64() * scale, y0 + row.to_i64() * scale, scale, scale, r, g, b, 255u8)
+                }
+            }
+        }
+        cx += 6 * scale
+    }
+}
+
+/// Draw a number on a filled backing sized to its digits, so 4+ digit coordinates stay legible.
+pub fn draw_label_rgba(mut img: image.Image, num: u64, x0: i64, y0: i64) {
+    let digits = "$num".len().to_i64()
+    fill_rect_rgba(mut img, x0, y0, digits * 6 + 1, 9, 15u8, 23u8, 42u8, 255u8)
+    draw_number_rgba(mut img, num, x0 + 1, y0 + 1, 1, 226u8, 232u8, 240u8)
+}
+
+/// Largest integer <= `v`.
+priv fn floor_i64(v: f64) -> i64 {
+    let t = v.to_i64()
+    if t.to_f64() > v { t - 1 } else { t }
+}
+
+/// Smallest integer >= `v`.
+priv fn ceil_i64(v: f64) -> i64 {
+    let t = v.to_i64()
+    if t.to_f64() < v { t + 1 } else { t }
+}
+
+/// Black out one screen-point rect. Edges round outward so no partially covered pixel leaks.
+priv fn mask_rect_rgba(mut img: image.Image, rect: core.Rect, scale: f64, origin_x: f64, origin_y: f64) {
+    if rect.w <= 0.0 || rect.h <= 0.0 { return }
+    let inv_scale = if scale > 0.0001 { 1.0 / scale } else { 1.0 }
+    let x0 = floor_i64((rect.x - origin_x) * inv_scale)
+    let y0 = floor_i64((rect.y - origin_y) * inv_scale)
+    let x1 = ceil_i64((rect.x + rect.w - origin_x) * inv_scale)
+    let y1 = ceil_i64((rect.y + rect.h - origin_y) * inv_scale)
+    fill_rect_rgba(mut img, x0, y0, x1 - x0, y1 - y0, 0u8, 0u8, 0u8, 255u8)
+}
+
+/// Black out sensitive regions (`secure == true` elements + password-manager rects) before encoding/sending.
+pub fn mask_rects_rgba(mut img: image.Image, rects: [core.Rect], scale: f64, origin_x: f64, origin_y: f64) {
+    for rect in rects {
+        mask_rect_rgba(mut img, rect, scale, origin_x, origin_y)
+    }
+}
+
+/// Mask all `secure == true` elements in an observation.
+pub fn mask_secure_elements(mut img: image.Image, obs: core.Observation) {
+    for e in obs.elements {
+        if e.secure {
+            mask_rect_rgba(mut img, e.frame, obs.image_scale, obs.image_origin_x, obs.image_origin_y)
+        }
+    }
+}
+
+/// Draw subtle 100px tick marks and numeric labels along top & left edges for accurate `@x,y` grounding.
+pub fn draw_coord_ruler(mut img: image.Image, step: i64) {
+    if step <= 0 { return }
+    let w = img.w.to_i64()
+    let h = img.h.to_i64()
+    let x = step
+    loop {
+        if x >= w { break }
+        fill_rect_rgba(mut img, x, 0, 1, 8, 15u8, 23u8, 42u8, 255u8)
+        draw_label_rgba(mut img, x.to_u64(), x + 2, 2)
+        x += step
+    }
+    let y = step
+    loop {
+        if y >= h { break }
+        fill_rect_rgba(mut img, 0, y, 8, 1, 15u8, 23u8, 42u8, 255u8)
+        draw_label_rgba(mut img, y.to_u64(), 2, y + 2)
+        y += step
+    }
+}
+
+/// Annotate interactive UI elements with crisp Set-of-Marks `[id]` pill badges + coordinate ruler.
+pub fn annotate_som(mut img: image.Image, obs: core.Observation, max_badges: u64) {
+    mask_secure_elements(mut img, obs)
+    let inv_scale = if obs.image_scale > 0.0001 { 1.0 / obs.image_scale } else { 1.0 }
+    let drawn = 0u64
+    for e in obs.elements {
+        if drawn >= max_badges { break }
+        if e.role == "text" || e.role == "heading" || e.role == "image" || e.role == "cell" { continue }
+        if e.frame.w < 4.0 || e.frame.h < 4.0 || e.secure { continue }
+        let x0 = ((e.frame.x - obs.image_origin_x) * inv_scale).to_i64()
+        let y0 = ((e.frame.y - obs.image_origin_y) * inv_scale).to_i64()
+        let rw = (e.frame.w * inv_scale).to_i64()
+        let rh = (e.frame.h * inv_scale).to_i64()
+        if x0 + rw < 0 || y0 + rh < 0 || x0 >= img.w.to_i64() || y0 >= img.h.to_i64() { continue }
+        stroke_rect_rgba(mut img, x0, y0, rw, rh, 1, 14u8, 165u8, 233u8)
+        let digits = "${e.id}".len().to_i64()
+        let bw = digits * 6 + 4
+        let bh = 11
+        let bx = if x0 < 0 { 0 } else { x0 }
+        let by = if y0 >= bh { y0 - bh } else { y0 }
+        fill_rect_rgba(mut img, bx, by, bw, bh, 2u8, 132u8, 199u8, 255u8)
+        draw_number_rgba(mut img, e.id, bx + 2, by + 2, 1, 255u8, 255u8, 255u8)
+        drawn += 1u64
+    }
+    draw_coord_ruler(mut img, 100)
+}
+
+/// Decode JPEG/PNG bytes, apply password masking + optional Set-of-Marks badges, and re-encode JPEG.
+pub fn process_screenshot_bytes(
+    encoded_bytes: [u8],
+    obs: core.Observation,
+    apply_som: bool,
+    quality: u32,
+) -> Vec<u8> fails { image.Error } {
+    let img = image.decode(encoded_bytes, image.Caps.default())?
+    if apply_som {
+        annotate_som(mut img, obs, 120u64)
+    } else {
+        mask_secure_elements(mut img, obs)
+    }
+    image.jpeg_encode(img, quality)?
+}

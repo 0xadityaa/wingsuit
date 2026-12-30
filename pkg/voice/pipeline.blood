@@ -1,0 +1,251 @@
+/// Microphone capture ring, streaming resampler, and VAD endpointing.
+///
+/// `push_capture` and `pump` never touch the heap: every buffer is sized once in
+/// `VoicePipeline.new`, so both are safe to call from a real-time audio path.
+namespace voice
+
+/// Sample rate every ASR layer and the VAD work at.
+pub const ASR_RATE: u32 = 16_000u32
+
+/// One VAD frame: 20 ms at 16 kHz.
+pub const VAD_FRAME_MS: u64 = 20u64
+
+priv const FRAME_SAMPLES: u64 = 320u64
+priv const SCRATCH_IN: u64 = 1024u64
+priv const SCRATCH_OUT: u64 = 2048u64
+priv const MAX_CUTS: u64 = 64u64
+
+/// How far above the noise floor (dB) reads as certain speech; half of it is probability 0.5.
+priv const SPEECH_SPAN_DB: f32 = 24.0
+/// Below this level nothing counts as speech, however quiet the room is.
+priv const SPEECH_MIN_DB: f32 = -55.0
+/// The learned floor never rises above this, so a recording that opens mid-word is still speech.
+priv const MAX_FLOOR_DB: f32 = -38.0
+
+/// Endpointing and speculation thresholds for one spoken command.
+@derive(std.Eq, std.Show)
+pub struct VoiceConfig {
+    /// Microphone sample rate in Hz (48000 and 44100 are typical).
+    pub capture_rate: u32 = 48_000u32,
+    /// Speech probability that starts speech; it ends below `vad_threshold - 0.15`.
+    pub vad_threshold: f32 = 0.5,
+    /// Trailing silence that starts early transcription and screen prefetch.
+    pub speculate_ms: u64 = 180u64,
+    /// Trailing silence that ends the turn when the transcript is already an instant command.
+    pub instant_endpoint_ms: u64 = 240u64,
+    /// Trailing silence that ends every other turn.
+    pub endpoint_ms: u64 = 520u64,
+    /// Shorter bursts (clicks, coughs) are dropped as noise.
+    pub min_speech_ms: u64 = 100u64,
+    /// A longer utterance is ended by force. Audio past this is not recorded.
+    pub max_utterance_ms: u64 = 30_000u64,
+    /// Audio kept from before the VAD fired, so the first consonant is not clipped.
+    /// The buffer rounds up to a power of two samples; 256 ms is exact.
+    pub preroll_ms: u64 = 256u64,
+    /// Oldest prefetched screen `run_voice_turn` may act on.
+    pub prefetch_ttl_ms: u64 = 400u64,
+    /// `false` transcribes only after the endpoint (the baseline for benchmarks).
+    pub speculative: bool = true,
+}
+
+/// Loudness of one block, measured around its mean so a DC offset is not signal.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct AudioEnergy {
+    pub rms: f32,
+    pub peak: f32,
+    /// dBFS, from -180 (silence) to 0.
+    pub level_db: f32,
+}
+
+pub fn measure_energy(samples: [f32]) -> AudioEnergy {
+    let m = audio.measure_chunk(samples)
+    AudioEnergy { rms: m.rms, peak: m.peak, level_db: m.level_db }
+}
+
+/// Encode mono samples as a PCM16 WAV file.
+pub fn encode_wav16(samples: [f32], sample_rate: u32 = ASR_RATE) -> Vec<u8> fails { core.WingsuitError } {
+    let encoded = try audio.encode_wav_mono_i16(samples, sample_rate)
+    let .Ok(bytes) = encoded else { fail core.WingsuitError.new("could not encode the recording as WAV") }
+    bytes
+}
+
+/// Capture ring -> 16 kHz resampler -> 20 ms VAD frames -> one buffered utterance.
+pub struct VoicePipeline {
+    priv ring: audio.Ring,
+    priv resampler: audio.MonoResampler,
+    priv raw: Vec<f32>,
+    priv resampled: Vec<f32>,
+    priv frame: Vec<f32>,
+    priv frame_len: u64,
+    priv preroll: audio.Ring,
+    priv utterance: Vec<f32>,
+    priv utterance_len: u64,
+    priv threshold: f32,
+    priv noise: audio.SpeechFrames,
+    priv vad: audio.LiveVadEndpoint,
+    priv segmenter: audio.PauseSegmenter,
+    /// Segmenter position where the current utterance begins.
+    priv origin: u64,
+    priv cuts: Vec<u64>,
+    priv cut_count: u64,
+    priv voiced_len: u64,
+}
+
+pub fn VoicePipeline.new(cfg: VoiceConfig) -> VoicePipeline {
+    let per_ms = ASR_RATE.to_u64() / 1000u64
+    VoicePipeline {
+        ring: audio.Ring.new(cfg.capture_rate.to_u64() * 2u64),
+        resampler: audio.MonoResampler.new(cfg.capture_rate, ASR_RATE),
+        raw: Vec.filled(SCRATCH_IN, 0.0f32),
+        resampled: Vec.filled(SCRATCH_OUT, 0.0f32),
+        frame: Vec.filled(FRAME_SAMPLES, 0.0f32),
+        frame_len: 0u64,
+        preroll: audio.Ring.new(cfg.preroll_ms * per_ms),
+        utterance: Vec.filled(cfg.max_utterance_ms * per_ms, 0.0f32),
+        utterance_len: 0u64,
+        threshold: cfg.vad_threshold,
+        noise: audio.SpeechFrames.new(),
+        vad: audio.LiveVadEndpoint.new(cfg.vad_threshold, -1.0, VAD_FRAME_MS.to_u32()),
+        segmenter: audio.PauseSegmenter.new(audio.PauseThresholds {
+            minimum_piece_ms: 3_000u32,
+            pause_ms: 300u32,
+            long_piece_ms: 8_000u32,
+            long_piece_pause_ms: 200u32,
+        }),
+        origin: 0u64,
+        cuts: Vec.filled(MAX_CUTS, 0u64),
+        cut_count: 0u64,
+        voiced_len: 0u64,
+    }
+}
+
+/// Stage microphone samples. Returns how many fit; the rest are counted by `dropped`.
+pub fn VoicePipeline.push_capture(mut p: VoicePipeline, samples: [f32]) -> u64 {
+    p.ring.push_bounded(samples)
+}
+
+/// Capture samples lost because `pump` fell more than two seconds behind.
+pub fn VoicePipeline.dropped(p: VoicePipeline) -> u64 { p.ring.dropped }
+
+/// Run everything staged so far through the resampler and VAD. Returns 20 ms frames processed.
+pub fn VoicePipeline.pump(mut p: VoicePipeline) -> u64 {
+    let frames = 0u64
+    loop {
+        let got = p.ring.drain_into(mut p.raw)
+        if got == 0u64 { break }
+        let used = 0u64
+        loop {
+            let step = p.resampler.process(p.raw.view_of()[used..got], mut p.resampled)
+            used += step.consumed
+            for i in 0..step.written {
+                p.frame[p.frame_len] = p.resampled[i]
+                p.frame_len += 1u64
+                if p.frame_len == FRAME_SAMPLES {
+                    p.frame_len = 0u64
+                    p.finish_frame()
+                    frames += 1u64
+                }
+            }
+            // A full output block may leave more buffered inside the resampler.
+            if step.written < SCRATCH_OUT { break }
+        }
+    }
+    frames
+}
+
+/// Speech probability from how far a frame sits above the learned noise floor.
+priv fn speech_probability(level_db: f32, floor_db: f32) -> f32 {
+    if level_db < SPEECH_MIN_DB { return 0.0 }
+    let floor = std.f32.min(floor_db, MAX_FLOOR_DB)
+    std.f32.clamp((level_db - floor) / SPEECH_SPAN_DB, 0.0, 1.0)
+}
+
+priv fn VoicePipeline.finish_frame(mut p: VoicePipeline) {
+    let (level, floor) = p.noise.measure(p.frame.view_of())
+    let was_waiting = p.vad.saw_speech == 0u32
+    let active = p.vad.step(speech_probability(level, floor)) == 1u32
+    if p.segmenter.push(p.frame.view_of()) is .Some(cut) {
+        if cut > p.origin && p.cut_count < MAX_CUTS {
+            p.cuts[p.cut_count] = cut - p.origin
+            p.cut_count += 1u64
+        }
+    }
+    if was_waiting {
+        if !active {
+            p.preroll.push_overwrite(p.frame.view_of())
+            return
+        }
+        // First voiced frame: the utterance opens with the pre-roll.
+        p.utterance_len = p.preroll.drain_into(mut p.utterance)
+        p.cut_count = 0u64
+        p.origin = p.segmenter.position - FRAME_SAMPLES - p.utterance_len
+        p.segmenter.set_piece_start(p.origin)
+    }
+    let room = p.utterance.len() - p.utterance_len
+    let take = std.num.min(room, FRAME_SAMPLES)
+    for i in 0..take {
+        p.utterance[p.utterance_len + i] = p.frame[i]
+    }
+    p.utterance_len += take
+    if active { p.voiced_len = p.utterance_len }
+}
+
+/// Whether the newest frame is speech.
+pub fn VoicePipeline.in_speech(p: VoicePipeline) -> bool { p.vad.in_speech == 1u32 }
+
+/// Whether this utterance has had any speech yet.
+pub fn VoicePipeline.saw_speech(p: VoicePipeline) -> bool { p.vad.saw_speech == 1u32 }
+
+/// Total voiced time in this utterance.
+pub fn VoicePipeline.speech_ms(p: VoicePipeline) -> u64 { p.vad.speech_ms.to_u64() }
+
+/// Silence since the last voiced frame, or 0 while speaking or before any speech.
+pub fn VoicePipeline.trailing_ms(p: VoicePipeline) -> u64 {
+    if p.saw_speech() && !p.in_speech() { p.vad.silence_ms.to_u64() } else { 0u64 }
+}
+
+/// Whether speech was followed by at least `ms` of silence.
+pub fn VoicePipeline.settled(p: VoicePipeline, ms: u64) -> bool {
+    p.vad.tail_settled(ms.to_u32())
+}
+
+/// Whether the utterance buffer is full.
+pub fn VoicePipeline.is_full(p: VoicePipeline) -> bool {
+    p.utterance_len == p.utterance.len()
+}
+
+/// The utterance so far at 16 kHz: pre-roll, speech, and trailing silence.
+pub fn VoicePipeline.utterance(p: VoicePipeline) -> [f32] {
+    p.utterance.view_of()[0u64..p.utterance_len]
+}
+
+/// The utterance cut 100 ms after the last voiced frame, which is what gets transcribed.
+pub fn VoicePipeline.speech_audio(p: VoicePipeline) -> [f32] {
+    let end = std.num.min(p.voiced_len + 1600u64, p.utterance_len)
+    p.utterance.view_of()[0u64..end]
+}
+
+/// `(start, end)` sample ranges of the utterance split at natural pauses of 300 ms or more,
+/// for callers that transcribe long dictation piece by piece.
+pub fn VoicePipeline.pieces(p: VoicePipeline) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from = 0u64
+    for i in 0..p.cut_count {
+        let cut = p.cuts[i]
+        if cut > from && cut < p.utterance_len {
+            out.push((from, cut))
+            from = cut
+        }
+    }
+    if from < p.utterance_len { out.push((from, p.utterance_len)) }
+    out
+}
+
+/// Forget the utterance and wait for new speech. The learned noise floor is kept.
+pub fn VoicePipeline.reset_utterance(mut p: VoicePipeline) {
+    p.vad = audio.LiveVadEndpoint.new(p.threshold, -1.0, VAD_FRAME_MS.to_u32())
+    p.utterance_len = 0u64
+    p.voiced_len = 0u64
+    p.cut_count = 0u64
+    p.preroll.clear()
+}

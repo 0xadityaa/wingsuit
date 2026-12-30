@@ -1,0 +1,794 @@
+/// The Wingsuit v2 interleaved streaming execution loop.
+///
+/// Phase 0: Saved recipe replay (0 model calls, semantic + fuzzy resolution, model fallback).
+/// Phase 1: Instant command grammar (0 model calls, <5ms, gated identically to model actions).
+/// Phase 2: Streaming interleaved loop (observe -> SoM heuristic -> stream -> execute per line -> cancel early -> settle).
+namespace core
+
+priv struct TurnState {
+    task: str,
+    current: Observation,
+    modal_at_start: bool = false,
+    dirty: bool = false,
+    consumed: str = "",
+    ran: u64 = 0u64,
+    cap: u64 = 12u64,
+    results: Vec<str> = [],
+    notes: Vec<str> = [],
+    outcome: Option<RunOutcome> = .None,
+    want_image: bool = false,
+    zoom_image: Option<Vec<u8>> = .None,
+    saw_action: bool = false,
+    plan_start_ms: u64 = 0u64,
+    source: str = "model",
+    failed: bool = false,
+    type_after_change: bool = false,
+    baseline: Map<str, bool> = Map.new(),
+    needs_full_settle: bool = false,
+    last_note: str = "",
+    approvals: u64 = 0u64,
+    journal: Vec<JournalEntry> = [],
+}
+
+priv fn collect_texts(obs: Observation) -> Map<str, bool> {
+    let seen: Map<str, bool> = Map.new()
+    for e in obs.elements {
+        if !e.label.is_empty() {
+            seen.insert(std.text.ascii_lower_str(e.label), true)
+        }
+        if e.value is .Some(v) {
+            if !v.is_empty() {
+                seen.insert(std.text.ascii_lower_str(v), true)
+            }
+        }
+    }
+    seen
+}
+
+priv fn is_editable_role(role: str) -> bool {
+    role == "textfield" || role == "textarea" || role == "combobox" || role == "searchbox"
+}
+
+priv fn wait_for_human(cfg: PilotConfig) needs { InterruptSvc, OverlaySvc, ClockSvc } {
+    let paused = false
+    loop {
+        if !InterruptSvc.human_active(cfg.human_quiet_ms) || InterruptSvc.is_stopped() {
+            break
+        }
+        if !paused {
+            OverlaySvc.emit(.Paused)
+            paused = true
+        }
+        ClockSvc.sleep_ms(100u64)
+    }
+    if paused {
+        OverlaySvc.emit(.Resumed)
+    }
+}
+
+priv fn record_journal(
+    mut s: TurnState,
+    turn: u64,
+    action: Action,
+    verdict: str,
+    approved: Option<bool>,
+    result: str,
+    ok: bool,
+    start_ms: u64,
+    end_ms: u64,
+) needs { AuditSink } {
+    let elem: Option<UIElement> = match action.element_id() {
+        .Some(id) => s.current.find_element(id),
+        .None => if action.is_blind() { s.current.focused() } else { .None },
+    }
+    let (safe_action, is_secret) = redact_action(action, s.current)
+    let elapsed = if end_ms >= start_ms { end_ms - start_ms } else { 0u64 }
+    let role_opt: Option<str> = match elem { .Some(e) => .Some(e.role.clone()), .None => .None }
+    let label_opt: Option<str> = match elem { .Some(e) => .Some(e.label.clone()), .None => .None }
+    let key_opt: Option<str> = match elem { .Some(e) => .Some(e.key.clone()), .None => .None }
+    let entry = JournalEntry {
+        turn,
+        line: safe_action.line(),
+        role: role_opt,
+        label: label_opt,
+        key: key_opt,
+        app: s.current.app.clone(),
+        verdict: verdict.clone(),
+        approved,
+        result: result.clone(),
+        ok,
+        at_ms: start_ms,
+        ms: elapsed,
+        source: s.source.clone(),
+        secret: is_secret,
+    }
+    AuditSink.append(s.task, entry.clone())
+    s.journal.push(entry)
+}
+
+/// Process one DSL line. Returns `true` when the current turn should stop immediately.
+priv fn step_line(
+    cfg: PilotConfig,
+    gate_cfg: GateConfig,
+    raw_line: str,
+    mut s: TurnState,
+    mut trace: Trace,
+    mut asks_answered: u64,
+) -> bool needs { Environment, Decider, InterruptSvc, OverlaySvc, ClockSvc, AuditSink } {
+    let trimmed = raw_line.trim()
+    if trimmed.is_empty() { return false }
+    s.consumed.push(trimmed)
+    s.consumed.push("\n")
+    if trimmed.starts_with("#") {
+        OverlaySvc.emit(.Note(trimmed[1..trimmed.len()].trim()))
+        return false
+    }
+    let .Some(action) = parse_action(trimmed) else { return false }
+    let now = ClockSvc.now_ms()
+    if !s.saw_action {
+        s.saw_action = true
+        trace.record("first-action", s.plan_start_ms, now)
+    }
+
+    // Human-always-wins guard before every single action.
+    if InterruptSvc.is_stopped() {
+        s.outcome = .Some(.Stopped)
+        return true
+    }
+    if InterruptSvc.human_active(cfg.human_quiet_ms) {
+        s.results.push("${action.line()} -> not run: the person took control")
+        s.failed = true
+        return true
+    }
+
+    match action {
+        .Done(summary) => {
+            OverlaySvc.emit(.ActionLine(action.line()))
+            s.outcome = .Some(.Done(summary.clone()))
+            return true
+        },
+        .Ask(question) => {
+            if cfg.unattended && asks_answered < 2u64 {
+                asks_answered += 1u64
+                s.results.push("${action.line()} -> nobody is available to answer. Make the most reasonable choice and finish the task; note what you assumed in `done`.")
+                return true
+            }
+            OverlaySvc.emit(.ActionLine(action.line()))
+            s.outcome = .Some(.Asked(question.clone()))
+            return true
+        },
+        .Say(msg) => {
+            OverlaySvc.emit(.Said(msg.clone()))
+            return false
+        },
+        .Note(memo) => {
+            s.notes.push(memo.clone())
+            s.results.push("${action.line()} -> noted")
+            return false
+        },
+        .Look => {
+            s.want_image = true
+            s.results.push("look -> screenshot attached below")
+            return true
+        },
+        .Zoom(target) => {
+            let z_start = ClockSvc.now_ms()
+            match Environment.zoom(target, s.current) {
+                .Some(bytes) => {
+                    s.zoom_image = .Some(bytes)
+                    s.want_image = true
+                    s.results.push("${action.line()} -> zoomed close-up attached below")
+                },
+                .None => {
+                    s.want_image = true
+                    s.results.push("${action.line()} -> zoom unavailable; full screenshot attached below")
+                },
+            }
+            trace.record("zoom", z_start, ClockSvc.now_ms())
+            return true
+        },
+        .Expect(wanted) => {
+            let options: Vec<str> = []
+            for part in std.text.ascii_lower_str(wanted).split("|") {
+                let p = part.trim()
+                if !p.is_empty() { options.push(p) }
+            }
+            let start = ClockSvc.now_ms()
+            let seen = false
+            for attempt in 0..10u64 {
+                if attempt > 0u64 { ClockSvc.sleep_ms(100u64) }
+                if attempt > 0u64 || s.dirty {
+                    if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                        s.current = fresh
+                        s.dirty = false
+                    }
+                }
+                for elem in s.current.elements {
+                    let check_label = std.text.ascii_lower_str(elem.label)
+                    if !check_label.is_empty() && s.baseline.get_cloned(check_label) is .None {
+                        for opt in options {
+                            if check_label.contains(opt) { seen = true; break }
+                        }
+                    }
+                    if !seen && !is_editable_role(elem.role) {
+                        if elem.value is .Some(val) {
+                            let check_val = std.text.ascii_lower_str(val)
+                            if !check_val.is_empty() && s.baseline.get_cloned(check_val) is .None {
+                                for opt in options {
+                                    if check_val.contains(opt) { seen = true; break }
+                                }
+                            }
+                        }
+                    }
+                    if seen { break }
+                }
+                if seen { break }
+            }
+            let end = ClockSvc.now_ms()
+            trace.record("expect", start, end)
+            record_journal(mut s, trace.turn, action.clone(), "allow", .None, if seen { "seen" } else { "not seen" }, seen, start, end)
+            if seen {
+                s.results.push("${action.line()} -> seen")
+                return false
+            }
+            s.results.push("${action.line()} -> not on screen after 1 s; inspect updated screen before continuing")
+            s.failed = true
+            return true
+        },
+        _ => (),
+    }
+
+    // Re-read tree locally if an earlier action in this batch mutated the screen.
+    if s.dirty && (action.element_id() is .Some(_) || action.is_blind()) {
+        let rc_start = ClockSvc.now_ms()
+        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+            s.current = fresh
+        }
+        trace.record("recheck", rc_start, ClockSvc.now_ms())
+        s.dirty = false
+    }
+
+    // When typing immediately after a screen change, wait briefly for a text field to gain focus.
+    if action is .Type(_) && s.type_after_change {
+        let wf_start = ClockSvc.now_ms()
+        let tries = 0u64
+        loop {
+            let foc_ok = match s.current.focused() {
+                .Some(f) => is_editable_role(f.role),
+                .None => false,
+            }
+            if foc_ok || tries >= 8u64 { break }
+            ClockSvc.sleep_ms(100u64)
+            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                s.current = fresh
+            }
+            tries += 1u64
+        }
+        if tries > 0u64 { trace.record("wait-for", wf_start, ClockSvc.now_ms()) }
+    }
+    s.type_after_change = false
+
+    if action.element_id() is .Some(id) {
+        if s.current.find_element(id) is .None {
+            ClockSvc.sleep_ms(120u64)
+            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                s.current = fresh
+            }
+        }
+        if s.current.find_element(id) is .None {
+            s.results.push("${action.line()} -> not run: element $id is no longer on screen")
+            s.failed = true
+            return true
+        }
+    }
+
+    if action.is_blind() && s.current.has_modal && !s.modal_at_start {
+        s.results.push("${action.line()} -> not run: a dialog appeared")
+        s.failed = true
+        return true
+    }
+
+    // Two-tier safety gate check.
+    let gate_start = ClockSvc.now_ms()
+    let meaning = Environment.meaning(action.clone())
+    let verdict = review_action(gate_cfg, action.clone(), s.current, s.task, meaning)
+    let gate_end = ClockSvc.now_ms()
+    trace.record("gate", gate_start, gate_end)
+
+    let (shown_action, _) = redact_action(action.clone(), s.current)
+    let verdict_text = "allow"
+    let approved: Option<bool> = .None
+    match verdict {
+        .Allow => (),
+        .Block(reason) => {
+            OverlaySvc.emit(.Blocked { line: shown_action.line(), reason: reason.clone() })
+            s.results.push("${shown_action.line()} -> blocked: $reason")
+            record_journal(mut s, trace.turn, action, "block: $reason", .None, "blocked", false, gate_start, gate_end)
+            s.failed = true
+            return true
+        },
+        .Confirm(reason) => {
+            s.approvals += 1u64
+            OverlaySvc.emit(.Confirm { line: shown_action.line(), reason: reason.clone() })
+            verdict_text = "confirm: $reason"
+            let ap_start = ClockSvc.now_ms()
+            let ok_ap = OverlaySvc.confirm(shown_action.clone(), reason.clone())
+            trace.record("approval", ap_start, ClockSvc.now_ms())
+            approved = .Some(ok_ap)
+            if !ok_ap {
+                s.results.push("${shown_action.line()} -> not run: declined by user")
+                record_journal(mut s, trace.turn, action, verdict_text, .Some(false), "declined", false, gate_start, ClockSvc.now_ms())
+                s.failed = true
+                return true
+            }
+        },
+    }
+
+    // Re-check kill switch after gate / approval wait.
+    if InterruptSvc.is_stopped() {
+        s.outcome = .Some(.Stopped)
+        return true
+    }
+
+    OverlaySvc.emit(.ActionLine(shown_action.line()))
+    let act_start = ClockSvc.now_ms()
+    match try Environment.perform(action.clone(), s.current) {
+        .Ok(note) => {
+            let act_end = ClockSvc.now_ms()
+            trace.record("act", act_start, act_end, shown_action.line())
+            s.results.push("${shown_action.line()} -> $note")
+            s.last_note = note.clone()
+            OverlaySvc.emit(.Result(note.clone()))
+            record_journal(mut s, trace.turn, action.clone(), verdict_text, approved, note, true, act_start, act_end)
+            s.ran += 1u64
+        },
+        .Err(err) => {
+            let act_end = ClockSvc.now_ms()
+            trace.record("act", act_start, act_end, shown_action.line())
+            let msg = "failed: ${err.message}"
+            s.results.push("${shown_action.line()} -> $msg")
+            OverlaySvc.emit(.Result(msg.clone()))
+            record_journal(mut s, trace.turn, action.clone(), verdict_text, approved, msg, false, act_start, act_end)
+            s.failed = true
+            return true
+        },
+    }
+
+    if action is .Wait(_) { return s.ran >= s.cap }
+    if action is .Menu(_) | .Key(_) | .Click { .. } | .Select { .. } {
+        s.type_after_change = action is .Menu(_) | .Key(_)
+        s.dirty = true
+    }
+
+    let settle_start = ClockSvc.now_ms()
+    match cfg.fixed_sleep_ms {
+        .Some(ms) => {
+            ClockSvc.sleep_ms(ms)
+            s.dirty = true
+        },
+        .None => {
+            if s.last_note == "typed" {
+                // Field readback already confirmed the text landed.
+                s.needs_full_settle = false
+            } else {
+                let res = Environment.settle(cfg.settle_timeout_ms, true)
+                if res.changed {
+                    s.dirty = true
+                    s.type_after_change = true
+                }
+                s.needs_full_settle = true
+            }
+        },
+    }
+    trace.record("settle", settle_start, ClockSvc.now_ms())
+    s.ran >= s.cap
+}
+
+/// Run a task from start to finish across all 3 execution tiers (Recipe -> Instant -> Streaming LLM).
+pub fn run_pilot(
+    task: str,
+    cfg: PilotConfig,
+    recipe: Option<Recipe>,
+    mut repeat: RepeatState,
+) -> RunResult needs { Environment, Planner, Decider, InterruptSvc, OverlaySvc, ClockSvc, AuditSink } {
+    let origin = ClockSvc.now_ms()
+    let trace = Trace.new(origin)
+    let gate_cfg = GateConfig {
+        confirmations: cfg.confirmations,
+        platform: cfg.platform,
+    }
+    let actions_total = 0u64
+    let approvals_total = 0u64
+    let turns_total = 0u64
+    let source = "model"
+    let all_journal: Vec<JournalEntry> = []
+    let asks_answered = 0u64
+    let preface = ""
+
+    // Phase 0: Recipe replay (0 model calls, fallback to model if screen diverged)
+    if recipe is .Some(rec) {
+        if !rec.steps.is_empty() {
+            source = "recipe"
+            trace.turn = 0u64
+            OverlaySvc.emit(.RecipeMatched(rec.steps.len()))
+            let .Ok(obs0) = try Environment.observe(.Never, false) else {
+                return RunResult {
+                    outcome: .Failed("could not read the screen"),
+                    turns: 0u64, actions: 0u64, approvals: 0u64,
+                    wall_ms: ClockSvc.now_ms() - origin,
+                    source, trace, journal: all_journal,
+                }
+            }
+            let rstate = TurnState {
+                task: task.clone(),
+                current: obs0.clone(),
+                modal_at_start: obs0.has_modal,
+                baseline: collect_texts(obs0),
+                plan_start_ms: ClockSvc.now_ms(),
+                source: "recipe",
+                cap: rec.steps.len() + 2u64,
+            }
+            let completed = 0u64
+            let broke: Option<str> = .None
+            for rec_step in rec.steps {
+                wait_for_human(cfg)
+                if InterruptSvc.is_stopped() {
+                    return RunResult {
+                        outcome: .Stopped, turns: 0u64, actions: rstate.ran,
+                        approvals: rstate.approvals, wall_ms: ClockSvc.now_ms() - origin,
+                        source, trace, journal: rstate.journal,
+                    }
+                }
+                let .Some(act0) = parse_action(rec_step.line) else { continue }
+                let act = act0
+                if act.element_id() is .Some(_) {
+                    if rstate.dirty {
+                        let rc = ClockSvc.now_ms()
+                        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                            rstate.current = fresh
+                        }
+                        trace.record("recheck", rc, ClockSvc.now_ms())
+                        rstate.dirty = false
+                    }
+                    let waited = 0u64
+                    loop {
+                        if rec_step.resolve(rstate.current) is .Some(_) || waited >= 10u64 { break }
+                        ClockSvc.sleep_ms(120u64)
+                        if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                            rstate.current = fresh
+                        }
+                        waited += 1u64
+                    }
+                    match rec_step.resolve(rstate.current) {
+                        .Some(found) => act = act.retargeted(found.id),
+                        .None => {
+                            let lbl = rec_step.label ?? rec_step.line
+                            broke = .Some("\"$lbl\" not on screen")
+                            break
+                        },
+                    }
+                } else if act.is_blind() {
+                    if rec_step.key is .Some(wanted_key) {
+                        let waited = 0u64
+                        loop {
+                            let ok_foc = match rstate.current.focused() {
+                                .Some(f) => f.key == wanted_key,
+                                .None => false,
+                            }
+                            if ok_foc || waited >= 10u64 { break }
+                            ClockSvc.sleep_ms(120u64)
+                            if (try Environment.observe(.Never, false)) is .Ok(fresh) {
+                                rstate.current = fresh
+                            }
+                            waited += 1u64
+                        }
+                        let still_ok = match rstate.current.focused() {
+                            .Some(f) => f.key == wanted_key,
+                            .None => false,
+                        }
+                        if !still_ok {
+                            broke = .Some("expected field lost focus")
+                            break
+                        }
+                    }
+                }
+                rstate.modal_at_start = rstate.current.has_modal
+                rstate.failed = false
+                let _ = step_line(cfg, gate_cfg, act.line(), mut rstate, mut trace, mut asks_answered)
+                if rstate.outcome is .Some(out) {
+                    return RunResult {
+                        outcome: out.clone(), turns: 0u64, actions: rstate.ran,
+                        approvals: rstate.approvals, wall_ms: ClockSvc.now_ms() - origin,
+                        source, trace, journal: rstate.journal,
+                    }
+                }
+                if rstate.failed {
+                    broke = .Some("a saved step failed")
+                    break
+                }
+                completed += 1u64
+            }
+            actions_total += rstate.ran
+            approvals_total += rstate.approvals
+            for je in rstate.journal { all_journal.push(je.clone()) }
+            match broke {
+                .None => {
+                    return RunResult {
+                        outcome: .Done("Replayed $completed saved steps"),
+                        turns: 0u64, actions: actions_total, approvals: approvals_total,
+                        wall_ms: ClockSvc.now_ms() - origin,
+                        source: "recipe", trace, journal: all_journal,
+                    }
+                },
+                .Some(reason) => {
+                    if !cfg.recipe_fallback {
+                        return RunResult {
+                            outcome: .Failed("recipe stopped fitting: $reason"),
+                            turns: 0u64, actions: actions_total, approvals: approvals_total,
+                            wall_ms: ClockSvc.now_ms() - origin,
+                            source: "recipe", trace, journal: all_journal,
+                        }
+                    }
+                    source = "recipe+model"
+                    OverlaySvc.emit(.Note("recipe diverged ($reason); handing over to model"))
+                    if completed > 0u64 {
+                        preface = "\n\nSome earlier steps were already executed. Check the screen and finish only what remains."
+                    }
+                },
+            }
+        }
+    }
+
+    // Phase 1: Instant command grammar (0 model calls, <5ms, gated identically)
+    if cfg.use_instant {
+        let obs_probe_opt: Option<Observation> = try Environment.observe(.Never, false)
+        let obs_probe = obs_probe_opt ?? Observation {}
+        if match_instant(task, obs_probe.clone(), cfg.platform, mut repeat, ClockSvc.now_ms()) is .Some(instant_acts) {
+            OverlaySvc.emit(.InstantMatched(task.clone()))
+            let istate = TurnState {
+                task: task.clone(),
+                current: obs_probe.clone(),
+                modal_at_start: obs_probe.has_modal,
+                baseline: collect_texts(obs_probe),
+                plan_start_ms: ClockSvc.now_ms(),
+                source: "instant",
+                cap: instant_acts.len() + 1u64,
+            }
+            let failed = false
+            for act in instant_acts {
+                let _ = step_line(cfg, gate_cfg, act.line(), mut istate, mut trace, mut asks_answered)
+                if istate.outcome is .Some(out) {
+                    for je in istate.journal { all_journal.push(je.clone()) }
+                    return RunResult {
+                        outcome: out.clone(), turns: 0u64, actions: actions_total + istate.ran,
+                        approvals: approvals_total + istate.approvals,
+                        wall_ms: ClockSvc.now_ms() - origin,
+                        source: "instant", trace, journal: all_journal,
+                    }
+                }
+                if istate.failed { failed = true; break }
+            }
+            if !failed {
+                for je in istate.journal { all_journal.push(je.clone()) }
+                return RunResult {
+                    outcome: .Done("Completed instant command"),
+                    turns: 0u64, actions: actions_total + istate.ran,
+                    approvals: approvals_total + istate.approvals,
+                    wall_ms: ClockSvc.now_ms() - origin,
+                    source: "instant", trace, journal: all_journal,
+                }
+            }
+            // Instant guess did not apply; fall through to the model.
+        }
+    }
+
+    // Phase 2: Streaming interleaved model loop
+    let sys_prompt = cfg.system_prompt_override ?? system_prompt()
+    let messages: Vec<ChatMessage> = []
+    let previous: Option<Observation> = .None
+    let results: Vec<str> = []
+    let notes: Vec<str> = []
+    let want_image = false
+    let pending_zoom: Option<Vec<u8>> = .None
+    let empty_turns = 0u64
+    let last_fp = 0u64
+    let stall_count = 0u64
+    let extra_hint: Option<str> = .None
+    let max_turns = if cfg.max_turns < 1u64 { 1u64 } else { cfg.max_turns }
+
+    for turn in 1..=max_turns {
+        turns_total = turn
+        trace.turn = turn
+        OverlaySvc.emit(.Turn(turn))
+        if InterruptSvc.is_stopped() {
+            return RunResult {
+                outcome: .Stopped, turns: turns_total, actions: actions_total,
+                approvals: approvals_total, wall_ms: ClockSvc.now_ms() - origin,
+                source, trace, journal: all_journal,
+            }
+        }
+        wait_for_human(cfg)
+        if InterruptSvc.is_stopped() {
+            return RunResult {
+                outcome: .Stopped, turns: turns_total, actions: actions_total,
+                approvals: approvals_total, wall_ms: ClockSvc.now_ms() - origin,
+                source, trace, journal: all_journal,
+            }
+        }
+
+        // 1. Observe (auto-escalate to SoM screenshot when sparse/canvas/visual/stall!)
+        let obs_start = ClockSvc.now_ms()
+        let base_policy = if want_image || !cfg.show_tree { ImagePolicy.Always } else { cfg.image_policy }
+        let .Ok(obs) = try Environment.observe(base_policy, cfg.use_som) else {
+            return RunResult {
+                outcome: .Failed("could not read the screen"),
+                turns: turns_total, actions: actions_total, approvals: approvals_total,
+                wall_ms: ClockSvc.now_ms() - origin,
+                source, trace, journal: all_journal,
+            }
+        }
+        if obs.image_jpeg is .None && cfg.use_visual_heuristics && cfg.image_policy != .Never {
+            if needs_visual_grounding(task, obs, cfg.sparse_threshold) {
+                if (try Environment.observe(.Always, cfg.use_som)) is .Ok(obs_img) {
+                    obs = obs_img
+                }
+            }
+        }
+        let obs_end = ClockSvc.now_ms()
+        let attached_img: Option<Vec<u8>> = match pending_zoom {
+            .Some(z) => .Some(z),
+            .None => obs.image_jpeg.clone(),
+        }
+        pending_zoom = .None
+        want_image = false
+        let has_img = attached_img is .Some(_)
+        trace.record("observe", obs_start, obs_end, if has_img { "tree+image" } else { "tree" })
+        OverlaySvc.emit(.Observed { elements: obs.elements.len(), image: has_img, ms: obs_end - obs_start })
+
+        // Stall / loop detector
+        let fp = obs.fingerprint()
+        if turn > 1u64 && fp == last_fp {
+            stall_count += 1u64
+            if stall_count >= cfg.stall_limit {
+                OverlaySvc.emit(.StallDetected(stall_count))
+                extra_hint = .Some("Hint: the screen did not change for $stall_count turns. Try a different approach (scroll, `zoom`, click `@x,y` from the screenshot, or verify whether the task is already done).")
+                if attached_img is .None && cfg.image_policy != .Never {
+                    if (try Environment.observe(.Always, cfg.use_som)) is .Ok(obs_img) {
+                        obs = obs_img
+                        attached_img = obs.image_jpeg.clone()
+                    }
+                }
+            }
+        } else {
+            stall_count = 0u64
+            extra_hint = .None
+        }
+        last_fp = fp
+
+        let user_text = match previous {
+            .Some(prev) => next_turn_prompt(
+                results.view_of(), prev, obs, cfg.use_diffs, cfg.show_tree, notes.view_of(), extra_hint,
+            ),
+            .None => first_turn_prompt(
+                task, obs, cfg.show_tree, cfg.use_expect, cfg.unattended, preface,
+            ),
+        }
+        // Only the newest screenshot stays in context to slash token cost.
+        if attached_img is .Some(_) {
+            for m in mut messages { m.image_jpeg = .None }
+        }
+        messages.push(ChatMessage { role: .User, text: user_text, image_jpeg: attached_img })
+        if turn > cfg.compact_after_turn {
+            compact_messages(mut messages, cfg.keep_recent_turns * 2u64)
+        }
+        previous = .Some(obs.clone())
+
+        // 2. Plan & act, interleaved as lines arrive from the model stream.
+        let state = TurnState {
+            task: task.clone(),
+            current: obs.clone(),
+            modal_at_start: obs.has_modal,
+            cap: cfg.max_actions_per_turn,
+            baseline: collect_texts(obs),
+            plan_start_ms: ClockSvc.now_ms(),
+            notes: notes.clone(),
+            source: "model",
+        }
+        let splitter = LineSplitter.new()
+        let held: Vec<str> = []
+        let stop_turn = false
+        let model_start = ClockSvc.now_ms()
+        let stream_res = try Planner.stream(sys_prompt, messages.view_of()) { chunk =>
+            if stop_turn { return false }
+            match chunk {
+                .Usage(u) => {
+                    trace.add_usage(u)
+                    true
+                },
+                .Text(piece) => {
+                    let lines = splitter.feed(piece)
+                    for ln in lines {
+                        if !cfg.stream_execution {
+                            held.push(ln.clone())
+                        } else if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut asks_answered) {
+                            stop_turn = true
+                            return false
+                        }
+                    }
+                    true
+                },
+            }
+        }
+        if stream_res is .Err(err) {
+            for je in state.journal { all_journal.push(je.clone()) }
+            return RunResult {
+                outcome: .Failed("model error: ${err.message}"),
+                turns: turns_total, actions: actions_total + state.ran,
+                approvals: approvals_total + state.approvals,
+                wall_ms: ClockSvc.now_ms() - origin,
+                source, trace, journal: all_journal,
+            }
+        }
+        if !stop_turn {
+            if splitter.flush() is .Some(rest) {
+                if !cfg.stream_execution {
+                    held.push(rest)
+                } else {
+                    let _ = step_line(cfg, gate_cfg, rest, mut state, mut trace, mut asks_answered)
+                }
+            }
+        }
+        for ln in held {
+            if step_line(cfg, gate_cfg, ln, mut state, mut trace, mut asks_answered) { break }
+        }
+        trace.record("model", model_start, ClockSvc.now_ms())
+
+        actions_total += state.ran
+        approvals_total += state.approvals
+        notes = state.notes.clone()
+        for je in state.journal { all_journal.push(je.clone()) }
+        messages.push(ChatMessage {
+            role: .Assistant,
+            text: if state.consumed.is_empty() { "# (nothing)" } else { state.consumed.clone() },
+        })
+
+        if state.outcome is .Some(out) {
+            return RunResult {
+                outcome: out.clone(), turns: turns_total, actions: actions_total,
+                approvals: approvals_total, wall_ms: ClockSvc.now_ms() - origin,
+                source, trace, journal: all_journal,
+            }
+        }
+
+        if state.needs_full_settle && cfg.fixed_sleep_ms is .None {
+            let st_start = ClockSvc.now_ms()
+            let _ = Environment.settle(cfg.settle_timeout_ms, false)
+            trace.record("settle", st_start, ClockSvc.now_ms())
+        }
+
+        results = state.results.clone()
+        want_image = state.want_image
+        pending_zoom = state.zoom_image.clone()
+        if state.ran == 0u64 && results.is_empty() {
+            empty_turns += 1u64
+            if empty_turns >= 2u64 {
+                return RunResult {
+                    outcome: .Failed("model produced no usable actions twice in a row"),
+                    turns: turns_total, actions: actions_total, approvals: approvals_total,
+                    wall_ms: ClockSvc.now_ms() - origin,
+                    source, trace, journal: all_journal,
+                }
+            }
+            results = ["No action lines found. Reply with action lines only."]
+        } else {
+            empty_turns = 0u64
+        }
+    }
+
+    RunResult {
+        outcome: .Failed("ran out of turns ($max_turns)"),
+        turns: turns_total, actions: actions_total, approvals: approvals_total,
+        wall_ms: ClockSvc.now_ms() - origin,
+        source, trace, journal: all_journal,
+    }
+}

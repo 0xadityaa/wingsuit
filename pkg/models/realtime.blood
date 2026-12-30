@@ -1,0 +1,138 @@
+namespace models
+/// Full-duplex WebSocket message builders for Gemini Live and OpenAI Realtime APIs.
+pub fn build_openai_realtime_audio_append(pcm16_le_bytes: [u8]) -> str {
+    let b64 = std.enc.base64_str(pcm16_le_bytes, .Standard)
+    "{\"type\":\"input_audio_buffer.append\",\"audio\":\"$b64\"}"
+}
+
+pub fn build_gemini_live_media_chunk(mime_type: str, raw_bytes: [u8]) -> str {
+    let b64 = std.enc.base64_str(raw_bytes, .Standard)
+    let mime = std.json.encode(mime_type)
+    "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":$mime,\"data\":\"$b64\"}]}}"
+}
+
+@derive(Copy)
+pub enum RealtimeProvider { Gemini, OpenAI }
+
+@derive(std.Eq, std.Show)
+pub enum RealtimeEvent {
+    Ready,
+    Text(str),
+    Audio(Vec<u8>),
+    Interrupted,
+    TurnComplete,
+    Closed,
+}
+
+/// Gemini model names may include the models/ prefix. OpenAI selects the model in the dial URL.
+pub fn realtime_setup(provider: RealtimeProvider, model: str, instructions: str) -> str {
+    let prompt = std.json.encode(instructions)
+    if provider is .OpenAI {
+        return "{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"instructions\":$prompt,\"output_modalities\":[\"audio\"]}}"
+    }
+    let name = if model.starts_with("models/") { std.json.encode(model) } else { std.json.encode("models/$model") }
+    "{\"setup\":{\"model\":$name,\"generationConfig\":{\"responseModalities\":[\"AUDIO\"]},\"systemInstruction\":{\"parts\":[{\"text\":$prompt}]}}}"
+}
+
+/// PCM16 little-endian mono, 16 kHz Gemini or 24 kHz OpenAI.
+pub fn realtime_audio(provider: RealtimeProvider, pcm: [u8]) -> str {
+    if provider is .OpenAI { return build_openai_realtime_audio_append(pcm) }
+    let data = std.enc.base64_str(pcm, .Standard)
+    "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$data\"}}}"
+}
+
+pub fn realtime_screen(provider: RealtimeProvider, jpeg: [u8]) -> str {
+    let data = std.enc.base64_str(jpeg, .Standard)
+    if provider is .Gemini {
+        return "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$data\"}}}"
+    }
+    "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,$data\"}]}}"
+}
+
+priv fn decode_audio(data: str) -> RealtimeEvent fails { core.WingsuitError } {
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(data).view_of(), .Standard)
+    let .Some(pcm) = bytes else { fail core.WingsuitError.new("invalid audio base64") }
+    .Audio(move pcm)
+}
+
+/// Preserve every Gemini part and the turn boundary in wire order.
+pub fn parse_realtime_message(payload: str) -> Vec<RealtimeEvent> fails { core.WingsuitError } {
+    let opt: Option<std.json.Value> = try std.json.Value.parse(payload)
+    let .Some(root) = opt else { fail core.WingsuitError.new("invalid realtime JSON") }
+    let out: Vec<RealtimeEvent> = []
+    if json_get_obj(root, "error") is .Some(err) {
+        fail core.WingsuitError.new(json_get_str(err, "message") ?? "realtime error")
+    }
+    let kind = json_get_str(root, "type") ?? ""
+    if kind == "session.updated" || json_get_obj(root, "setupComplete") is .Some(_) { out.push(.Ready) }
+    if kind == "response.output_audio.delta" || kind == "response.audio.delta" {
+        if json_get_str(root, "delta") is .Some(data) { out.push(decode_audio(data)?) }
+    }
+    if kind == "response.output_text.delta" || kind == "response.output_audio_transcript.delta" || kind == "response.text.delta" {
+        if json_get_str(root, "delta") is .Some(t) { out.push(.Text(t)) }
+    }
+    if kind == "response.done" {
+        if json_get_obj(root, "response") is .Some(response) {
+            let status = json_get_str(response, "status") ?? ""
+            if status == "failed" { fail core.WingsuitError.new("realtime response failed") }
+            if status == "cancelled" { out.push(.Interrupted); return out }
+        }
+        out.push(.TurnComplete)
+    }
+    if json_get_obj(root, "serverContent") is .Some(content) {
+        if json_get_bool(content, "interrupted") == .Some(true) { out.push(.Interrupted) }
+        if json_get_obj(content, "modelTurn") is .Some(turn) {
+            if json_get_arr(turn, "parts") is .Some(parts) {
+                for part in parts {
+                    if json_get_str(part, "text") is .Some(t) { out.push(.Text(t)) }
+                    if json_get_obj(part, "inlineData") is .Some(media) {
+                        if json_get_str(media, "data") is .Some(data) { out.push(decode_audio(data)?) }
+                    }
+                }
+            }
+        }
+        if json_get_bool(content, "turnComplete") == .Some(true) { out.push(.TurnComplete) }
+    }
+    out
+}
+
+/// Connect and send setup. Wait for Ready before sending media via conn.send_text.
+/// Use an absolute Clock deadline for reads/writes and consume the connection with close or abort.
+pub fn realtime_connect(provider: RealtimeProvider, model: str, api_key: str, instructions: str) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { http.WsConnError } {
+    let headers: Vec<(str, str)> = []
+    let url = if provider is .Gemini {
+        headers.push(("x-goog-api-key", api_key.clone()))
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    } else {
+        headers.push(("Authorization", "Bearer $api_key"))
+        "wss://api.openai.com/v1/realtime?model=$model"
+    }
+    let conn = http.WsConn.connect(url, headers.view_of(), .None, http.WsDialConfig {})?
+    let setup = realtime_setup(provider, model, instructions)
+    if (try conn.send_text(setup, http.read_deadline(std.sys.Clock.now(), 10_000u64))) is .Err(e) {
+        conn.abort()
+        fail e
+    }
+    move conn
+}
+
+/// Read one event at a time so callers can interleave microphone and screen writes.
+/// Empty batches are control frames or unhandled metadata.
+pub fn realtime_receive(mut conn: http.WsConn, deadline: u64) -> Vec<RealtimeEvent>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.WsConnError, core.WingsuitError } {
+    let event = conn.next_event(deadline)?
+    match event {
+        .Some(.Message(.Text(text))) => parse_realtime_message(text)?,
+        .Some(.Message(.Binary(data))) => {
+            let opt: Option<str> = try std.text.from_utf8_slice(data.view_of())
+            let .Some(text) = opt else { fail core.WingsuitError.new("invalid realtime UTF-8") }
+            parse_realtime_message(text)?
+        },
+        .None => [.Closed],
+        .Some(.Closed(_)) => [.Closed],
+        _ => [],
+    }
+}

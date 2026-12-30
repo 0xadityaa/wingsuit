@@ -1,0 +1,184 @@
+/// Stable element ID registry, compact accessibility tree rendering, semantic diffs, and visual-grounding heuristic.
+namespace core
+
+/// Assigns short, stable numeric IDs so batches and diffs stay valid across re-reads.
+pub struct IdRegistry {
+    priv ids: Map<str, u64> = Map.new(),
+    priv next_id: u64 = 1u64,
+}
+
+pub fn IdRegistry.new() -> IdRegistry { IdRegistry {} }
+
+pub fn IdRegistry.id_for(mut r: IdRegistry, key: str) -> u64 {
+    if r.ids.get_cloned(key) is .Some(existing) {
+        return existing
+    }
+    let assigned = r.next_id
+    r.next_id += 1u64
+    r.ids.insert(key.clone(), assigned)
+    assigned
+}
+
+/// Assign stable IDs to a freshly read tree. Duplicate keys get `#2`, `#3` suffixes.
+pub fn IdRegistry.assign(mut r: IdRegistry, move elements: Vec<UIElement>) -> Vec<UIElement> {
+    let seen: Map<str, u64> = Map.new()
+    let out: Vec<UIElement> = []
+    for elem in move elements {
+        let e = elem
+        let count = seen.get_cloned(e.key) ?? 0u64
+        seen.insert(e.key.clone(), count + 1u64)
+        if count > 0u64 {
+            e.key.push("#${count + 1u64}")
+        }
+        e.id = r.id_for(e.key.clone())
+        out.push(e)
+    }
+    out
+}
+
+/// Clip a string to at most `max_chars` UTF-8-safe bytes (replacing newlines with spaces).
+pub fn clip_text(s: str, max_bytes: u64) -> str {
+    let flat = s.replace("\n", " ").replace("\r", " ")
+    if flat.len() <= max_bytes { return flat }
+    let cut = flat.floor_char_boundary(max_bytes)
+    let out = flat[0..cut].clone()
+    out.push("…")
+    out
+}
+
+/// Render one UI element in compact semantic format.
+pub fn format_element_line(e: UIElement) -> str {
+    let indent_n = if e.depth > 6u64 { 6u64 } else { e.depth }
+    let s = ""
+    for _ in 0..indent_n { s.push(" ") }
+    s.push("[${e.id}] ${e.role}")
+    if !e.label.is_empty() {
+        s.push(" \"${clip_text(e.label, 80u64)}\"")
+    }
+    if e.value is .Some(val) {
+        if !val.is_empty() && val != e.label {
+            let shown = if e.secure { "•••" } else { clip_text(val, 80u64) }
+            s.push(" = \"$shown\"")
+        }
+    } else if e.placeholder is .Some(ph) {
+        if !ph.is_empty() && e.label.is_empty() {
+            s.push(" (placeholder: \"${clip_text(ph, 40u64)}\")")
+        }
+    }
+    if e.focused { s.push(" *focused") }
+    if e.checked is .Some(c) {
+        s.push(if c { " *checked" } else { " *unchecked" })
+    }
+    if e.selected is .Some(sel) {
+        if sel { s.push(" *selected") }
+    }
+    if e.expanded is .Some(exp) {
+        s.push(if exp { " *expanded" } else { " *collapsed" })
+    }
+    if !e.enabled { s.push(" (disabled)") }
+    s
+}
+
+/// Header line summarizing app, window, URL, modal, and viewport scroll position.
+pub fn format_obs_header(o: Observation) -> str {
+    let h = "app: ${o.app} | window: ${clip_text(o.window, 70u64)}"
+    if o.url is .Some(u) {
+        if !u.is_empty() { h.push(" | url: ${clip_text(u, 80u64)}") }
+    }
+    if o.has_modal { h.push(" | dialog open") }
+    if o.viewport is .Some(vp) {
+        if vp.scroll_pct() is .Some(pct) {
+            h.push(" | scroll: ${pct}%")
+            if vp.has_more_below() { h.push(" (more below)") }
+        }
+    }
+    h
+}
+
+/// Full textual rendering of an observation.
+pub fn format_obs_full(o: Observation) -> str {
+    let header = format_obs_header(o)
+    if o.raw is .Some(raw) {
+        header.push("\n")
+        header.push(raw)
+        return header
+    }
+    let out = header
+    for e in o.elements {
+        out.push("\n")
+        out.push(format_element_line(e))
+    }
+    out
+}
+
+/// Semantic diff from `old` to `new`, or `.None` when a full tree is shorter or app changed.
+pub fn format_obs_diff(old: Observation, cur: Observation) -> Option<str> {
+    if old.app != cur.app || cur.raw is .Some(_) { return .None }
+    let before: Map<u64, str> = Map.new()
+    for e in old.elements {
+        before.insert(e.id, format_element_line(e))
+    }
+    let after: Map<u64, str> = Map.new()
+    for e in cur.elements {
+        after.insert(e.id, format_element_line(e))
+    }
+    let changes: Vec<str> = []
+    for e in old.elements {
+        if after.get_cloned(e.id) is .None {
+            changes.push("- [${e.id}]")
+        }
+    }
+    for e in cur.elements {
+        let now_line = after.get_cloned(e.id) ?? ""
+        match before.get_cloned(e.id) {
+            .None => changes.push("+ ${now_line.trim()}"),
+            .Some(prev_line) => {
+                if prev_line != now_line {
+                    changes.push("~ ${now_line.trim()}")
+                }
+            },
+        }
+    }
+    let header = format_obs_header(cur)
+    if changes.is_empty() {
+        header.push("\n(no change)")
+        return .Some(header)
+    }
+    let limit = if cur.elements.len() > 4u64 { cur.elements.len() } else { 4u64 }
+    if changes.len() * 2u64 >= limit {
+        return .None
+    }
+    let out = header
+    for c in changes {
+        out.push("\n")
+        out.push(c)
+    }
+    .Some(out)
+}
+
+/// Fast rough token estimator (~4 bytes per token).
+pub fn estimate_tokens(text: str) -> u64 {
+    let n = text.len() / 4u64
+    if n < 1u64 { 1u64 } else { n }
+}
+
+/// Determines whether attaching a screenshot + Set-of-Marks will meaningfully improve grounding.
+/// Triggers on sparse AX trees, canvas/SVG presence, or visual/spatial task keywords.
+pub fn needs_visual_grounding(task: str, obs: Observation, sparse_threshold: u64) -> bool {
+    if obs.has_canvas { return true }
+    if obs.interactive_count() < sparse_threshold { return true }
+    let t = std.text.ascii_lower_str(task)
+    let visual_words = [
+        "canvas", "svg", "color", "colour", "shade", "shape", "angle", "circle",
+        "square", "rectangle", "triangle", "pentagon", "hexagon", "polygon",
+        "draw", "sketch", "slider", "swatch", "grid", "chart", "graph",
+        "image", "photo", "icon", "red", "green", "blue", "yellow", "pink",
+        "purple", "orange", "grey", "gray", "black", "white", "hue",
+        "bright", "darkest", "lightest", "bisect", "midpoint", "tic-tac-toe",
+        "hot-cold", "warmer", "colder", "colorwheel", "drag ", "coordinate",
+    ]
+    for w in visual_words {
+        if t.contains(w) { return true }
+    }
+    false
+}

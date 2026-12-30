@@ -1,0 +1,108 @@
+/// Anthropic Messages API streaming planner with prompt caching, thinking disabled, and low effort.
+namespace models
+
+/// Build JSON body for Anthropic Messages API (`v1/messages`).
+pub fn build_anthropic_body(
+    model: str,
+    system: str,
+    messages: [core.ChatMessage],
+    max_tokens: u64,
+) -> str {
+    let out = "{\"model\":"
+    out.push(std.json.encode(model))
+    out.push(",\"max_tokens\":$max_tokens,\"stream\":true")
+    out.push(",\"thinking\":{\"type\":\"disabled\"}")
+    out.push(",\"output_config\":{\"effort\":\"low\"}")
+    out.push(",\"system\":[{\"type\":\"text\",\"text\":")
+    out.push(std.json.encode(system))
+    out.push(",\"cache_control\":{\"type\":\"ephemeral\"}}]")
+    out.push(",\"messages\":[")
+    for i in 0..messages.len() {
+        if i > 0u64 { out.push(",") }
+        let m = messages[i]
+        let is_last = i + 1u64 == messages.len()
+        let role = if m.role == .User { "user" } else { "assistant" }
+        out.push("{\"role\":\"$role\",\"content\":[")
+        let wrote_block = false
+        if m.image_jpeg is .Some(img) {
+            let b64 = std.enc.base64_str(img.view_of(), .Standard)
+            out.push("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"$b64\"}}")
+            wrote_block = true
+        }
+        if wrote_block { out.push(",") }
+        out.push("{\"type\":\"text\",\"text\":")
+        out.push(std.json.encode(m.text))
+        if is_last {
+            out.push(",\"cache_control\":{\"type\":\"ephemeral\"}")
+        }
+        out.push("}]}")
+    }
+    out.push("]}")
+    out
+}
+
+/// Parse one Anthropic SSE JSON event into `core.PlanChunk` (returns `.None` for irrelevant events).
+pub fn parse_anthropic_event(payload: str) -> Option<core.PlanChunk> fails { core.WingsuitError } {
+    let val_opt: Option<std.json.Value> = try std.json.decode<std.json.Value>(payload)
+    let .Some(root) = val_opt else { return .None }
+    let etype = json_get_str(root, "type") ?? ""
+    match etype {
+        "content_block_delta" => {
+            if json_get_obj(root, "delta") is .Some(delta) {
+                if (json_get_str(delta, "type") ?? "") == "text_delta" {
+                    if json_get_str(delta, "text") is .Some(t) {
+                        if !t.is_empty() { return .Some(.Text(t)) }
+                    }
+                }
+            }
+            .None
+        },
+        "message_start" => {
+            if json_get_obj(root, "message") is .Some(msg) {
+                if json_get_obj(msg, "usage") is .Some(u) {
+                    let cached = json_get_u64(u, "cache_read_input_tokens") ?? 0u64
+                    let written = json_get_u64(u, "cache_creation_input_tokens") ?? 0u64
+                    let fresh = (json_get_u64(u, "input_tokens") ?? 0u64) + written
+                    return .Some(.Usage(core.Usage { input: fresh + cached, cached_input: cached, cache_write: written }))
+                }
+            }
+            .None
+        },
+        "message_delta" => {
+            if json_get_obj(root, "delta") is .Some(delta) {
+                if (json_get_str(delta, "stop_reason") ?? "") == "refusal" {
+                    fail core.WingsuitError.new("the model declined this request")
+                }
+            }
+            if json_get_obj(root, "usage") is .Some(u) {
+                if json_get_u64(u, "output_tokens") is .Some(out_tok) {
+                    return .Some(.Usage(core.Usage { output: out_tok }))
+                }
+            }
+            .None
+        },
+        "error" => fail core.WingsuitError.new("Anthropic stream error: $payload"),
+        _ => .None,
+    }
+}
+
+/// Blood layer implementing `core.Planner` for Anthropic Claude models.
+pub layer AnthropicPlanner(model: str, api_key: str, base_url: str, max_tokens: u64): core.Planner needs { http.Client } {
+    fn name() -> str { "anthropic/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        let url = base_url.clone()
+        url.push("/v1/messages")
+        let body = build_anthropic_body(model, system, messages, max_tokens)
+        let headers: Vec<(str, str)> = [("x-api-key", api_key.clone()), ("anthropic-version", "2026-10-21")]
+        let stream_err: Option<core.WingsuitError> = .None
+        stream_sse_post(url, headers.view_of(), body) { payload =>
+            match try parse_anthropic_event(payload) {
+                .Err(e) => { stream_err = .Some(e); false },
+                .Ok(.Some(chunk)) => on_chunk(chunk),
+                .Ok(.None) => true,
+            }
+        }?
+        if stream_err is .Some(e) { fail e }
+    }
+}

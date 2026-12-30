@@ -1,0 +1,323 @@
+/// Speculative early transcription: use the pause that ends a command to do the work that
+/// would otherwise follow it.
+///
+///   last voiced frame
+///     +180 ms  transcription starts on a worker; the screen is read and the planner warmed
+///     +240 ms  turn ends here if the transcript is already an instant command
+///     +520 ms  turn ends here otherwise
+///
+/// If the person starts speaking again first, everything speculative is thrown away.
+namespace voice
+
+/// One block of microphone audio.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct AudioBlock {
+    /// Samples written; 0 means the stream ended (for example, push-to-talk was released).
+    pub samples: u64,
+    /// `core.ClockSvc` time at which the last of these samples was captured.
+    pub end_ms: u64,
+}
+
+/// The microphone. `read` blocks until audio is available and fills `out` with mono samples at
+/// `VoiceConfig.capture_rate`. It must keep recording between calls.
+pub service AudioSource {
+    fn read(mut out: [f32]) -> AudioBlock fails { core.WingsuitError }
+}
+
+/// When each step of a turn happened, in `core.ClockSvc` milliseconds.
+@derive(std.Eq, std.Show)
+pub struct VoiceTiming {
+    /// Capture time of the last voiced frame.
+    pub last_voiced_ms: u64 = 0u64,
+    /// When the transcription that was used began.
+    pub asr_start_ms: u64 = 0u64,
+    /// When the transcript was collected. A faster early transcript waits here for
+    /// `instant_endpoint_ms`.
+    pub transcript_ready_ms: u64 = 0u64,
+    /// When the prefetched screen was ready.
+    pub screen_ready_ms: Option<u64> = .None,
+    /// When the turn was declared over and the pilot started.
+    pub endpoint_ms: u64 = 0u64,
+    /// When the first action finished executing.
+    pub first_action_ms: Option<u64> = .None,
+    /// Transcriptions discarded because the person kept talking.
+    pub discarded: u64 = 0u64,
+}
+
+/// Last voiced frame to first executed action, the delay the person feels.
+pub fn VoiceTiming.voice_to_action_ms(t: VoiceTiming) -> Option<u64> {
+    let .Some(done) = t.first_action_ms else { return .None }
+    if done > t.last_voiced_ms { .Some(done - t.last_voiced_ms) } else { .Some(0u64) }
+}
+
+pub enum VoiceOutcome {
+    /// The command was handed to the pilot, which finished with this result.
+    Ran(core.RunResult),
+    /// The stream ended, or the audio held no words. Nothing was executed.
+    NoSpeech,
+    /// The kill switch was pressed while listening. Nothing was executed.
+    Stopped,
+}
+
+pub struct VoiceTurn {
+    pub transcript: str,
+    pub outcome: VoiceOutcome,
+    pub timing: VoiceTiming,
+}
+
+/// A command that was heard to its end, with whatever was prepared during the pause.
+pub struct HeardCommand {
+    pub transcript: str,
+    /// Screen read during the pause, and when.
+    pub screen: Option<core.Observation>,
+    pub timing: VoiceTiming,
+}
+
+pub enum Heard {
+    Command(HeardCommand),
+    NoSpeech,
+    Stopped,
+}
+
+priv struct Listener {
+    pipe: VoicePipeline,
+    block: Vec<f32>,
+    end_ms: u64 = 0u64,
+    ended: bool = false,
+    timing: VoiceTiming = VoiceTiming {},
+}
+
+/// Read one block of audio through the pipeline.
+priv fn Listener.advance(mut l: Listener) needs { AudioSource } fails { core.WingsuitError } {
+    let got = AudioSource.read(mut l.block)?
+    if got.samples == 0u64 {
+        l.ended = true
+        return
+    }
+    let _ = l.pipe.push_capture(l.block.view_of()[0u64..std.num.min(got.samples, l.block.len())])
+    let _ = l.pipe.pump()
+    l.end_ms = got.end_ms
+    let silence = l.pipe.trailing_ms()
+    if l.pipe.saw_speech() && got.end_ms > silence {
+        l.timing.last_voiced_ms = got.end_ms - silence
+    }
+}
+
+/// The turn cannot get longer: the stream ended or the buffer is full.
+priv fn Listener.exhausted(l: Listener) -> bool { l.ended || l.pipe.is_full() }
+
+/// Keep listening until `silence_ms` of silence and every block captured so far has been read.
+/// Returns `false` if speech resumed.
+priv fn Listener.wait_silence(mut l: Listener, silence_ms: u64) -> bool
+needs { AudioSource, core.ClockSvc, core.InterruptSvc } fails { core.WingsuitError } {
+    loop {
+        if l.pipe.in_speech() && !l.exhausted() { break false }
+        let behind = core.ClockSvc.now_ms() >= l.end_ms + VAD_FRAME_MS
+        if l.exhausted() || core.InterruptSvc.is_stopped() { break true }
+        if l.pipe.settled(silence_ms) && !behind { break true }
+        l.advance()?
+    }
+}
+
+/// Wait out a simulated engine's latency, counted from when it started.
+priv fn settle_simulated(res: AsrResult, start_ms: u64) needs { core.ClockSvc } {
+    if !res.simulated { return }
+    let ready = start_ms + res.latency_ms
+    let now = core.ClockSvc.now_ms()
+    if ready > now { core.ClockSvc.sleep_ms(ready - now) }
+}
+
+/// Transcribe with nothing else in flight.
+priv fn Listener.transcribe_now(mut l: Listener) -> str
+needs { Asr, core.ClockSvc } fails { core.WingsuitError } {
+    l.timing.asr_start_ms = core.ClockSvc.now_ms()
+    let res = Asr.transcribe(l.pipe.speech_audio())?
+    settle_simulated(res, l.timing.asr_start_ms)
+    l.timing.transcript_ready_ms = core.ClockSvc.now_ms()
+    res.text
+}
+
+priv struct Speculation {
+    /// `.None` when speech resumed and the work was discarded.
+    result: Option<Result<AsrResult, core.WingsuitError>>,
+    screen: Option<core.Observation>,
+}
+
+/// Transcribe on a worker while this task reads the screen, warms the planner, and listens.
+priv fn Listener.speculate(mut l: Listener, cfg: VoiceConfig, warm_prompt: Option<str>) -> Speculation
+needs { AudioSource, Asr, core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, std.tasks.Tasks }
+fails { core.WingsuitError } {
+    let pcm = l.pipe.speech_audio().to_vec()
+    l.timing.asr_start_ms = core.ClockSvc.now_ms()
+    scope {
+        let task = fork { Asr.transcribe(pcm.view_of())? }
+        let seen = try core.Environment.observe(.Never, false)
+        let screen: Option<core.Observation> = match move seen {
+            .Ok(obs) => .Some(obs),
+            .Err(_) => .None,
+        }
+        l.timing.screen_ready_ms = if screen is .Some(_) { .Some(core.ClockSvc.now_ms()) } else { .None }
+        if warm_prompt is .Some(prompt) { core.Planner.warm(prompt) }
+        let quiet = try l.wait_silence(cfg.instant_endpoint_ms)
+        match move quiet {
+            .Ok(true) => {
+                let res = std.tasks.Task.join(move task)
+                if res is .Ok(r) { settle_simulated(r, l.timing.asr_start_ms) }
+                l.timing.transcript_ready_ms = core.ClockSvc.now_ms()
+                Speculation { result: .Some(res), screen }
+            },
+            .Ok(false) => {
+                std.tasks.Task.cancel(move task)
+                Speculation { result: .None, screen: .None }
+            },
+            .Err(e) => {
+                std.tasks.Task.cancel(move task)
+                fail e.clone()
+            },
+        }
+    }
+}
+
+/// Whether the pilot would run `text` without a model. Matches against a copy of `repeat`,
+/// because only the pilot's own run may update it.
+priv fn is_instant(
+    text: str,
+    screen: core.Observation,
+    pilot: core.PilotConfig,
+    repeat: core.RepeatState,
+) -> bool needs { core.ClockSvc } {
+    let probe = repeat
+    pilot.use_instant
+        && core.match_instant(text, screen, pilot.platform, mut probe, core.ClockSvc.now_ms()) is .Some(_)
+}
+
+/// Listen for one spoken command. Returns once it has ended and been transcribed.
+///
+/// The turn may end at `instant_endpoint_ms` when the transcript is an instant command for
+/// `pilot` on the prefetched screen; `repeat` is read but never updated.
+pub fn listen_for_command(
+    cfg: VoiceConfig,
+    pilot: core.PilotConfig,
+    repeat: core.RepeatState,
+) -> Heard
+needs { AudioSource, Asr, core.Environment, core.Planner, core.ClockSvc, core.InterruptSvc, std.tasks.Tasks }
+fails { core.WingsuitError } {
+    let l = Listener {
+        pipe: VoicePipeline.new(cfg),
+        block: Vec.filled(cfg.capture_rate.to_u64() * VAD_FRAME_MS / 1000u64, 0.0f32),
+    }
+    let warm: Option<str> = .Some(pilot.system_prompt_override.clone() ?? core.system_prompt())
+    let start_silence = if cfg.speculative { cfg.speculate_ms } else { cfg.endpoint_ms }
+    loop {
+        if core.InterruptSvc.is_stopped() { return .Stopped }
+        if !l.pipe.settled(start_silence) && !l.exhausted() {
+            l.advance()?
+            continue
+        }
+        if l.pipe.speech_ms() < cfg.min_speech_ms {
+            if l.ended { return .NoSpeech }
+            l.pipe.reset_utterance()
+            continue
+        }
+
+        let text: Option<str> = .None
+        let screen: Option<core.Observation> = .None
+        if cfg.speculative {
+            let spec = l.speculate(cfg, warm)?
+            warm = .None // one warm-up per turn is enough
+            let Speculation { result, screen: seen } = move spec
+            let .Some(res) = move result else {
+                l.timing.discarded += 1u64
+                continue
+            }
+            if core.InterruptSvc.is_stopped() { return .Stopped }
+            screen = move seen
+            if res is .Ok(r) { text = .Some(r.text.clone()) }
+            let instant = match (text, screen) {
+                (.Some(t), .Some(obs)) => is_instant(t, obs, pilot, repeat),
+                _ => false,
+            }
+            let needed = if instant { cfg.instant_endpoint_ms } else { cfg.endpoint_ms }
+            // Also catches speech that resumed while the transcription was finishing.
+            if !l.wait_silence(needed)? {
+                l.timing.discarded += 1u64
+                continue
+            }
+            if core.InterruptSvc.is_stopped() { return .Stopped }
+        }
+        // Not speculative, or the early attempt failed: transcribe now, and let a failure out.
+        let transcript = match move text {
+            .Some(t) => t,
+            .None => l.transcribe_now()?,
+        }
+        if core.InterruptSvc.is_stopped() { return .Stopped }
+        if transcript.is_empty() {
+            if l.exhausted() { return .NoSpeech }
+            l.pipe.reset_utterance()
+            continue
+        }
+        l.timing.endpoint_ms = core.ClockSvc.now_ms()
+        return .Command(HeardCommand { transcript, screen, timing: l.timing.clone() })
+    }
+}
+
+/// Serves one screen read during the pause to the first image-free `observe`, then gets out of
+/// the way. The screen is dropped once it is older than `ttl_ms` or anything has been performed.
+pub layer PrefetchedEnvironment(
+    move screen: Option<core.Observation>,
+    read_at_ms: u64,
+    ttl_ms: u64,
+): core.Environment needs { core.Environment, core.ClockSvc } {
+    let cell: std.sync.Shared<std.sync.Mutex<Option<core.Observation>>> = std.sync.Shared.new_mutex(move screen)
+
+    fn observe(image: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
+        let ready: Option<core.Observation> = std.sync.Shared.with_mutex(cell) { slot => std.mem.replace(mut slot, .None) }
+        if ready is .Some(obs) {
+            if image == .Never && core.ClockSvc.now_ms() <= read_at_ms + ttl_ms { return obs.clone() }
+        }
+        core.Environment.observe(image, som)?
+    }
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        std.sync.Shared.with_mutex(cell) { slot => slot = .None }
+        core.Environment.perform(action, obs)?
+    }
+    fn settle(timeout_ms: u64, quick: bool) -> core.SettleResult { core.Environment.settle(timeout_ms, quick) }
+    fn meaning(action: core.Action) -> Option<str> { core.Environment.meaning(action) }
+    fn zoom(target: core.Target, obs: core.Observation) -> Option<Vec<u8>> { core.Environment.zoom(target, obs) }
+}
+
+/// End time of the first executed action, on the run's own clock.
+priv fn first_action_end(run: core.RunResult) -> Option<u64> {
+    for span in run.trace.spans {
+        if span.name == "act" { return .Some(run.trace.origin_ms + span.start_ms + span.ms) }
+    }
+    .None
+}
+
+/// Listen for one spoken command and carry it out: endpoint -> `core.run_pilot`.
+/// Safety gating is unchanged; a spoken command is confirmed exactly like a typed one.
+pub fn run_voice_turn(
+    cfg: VoiceConfig,
+    pilot: core.PilotConfig,
+    recipe: Option<core.Recipe>,
+    mut repeat: core.RepeatState,
+) -> VoiceTurn
+needs {
+    AudioSource, Asr, core.Environment, core.Planner, core.Decider, core.InterruptSvc,
+    core.OverlaySvc, core.ClockSvc, core.AuditSink, std.tasks.Tasks,
+} fails { core.WingsuitError } {
+    let heard = listen_for_command(cfg, pilot, repeat)?
+    match move heard {
+        .NoSpeech => VoiceTurn { transcript: "", outcome: .NoSpeech, timing: VoiceTiming {} },
+        .Stopped => VoiceTurn { transcript: "", outcome: .Stopped, timing: VoiceTiming {} },
+        .Command(HeardCommand { transcript, screen, timing }) => {
+            core.OverlaySvc.emit(.Note("heard: $transcript"))
+            let read_at = timing.screen_ready_ms ?? 0u64
+            let run = provide { PrefetchedEnvironment(move screen, read_at, cfg.prefetch_ttl_ms) } {
+                core.run_pilot(transcript, pilot, recipe, mut repeat)
+            }
+            timing.first_action_ms = first_action_end(run)
+            VoiceTurn { transcript, outcome: .Ran(run), timing }
+        },
+    }
+}

@@ -1,0 +1,375 @@
+/// Deterministic simulated desktop & oracle planner for offline testing and speed benchmarks.
+namespace core
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum SimScreen {
+    Inbox,
+    Compose,
+    Sent,
+    Search,
+    Results,
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct SimLatency {
+    pub tree_ms: u64 = 25u64,
+    pub screenshot_ms: u64 = 60u64,
+    pub act_ms: u64 = 10u64,
+    pub ui_response_ms: u64 = 120u64,
+    pub fixed_sleep_ms: Option<u64> = .None,
+}
+
+pub struct SimState {
+    pub screen: SimScreen = .Inbox,
+    pub to_field: str = "",
+    pub subject_field: str = "",
+    pub body_field: str = "",
+    pub query_field: str = "",
+    pub password_field: str = "",
+    pub log: Vec<str> = [],
+    pub registry: IdRegistry = IdRegistry.new(),
+    pub busy_until_ms: u64 = 0u64,
+    pub latency: SimLatency = SimLatency {},
+    pub clock_ms: u64 = 1000u64,
+}
+
+pub fn SimState.new(latency: SimLatency = SimLatency {}) -> SimState {
+    SimState { latency }
+}
+
+pub fn SimState.observe(mut st: SimState, image: ImagePolicy) -> Observation {
+    let with_img = image == .Always
+    let wait = st.latency.tree_ms + if with_img { st.latency.screenshot_ms } else { 0u64 }
+    st.clock_ms += wait
+    let raw_elems: Vec<UIElement> = []
+    match st.screen {
+        .Inbox => {
+            raw_elems.push(UIElement { key: "button|New Message", role: "button", label: "New Message", frame: Rect.new(100.0, 80.0, 140.0, 28.0), pressable: true })
+            raw_elems.push(UIElement { key: "button|Get Mail", role: "button", label: "Get Mail", frame: Rect.new(260.0, 80.0, 120.0, 28.0), pressable: true })
+            raw_elems.push(UIElement { key: "text|Inbox, 3 unread", role: "text", label: "Inbox, 3 unread", frame: Rect.new(100.0, 130.0, 200.0, 24.0) })
+            raw_elems.push(UIElement { key: "link|Quarterly numbers", role: "link", label: "Quarterly numbers, from Dana", frame: Rect.new(100.0, 170.0, 320.0, 24.0), pressable: true })
+            raw_elems.push(UIElement { key: "link|Lunch Friday", role: "link", label: "Lunch Friday?, from Sam", frame: Rect.new(100.0, 210.0, 320.0, 24.0), pressable: true })
+        },
+        .Compose => {
+            raw_elems.push(UIElement { key: "textfield|To", role: "textfield", label: "To", value: .Some(st.to_field.clone()), frame: Rect.new(100.0, 80.0, 300.0, 28.0) })
+            raw_elems.push(UIElement { key: "textfield|Subject", role: "textfield", label: "Subject", value: .Some(st.subject_field.clone()), frame: Rect.new(100.0, 120.0, 300.0, 28.0) })
+            raw_elems.push(UIElement { key: "textarea|Message body", role: "textarea", label: "Message body", value: .Some(st.body_field.clone()), frame: Rect.new(100.0, 160.0, 300.0, 120.0) })
+            raw_elems.push(UIElement { key: "button|Send", role: "button", label: "Send", frame: Rect.new(100.0, 300.0, 100.0, 28.0), pressable: true })
+            raw_elems.push(UIElement { key: "button|Discard", role: "button", label: "Discard", frame: Rect.new(220.0, 300.0, 100.0, 28.0), pressable: true })
+        },
+        .Sent => {
+            raw_elems.push(UIElement { key: "text|Message sent", role: "text", label: "Message sent", frame: Rect.new(100.0, 80.0, 200.0, 24.0) })
+            raw_elems.push(UIElement { key: "button|New Message", role: "button", label: "New Message", frame: Rect.new(100.0, 120.0, 140.0, 28.0), pressable: true })
+        },
+        .Search => {
+            raw_elems.push(UIElement { key: "textfield|Search", role: "textfield", label: "Search", value: .Some(st.query_field.clone()), frame: Rect.new(100.0, 80.0, 300.0, 28.0) })
+            raw_elems.push(UIElement { key: "button|Go", role: "button", label: "Go", frame: Rect.new(420.0, 80.0, 80.0, 28.0), pressable: true })
+            raw_elems.push(UIElement { key: "textfield|Password", role: "textfield", label: "Password", value: .Some(st.password_field.clone()), frame: Rect.new(100.0, 140.0, 300.0, 28.0), secure: true })
+        },
+        .Results => {
+            raw_elems.push(UIElement { key: "text|Results", role: "text", label: "Showing results for ${st.query_field}", frame: Rect.new(100.0, 80.0, 360.0, 24.0) })
+            raw_elems.push(UIElement { key: "button|Back", role: "button", label: "Back", frame: Rect.new(100.0, 120.0, 80.0, 28.0), pressable: true })
+        },
+    }
+    let assigned = st.registry.assign(move raw_elems)
+    let img: Option<Vec<u8>> = if with_img { .Some([0xffu8, 0xd8u8, 0xffu8, 0xd9u8]) } else { .None }
+    Observation {
+        app: if st.screen is .Search | .Results { "Safari" } else { "Mail" },
+        window: match st.screen {
+            .Inbox => "Inbox",
+            .Compose => "New Message",
+            .Sent => "Sent",
+            .Search => "Search",
+            .Results => "Results",
+        },
+        elements: assigned,
+        image_jpeg: img,
+        captured_at_ms: st.clock_ms,
+    }
+}
+
+pub fn SimState.perform(mut st: SimState, action: Action, obs: Observation) -> str fails { WingsuitError } {
+    st.clock_ms += st.latency.act_ms
+    st.log.push(action.line())
+    match action {
+        .Click { target: .Element(id), .. } => {
+            let .Some(elem) = obs.find_element(id) else { fail WingsuitError.new("no element $id") }
+            match elem.label {
+                "New Message" => st.screen = .Compose,
+                "Send" => {
+                    if st.to_field.is_empty() { fail WingsuitError.new("cannot send without recipient") }
+                    st.screen = .Sent
+                },
+                "Discard" => {
+                    st.screen = .Inbox
+                    st.to_field = ""
+                    st.subject_field = ""
+                    st.body_field = ""
+                },
+                "Go" => st.screen = .Results,
+                "Back" => st.screen = .Search,
+                _ => (),
+            }
+        },
+        .Fill { id, text } => {
+            let .Some(elem) = obs.find_element(id) else { fail WingsuitError.new("no element $id") }
+            match elem.label {
+                "To" => st.to_field = text.clone(),
+                "Subject" => st.subject_field = text.clone(),
+                "Message body" => st.body_field = text.clone(),
+                "Search" => st.query_field = text.clone(),
+                "Password" => st.password_field = text.clone(),
+                _ => fail WingsuitError.new("element $id is not a text field"),
+            }
+            st.busy_until_ms = st.clock_ms + st.latency.ui_response_ms
+            return "typed"
+        },
+        _ => (),
+    }
+    st.busy_until_ms = st.clock_ms + st.latency.ui_response_ms
+    "ok"
+}
+
+pub fn SimState.settle(mut st: SimState, timeout_ms: u64) -> SettleResult {
+    match st.latency.fixed_sleep_ms {
+        .Some(ms) => {
+            st.clock_ms += ms
+            SettleResult { changed: true, waited_ms: ms }
+        },
+        .None => {
+            let rem = if st.busy_until_ms > st.clock_ms { st.busy_until_ms - st.clock_ms } else { 0u64 }
+            let waited = if rem > timeout_ms { timeout_ms } else { rem }
+            st.clock_ms += waited
+            SettleResult { changed: true, waited_ms: waited }
+        },
+    }
+}
+
+/// Service handle for accessing a simulated desktop inside `provide`.
+pub service SimHandle {
+    fn observe(image: ImagePolicy) -> Observation
+    fn perform(action: Action, obs: Observation) -> str fails { WingsuitError }
+    fn settle(timeout_ms: u64) -> SettleResult
+    fn now_ms() -> u64
+    fn sleep_ms(ms: u64)
+}
+
+/// Create a deterministic in-memory simulation layer backed by `std.sync.Shared`.
+pub layer SimEnv: Environment needs { SimHandle } {
+    fn observe(image: ImagePolicy, _som: bool) -> Observation fails { WingsuitError } {
+        SimHandle.observe(image)
+    }
+    fn perform(action: Action, obs: Observation) -> str fails { WingsuitError } {
+        SimHandle.perform(action, obs)?
+    }
+    fn settle(timeout_ms: u64, _quick: bool) -> SettleResult {
+        SimHandle.settle(timeout_ms)
+    }
+    fn meaning(_action: Action) -> Option<str> { .None }
+    fn zoom(_target: Target, _obs: Observation) -> Option<Vec<u8>> { .None }
+}
+
+pub layer SimClock: ClockSvc needs { SimHandle } {
+    fn now_ms() -> u64 { SimHandle.now_ms() }
+    fn sleep_ms(ms: u64) { SimHandle.sleep_ms(ms) }
+}
+
+/// Pure helper: resolve `{Label}` placeholder in an oracle script line against transcript text.
+pub fn resolve_oracle_line(line: str, transcript: str) -> str {
+    let .Ok(open) = try line.find("{") else { return line.clone() }
+    let .Ok(close) = try line.find_from("}", open) else { return line.clone() }
+    let label = line[open + 1u64..close].clone()
+    let target = "\"$label\""
+    let id = "0"
+    let rows = transcript.split("\n")
+    let idx = rows.len()
+    loop {
+        if idx == 0u64 { break }
+        idx -= 1u64
+        let row = rows[idx]
+        if row.contains(target) {
+            if (try row.find("[")) is .Ok(lb) {
+                if (try row.find_from("]", lb)) is .Ok(rb) {
+                    id = row[lb + 1u64..rb].clone()
+                    break
+                }
+            }
+        }
+    }
+    let out = line[0..open].clone()
+    out.push(id)
+    out.push(line[close + 1u64..line.len()])
+    out
+}
+
+pub fn email_oracle_script() -> Vec<Vec<str>> {
+    [
+        ["click {New Message}"],
+        [
+            "fill {To} \"sam@example.com\"",
+            "fill {Subject} \"Lunch Friday\"",
+            "fill {Message body} \"Noon works for me. See you then.\"",
+            "click {Send}",
+        ],
+        ["expect \"Message sent\"", "done \"Sent the email to Sam\""],
+    ]
+}
+
+/// Run a deterministic simulation comparing `classic` vs `wingsuit` vs `replay` on the email scenario.
+@derive(std.Eq, std.Show, std.Json)
+pub struct DemoComparison {
+    pub classic_turns: u64,
+    pub classic_ms: u64,
+    pub classic_input_tokens: u64,
+    pub wingsuit_turns: u64,
+    pub wingsuit_ms: u64,
+    pub wingsuit_input_tokens: u64,
+    pub replay_ms: u64,
+    pub replay_tokens: u64,
+    pub speedup_x: f64,
+    pub token_reduction_x: f64,
+}
+
+priv layer SimMem(move initial: SimState): SimHandle {
+    let cell: std.sync.Shared<std.sync.Mutex<SimState>> = std.sync.Shared.new_mutex(move initial)
+
+    fn observe(image: ImagePolicy) -> Observation {
+        std.sync.Shared.with_mutex(cell) { st => st.observe(image) }
+    }
+    fn perform(action: Action, obs: Observation) -> str fails { WingsuitError } {
+        std.sync.Shared.with_mutex(cell) { st => st.perform(action, obs)? }
+    }
+    fn settle(timeout_ms: u64) -> SettleResult {
+        std.sync.Shared.with_mutex(cell) { st => st.settle(timeout_ms) }
+    }
+    fn now_ms() -> u64 {
+        std.sync.Shared.with_mutex(cell) { st => st.clock_ms }
+    }
+    fn sleep_ms(ms: u64) {
+        std.sync.Shared.with_mutex(cell) { st => st.clock_ms += ms }
+    }
+}
+
+priv layer OracleLayer(ttft_ms: u64, tps: u64, batch: u64, img_tokens: u64, script: Vec<Vec<str>>): Planner needs { SimHandle } {
+    fn name() -> str { "oracle" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError } {
+        let transcript = ""
+        let done_count = 0u64
+        let input_tokens = estimate_tokens(system)
+        for m in messages {
+            input_tokens += estimate_tokens(m.text)
+            if m.image_jpeg is .Some(_) { input_tokens += img_tokens }
+            if m.role == .User {
+                transcript.push(m.text)
+                transcript.push("\n")
+            } else {
+                for ln in m.text.split("\n") {
+                    if parse_action(ln) is .Some(_) { done_count += 1u64 }
+                }
+            }
+        }
+        let rem = done_count
+        let chosen: Vec<str> = []
+        for group in script {
+            if rem >= group.len() { rem -= group.len(); continue }
+            let end = if rem + batch < group.len() { rem + batch } else { group.len() }
+            for i in rem..end { chosen.push(group[i].clone()) }
+            break
+        }
+        let _ = on_chunk(.Usage(Usage { input: input_tokens }))
+        SimHandle.sleep_ms(ttft_ms)
+        for raw_ln in chosen {
+            let line = resolve_oracle_line(raw_ln, transcript)
+            let out_tok = estimate_tokens(line) + 1u64
+            let gen_ms = (out_tok * 1000u64) / (if tps > 0u64 { tps } else { 150u64 })
+            SimHandle.sleep_ms(gen_ms)
+            let _ = on_chunk(.Usage(Usage { output: out_tok }))
+            let payload = line.clone()
+            payload.push("\n")
+            if !on_chunk(.Text(payload)) { break }
+        }
+    }
+}
+
+pub fn run_email_comparison(ttft_ms: u64 = 450u64, tps: u64 = 150u64) -> DemoComparison {
+    let classic_cfg = PilotConfig {
+        show_tree: false,
+        image_policy: .Always,
+        max_actions_per_turn: 1u64,
+        fixed_sleep_ms: .Some(1000u64),
+        use_diffs: false,
+        stream_execution: false,
+        use_expect: false,
+        use_instant: false,
+        use_som: false,
+        use_visual_heuristics: false,
+    }
+    let classic_lat = SimLatency { fixed_sleep_ms: .Some(1000u64) }
+    let classic_res = provide {
+        SimMem(SimState.new(classic_lat)),
+        SimEnv,
+        SimClock,
+        OracleLayer(ttft_ms, tps, 1u64, 1334u64, email_oracle_script()),
+        NoDecider,
+        NeverInterrupt,
+        AutoApproveOverlay,
+        NullAudit,
+    } {
+        run_pilot("Email Sam about lunch", classic_cfg, .None, mut RepeatState.new())
+    }
+
+    let ws_cfg = PilotConfig {
+        show_tree: true,
+        image_policy: .Never,
+        max_actions_per_turn: 8u64,
+        fixed_sleep_ms: .None,
+        use_diffs: true,
+        stream_execution: true,
+        use_expect: true,
+        use_instant: false,
+        use_som: false,
+        use_visual_heuristics: false,
+    }
+    let ws_res = provide {
+        SimMem(SimState.new()),
+        SimEnv,
+        SimClock,
+        OracleLayer(ttft_ms, tps, 8u64, 1334u64, email_oracle_script()),
+        NoDecider,
+        NeverInterrupt,
+        AutoApproveOverlay,
+        NullAudit,
+    } {
+        run_pilot("Email Sam about lunch", ws_cfg, .None, mut RepeatState.new())
+    }
+
+    let learned = recipe_from_journal("Email Sam about lunch", "Mail", ws_res.journal.view_of(), "oracle", 0u64)
+    let replay_res = provide {
+        SimMem(SimState.new()),
+        SimEnv,
+        SimClock,
+        OracleLayer(ttft_ms, tps, 8u64, 1334u64, []),
+        NoDecider,
+        NeverInterrupt,
+        AutoApproveOverlay,
+        NullAudit,
+    } {
+        run_pilot("Email Sam about lunch", ws_cfg, .Some(learned), mut RepeatState.new())
+    }
+
+    let speedup = classic_res.wall_ms.to_f64() / (if ws_res.wall_ms > 0u64 { ws_res.wall_ms.to_f64() } else { 1.0 })
+    let tok_red = classic_res.trace.usage.input.to_f64() / (if ws_res.trace.usage.input > 0u64 { ws_res.trace.usage.input.to_f64() } else { 1.0 })
+    DemoComparison {
+        classic_turns: classic_res.turns,
+        classic_ms: classic_res.wall_ms,
+        classic_input_tokens: classic_res.trace.usage.input,
+        wingsuit_turns: ws_res.turns,
+        wingsuit_ms: ws_res.wall_ms,
+        wingsuit_input_tokens: ws_res.trace.usage.input,
+        replay_ms: replay_res.wall_ms,
+        replay_tokens: replay_res.trace.usage.input,
+        speedup_x: speedup,
+        token_reduction_x: tok_red,
+    }
+}

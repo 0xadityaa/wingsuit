@@ -1,0 +1,86 @@
+/// 2x zoomed close-up crops with fine coordinate grid for tiny controls, colorwheels, and canvases.
+namespace vision
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct ZoomRegion {
+    /// Original image coordinates of the crop top-left corner.
+    pub crop_x: u32,
+    pub crop_y: u32,
+    pub crop_w: u32,
+    pub crop_h: u32,
+    pub scale: u32,
+}
+
+/// Map a point clicked in the zoomed image back to original image pixels.
+pub fn ZoomRegion.to_image_coords(z: ZoomRegion, zx: f64, zy: f64) -> (f64, f64) {
+    let sf = if z.scale > 0u32 { z.scale.to_f64() } else { 1.0 }
+    (z.crop_x.to_f64() + zx / sf, z.crop_y.to_f64() + zy / sf)
+}
+
+/// Map an original image pixel into the zoomed crop image.
+pub fn ZoomRegion.from_image_coords(z: ZoomRegion, ix: f64, iy: f64) -> (f64, f64) {
+    let sf = if z.scale > 0u32 { z.scale.to_f64() } else { 1.0 }
+    ((ix - z.crop_x.to_f64()) * sf, (iy - z.crop_y.to_f64()) * sf)
+}
+
+/// Compute a clamped square crop centered at `(cx, cy)`.
+pub fn compute_zoom_region(img_w: u32, img_h: u32, cx: f64, cy: f64, size: u32, scale: u32) -> ZoomRegion {
+    let cw = if size < img_w { size } else { img_w }
+    let ch = if size < img_h { size } else { img_h }
+    let half_w = cw.to_f64() * 0.5
+    let half_h = ch.to_f64() * 0.5
+    let x0 = (cx - half_w).to_i64()
+    let y0 = (cy - half_h).to_i64()
+    let max_x = (img_w - cw).to_i64()
+    let max_y = (img_h - ch).to_i64()
+    let clamped_x = if x0 < 0 { 0 } else if x0 > max_x { max_x } else { x0 }
+    let clamped_y = if y0 < 0 { 0 } else if y0 > max_y { max_y } else { y0 }
+    ZoomRegion {
+        crop_x: clamped_x.to_u32(),
+        crop_y: clamped_y.to_u32(),
+        crop_w: cw,
+        crop_h: ch,
+        scale: if scale == 0u32 { 2u32 } else { scale },
+    }
+}
+
+/// Crop around `(cx, cy)`, upscale by `scale`, and overlay a fine labeled coordinate grid.
+/// `source` must already be masked (see `mask_secure_elements`): this function has no element data to mask with.
+pub fn render_zoom_crop(
+    source: image.Image,
+    cx: f64,
+    cy: f64,
+    size: u32,
+    scale: u32,
+    quality: u32,
+) -> (Vec<u8>, ZoomRegion) fails { image.Error } {
+    let z = compute_zoom_region(source.w, source.h, cx, cy, size, scale)
+    let rect = image.Rect { x: z.crop_x, y: z.crop_y, w: z.crop_w, h: z.crop_h }
+    let cropped = image.crop(source, rect)?
+    let out_w = z.crop_w * z.scale
+    let out_h = z.crop_h * z.scale
+    let zoomed = image.resample(cropped, out_w, out_h, .Nearest)?
+    // Overlay subtle 25px original-coordinate grid ticks so the model reads exact coords.
+    let step_orig = 25u32
+    let step_px = (step_orig * z.scale).to_i64()
+    let gw = zoomed.w.to_i64()
+    let gh = zoomed.h.to_i64()
+    let x = step_px
+    loop {
+        if x >= gw { break }
+        fill_rect_rgba(mut zoomed, x, 0, 1, gh, 56u8, 189u8, 248u8, 255u8)
+        let orig_x = z.crop_x + (x.to_u32() / z.scale)
+        draw_label_rgba(mut zoomed, orig_x.to_u64(), x + 2, 2)
+        x += step_px
+    }
+    let y = step_px
+    loop {
+        if y >= gh { break }
+        fill_rect_rgba(mut zoomed, 0, y, gw, 1, 56u8, 189u8, 248u8, 255u8)
+        let orig_y = z.crop_y + (y.to_u32() / z.scale)
+        draw_label_rgba(mut zoomed, orig_y.to_u64(), 2, y + 2)
+        y += step_px
+    }
+    let jpeg = image.jpeg_encode(zoomed, quality)?
+    (jpeg, z)
+}

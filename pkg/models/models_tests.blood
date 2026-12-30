@@ -1,0 +1,122 @@
+/// Offline tests for `pkg/models` using `http.Client.Stub`.
+namespace models
+
+test "anthropic event parser extracts text, cache usage, and detects refusal" {
+    let t = parse_anthropic_event("{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"click 4\\n\"}}")?
+    assert t is .Some(.Text("click 4\n"))
+
+    let u = parse_anthropic_event("{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":800,\"cache_creation_input_tokens\":50}}}")?
+    assert u is .Some(.Usage(core.Usage { input: 950u64, cached_input: 800u64, cache_write: 50u64, .. }))
+
+    let refused = try parse_anthropic_event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}")
+    assert refused is .Err(_)
+}
+
+test "openai event parser extracts text deltas and cached token usage" {
+    let chunks = parse_openai_event("{\"choices\":[{\"delta\":{\"content\":\"fill 2 \\\"hi\\\"\"}}]}")
+    assert chunks.len() == 1u64
+    assert chunks[0] is .Text("fill 2 \"hi\"")
+
+    let u_chunks = parse_openai_event("{\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":400}}}")
+    assert u_chunks.len() == 1u64
+    assert u_chunks[0] is .Usage(core.Usage { input: 500u64, cached_input: 400u64, output: 20u64, .. })
+}
+
+test "provider spec parsing and cost math" {
+    let .Some((prov, model)) = parse_model_spec("anthropic:claude-haiku-5-5") else { assert false }
+    assert prov == "anthropic"
+    assert model == "claude-haiku-5-5"
+    assert lookup_provider("groq") is .Some(_)
+    assert lookup_provider("ollama") is .Some(_)
+
+    let price = ModelPrice { input: 1.0, cached_input: 0.1, cache_write: .Some(1.25), output: 5.0 }
+    let usage = core.Usage { input: 1000u64, cached_input: 500u64, cache_write: 100u64, output: 200u64 }
+    let cost = compute_cost_usd(price, usage)
+    // 400*1.0 + 500*0.1 + 100*1.25 + 200*5.0 = 400 + 50 + 125 + 1000 = 1575 / 1e6
+    assert cost > 0.00157 && cost < 0.00158
+}
+
+test "streaming SSE client cancels early when callback returns false" {
+    let sse_body = "data: {\"choices\":[{\"delta\":{\"content\":\"click 1\\n\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"click 2\\n\"}}]}\n\ndata: [DONE]\n\n"
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200u16, sse_body)
+        let seen: Vec<str> = []
+        stream_sse_post("https://api.openai.com/v1/chat/completions", [], "{}") { data =>
+            seen.push(data.clone())
+            false // stop after first event!
+        }?
+        assert seen.len() == 1u64
+        assert seen[0].contains("click 1")
+    }
+}
+
+test "decider JSON serialization and fail-closed local heuristic" {
+    let parsed = parse_decision_answers("{\"answers\":{\"irreversible\":{\"noul\":0.92},\"on_task\":{\"noul\":0.88}}}")?
+    assert parsed.get_cloned("irreversible") is .Some(core.Answer { yes: .Some(_), .. })
+    provide { LocalHeuristicDecider } {
+        let ans = core.Decider.decide("delete file forever", .None, [])?
+        let irrev = ans.get_cloned("irreversible").and_then { move a => a.yes } ?? 0.0
+        assert irrev >= 0.8
+    }
+}
+
+test "codex JSON lines emit only agent messages and final usage" {
+    let (skip, pending) = parse_codex_cli_line("{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"hidden\"}}")?
+    assert skip is .None && !pending
+    let (chunk, finished) = parse_codex_cli_line("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"click 1\\n\"}}")?
+    assert chunk is .Some(.Text("click 1\n")) && !finished
+    let (usage, done) = parse_codex_cli_line("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":99,\"cached_input_tokens\":30,\"output_tokens\":8}}")?
+    assert done
+    assert usage is .Some(.Usage(core.Usage { input: 99u64, cached_input: 30u64, output: 8u64, .. }))
+    assert (try parse_codex_cli_line("{\"type\":\"turn.failed\",\"error\":{\"message\":\"denied\"}}")) is .Err(_)
+    assert (try parse_codex_cli_line("broken")) is .Err(_)
+}
+
+test "realtime setup and media serialize for both providers" {
+    let bytes: Vec<u8> = [1u8, 2u8]
+    for provider in [RealtimeProvider.Gemini, RealtimeProvider.OpenAI] {
+        let setup = realtime_setup(provider, "voice", "say \"hello\"")
+        assert (try std.json.Value.parse(setup)) is .Ok(_)
+        let audio = realtime_audio(provider, bytes.view_of())
+        let frame = realtime_screen(provider, bytes.view_of())
+        assert (try std.json.Value.parse(audio)) is .Ok(_)
+        assert (try std.json.Value.parse(frame)) is .Ok(_)
+        assert audio.contains("AQI=") && frame.contains("AQI=")
+        if provider is .Gemini {
+            assert setup.contains("models/voice") && audio.contains("16000") && frame.contains("video")
+        } else {
+            assert setup.contains("session.update") && audio.contains("input_audio_buffer.append") && frame.contains("input_image")
+        }
+    }
+}
+
+test "realtime parser preserves Gemini parts and OpenAI audio deltas" {
+    let events = parse_realtime_message("{\"serverContent\":{\"modelTurn\":{\"parts\":[{\"text\":\"hi\"},{\"inlineData\":{\"mimeType\":\"audio/pcm;rate=24000\",\"data\":\"AQI=\"}}]},\"turnComplete\":true}}")?
+    assert events.len() == 3u64
+    assert events[0] == .Text("hi")
+    assert events[1] == .Audio([1u8, 2u8])
+    assert events[2] == .TurnComplete
+    let audio = parse_realtime_message("{\"type\":\"response.output_audio.delta\",\"delta\":\"AQI=\"}")?
+    assert audio[0] == events[1]
+    let ready = parse_realtime_message("{\"setupComplete\":{}}")?
+    assert ready[0] == .Ready
+    assert (try parse_realtime_message("{\"error\":{\"message\":\"bad session\"}}")) is .Err(_)
+    assert (try parse_realtime_message("{\"type\":\"response.output_audio.delta\",\"delta\":\"!\"}")) is .Err(_)
+}
+
+test "OpenAI classifier accepts probabilities and rejects missing answers" {
+    let questions: Vec<core.Question> = [core.Question { key: "safe", kind: .YesNo, instructions: "Is it safe?" }]
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200u16, "{\"choices\":[{\"message\":{\"content\":\"{\\\"answers\\\":{\\\"safe\\\":{\\\"noul\\\":0.9}}}\"}}]}")
+        provide { OpenAICompatDecider("fast", "key", "https://example.com/v1/") } {
+            let answers = core.Decider.decide("context", .None, questions.view_of())?
+            assert answers.get_cloned("safe") is .Some(core.Answer { yes: .Some(_), .. })
+        }
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200u16, "{\"choices\":[{\"message\":{\"content\":\"{\\\"answers\\\":{}}\"}}]}")
+        provide { OpenAICompatDecider("fast", "", "https://example.com/v1") } {
+            assert (try core.Decider.decide("context", .None, questions.view_of())) is .Err(_)
+        }
+    }
+}

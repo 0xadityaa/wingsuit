@@ -1,0 +1,520 @@
+/// Deterministic tests for `pkg/voice` on synthetic audio. No microphone, network, or real time.
+namespace voice
+
+/// Feed `samples` in blocks of `block` samples.
+priv fn feed(mut p: VoicePipeline, samples: [f32], block: u64) {
+    let at = 0u64
+    while at < samples.len() {
+        let end = std.num.min(at + block, samples.len())
+        let _ = p.push_capture(samples[at..end])
+        let _ = p.pump()
+        at = end
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn feed_without_heap(mut p: VoicePipeline, samples: [f32]) {
+    feed(mut p, samples, 960u64)
+}
+
+/// Similarity of `samples` to a tone at `hz`: about its amplitude when present, near 0 when not.
+priv fn tone_level(samples: [f32], hz: f64, rate: f64) -> f64 {
+    let re = 0.0f64
+    let im = 0.0f64
+    for i in 0..samples.len() {
+        let angle = 2.0 * std.f64.PI * hz * i.to_f64() / rate
+        re = re + samples[i].to_f64() * std.f64.cos(angle)
+        im = im + samples[i].to_f64() * std.f64.sin(angle)
+    }
+    2.0 * std.f64.sqrt(re * re + im * im) / samples.len().to_f64()
+}
+
+test "capture ring counts samples it cannot hold" {
+    let p = VoicePipeline.new(VoiceConfig { capture_rate: 16_000u32 })
+    let big: Vec<f32> = Vec.filled(40_000u64, 0.0f32)
+    assert p.push_capture(big.view_of()) == 32_768u64
+    assert p.dropped() == 7_232u64
+    assert p.pump() == 102u64
+    assert p.push_capture(big.view_of()[0u64..100u64]) == 100u64
+}
+
+test "48k and 44.1k capture resample to 16k with pitch and length intact" {
+    let rates: Vec<u32> = [48_000u32, 44_100u32, 16_000u32]
+    for rate in rates {
+        let p = VoicePipeline.new(VoiceConfig { capture_rate: rate })
+        let audio_in = synth_audio([.Quiet(400u64), .Speech(1000u64), .Quiet(100u64)], rate)
+        // An odd block size exercises the ring's wrap-around and partial frames.
+        feed(mut p, audio_in.view_of(), 777u64)
+        assert p.dropped() == 0u64
+        let got = p.utterance()
+        // 256 ms pre-roll + 1000 ms speech + up to 100 ms tail, give or take two frames.
+        assert got.len() >= 20_000u64 && got.len() <= 22_100u64
+        let middle = got[8_000u64..16_000u64]
+        assert (tone_level(middle, 180.0, 16_000.0) - 0.3).abs() < 0.02
+        assert tone_level(middle, 300.0, 16_000.0) < 0.02
+    }
+}
+
+test "steady capture allocates nothing" {
+    let p = VoicePipeline.new(VoiceConfig {})
+    let samples = synth_audio([.Quiet(300u64), .Speech(500u64), .Quiet(300u64)], 48_000u32)
+    feed_without_heap(mut p, samples.view_of())
+    assert p.settled(240u64)
+}
+
+test "WAV encoding round-trips through the decoder" {
+    let samples = synth_audio([.Speech(50u64)], ASR_RATE)
+    let wav = encode_wav16(samples.view_of())?
+    assert wav.len() == 44u64 + samples.len() * 2u64
+    let clip = audio.decode_wav_mono(wav.view_of())?
+    assert clip.sample_rate == ASR_RATE
+    assert clip.source_channels == 1u16
+    assert clip.bits_per_sample == 16u16
+    assert clip.samples.len() == samples.len()
+    for i in 0..samples.len() {
+        assert (clip.samples[i] - samples[i]).abs() < 0.0001
+    }
+}
+
+test "energy ignores a DC offset" {
+    let flat: Vec<f32> = Vec.filled(320u64, 0.5f32)
+    assert measure_energy(flat.view_of()).level_db < -150.0
+    let loud = synth_audio([.Speech(100u64)], ASR_RATE)
+    let e = measure_energy(loud.view_of())
+    assert e.level_db > -15.0 && e.level_db < -10.0
+    assert e.peak > e.rms
+}
+
+test "VAD finds speech, bridges short gaps, and measures trailing silence" {
+    let cfg = VoiceConfig { capture_rate: ASR_RATE }
+    let p = VoicePipeline.new(cfg)
+    feed(mut p, synth_audio([.Quiet(500u64)], ASR_RATE).view_of(), 320u64)
+    assert !p.saw_speech()
+    assert p.trailing_ms() == 0u64
+
+    feed(mut p, synth_audio([.Speech(400u64)], ASR_RATE).view_of(), 320u64)
+    assert p.in_speech()
+    assert p.speech_ms() == 400u64
+
+    feed(mut p, synth_audio([.Quiet(160u64)], ASR_RATE).view_of(), 320u64)
+    assert !p.in_speech()
+    assert p.trailing_ms() == 160u64
+    assert !p.settled(cfg.speculate_ms)
+
+    // Speech after a gap clears the silence and stays in the same utterance.
+    feed(mut p, synth_audio([.Speech(200u64)], ASR_RATE).view_of(), 320u64)
+    assert p.trailing_ms() == 0u64
+    feed(mut p, synth_audio([.Quiet(180u64)], ASR_RATE).view_of(), 320u64)
+    assert p.settled(cfg.speculate_ms)
+    assert !p.settled(cfg.instant_endpoint_ms)
+    // 256 pre-roll + 400 + 160 + 200 + 180 ms.
+    assert p.utterance().len() == 1196u64 * 16u64
+    // Only 100 ms of the trailing silence is transcribed.
+    assert p.speech_audio().len() == 1116u64 * 16u64
+}
+
+/// 200 ms of a steady 200 Hz tone whose RMS is `rms`.
+priv fn steady_tone(rms: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..3_200u64 {
+        let angle = 2.0 * std.f64.PI * 200.0 * i.to_f64() / 16_000.0
+        out.push((rms * std.f64.sqrt(2.0) * std.f64.sin(angle)).to_f32())
+    }
+    out
+}
+
+test "VAD hysteresis: a level too soft to start speech can sustain it" {
+    // A -60 dBFS room turns speech on at -48 dBFS and off below about -51 dBFS.
+    let room = steady_tone(0.001)
+    let soft = steady_tone(0.00335) // -49.5 dBFS
+    let loud = steady_tone(0.1) // -20 dBFS
+
+    let p = VoicePipeline.new(VoiceConfig { capture_rate: ASR_RATE })
+    feed(mut p, room.view_of(), 320u64)
+    feed(mut p, soft.view_of(), 320u64)
+    assert !p.saw_speech()
+
+    feed(mut p, room.view_of(), 320u64)
+    feed(mut p, loud.view_of(), 320u64)
+    assert p.in_speech()
+    feed(mut p, soft.view_of(), 320u64)
+    assert p.in_speech()
+    feed(mut p, room.view_of(), 320u64)
+    assert !p.in_speech()
+    assert p.trailing_ms() == 200u64
+}
+
+test "long dictation splits at a pause and the pieces cover the utterance" {
+    let p = VoicePipeline.new(VoiceConfig { capture_rate: ASR_RATE })
+    let samples = synth_audio([.Quiet(300u64), .Speech(3500u64), .Quiet(400u64), .Speech(1000u64)], ASR_RATE)
+    feed(mut p, samples.view_of(), 320u64)
+    let pieces = p.pieces()
+    assert pieces.len() == 2u64
+    let (a0, a1) = pieces[0]
+    let (b0, b1) = pieces[1]
+    assert a0 == 0u64 && a1 == b0 && b1 == p.utterance().len()
+    // The cut lies inside the pause: 256 ms pre-roll + 3500 ms speech, then 400 ms of quiet.
+    assert a1 > 3756u64 * 16u64 && a1 < 4156u64 * 16u64
+}
+
+test "transcripts are trimmed and silence markers dropped" {
+    assert clean_transcript(" Scroll down.\n") == "Scroll down."
+    assert clean_transcript("[BLANK_AUDIO]") == ""
+    assert clean_transcript(" open Safari\n and search \n(silence)\n") == "open Safari and search"
+}
+
+test "whisper HTTP uploads a multipart WAV with the API key" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, WhisperHttpAsr(WhisperHttpConfig.groq("k-test")) } {
+        http.ClientStubCtrl.on_post("/openai/v1/audio/transcriptions", 200u16, "{\"text\":\" Scroll down.\",\"x_groq\":{\"id\":\"r1\"}}")
+        let pcm = synth_audio([.Speech(40u64)], ASR_RATE)
+        let res = Asr.transcribe(pcm.view_of())?
+        assert res == AsrResult { text: "Scroll down." }
+        assert Asr.name() == "whisper-http/whisper-large-v3-turbo"
+
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        assert sent[0].url == "https://api.groq.com/openai/v1/audio/transcriptions"
+        assert sent[0].headers.get("authorization") == .Some("Bearer k-test")
+        assert sent[0].headers.get("content-type") == .Some("multipart/form-data; boundary=$BOUNDARY")
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.starts_with("--$BOUNDARY\r\n")
+        assert text.ends_with("\r\n--$BOUNDARY--\r\n")
+        assert text.contains("name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n")
+        assert text.contains("name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF")
+        // The WAV must survive byte for byte between its header and the closing boundary.
+        let wav = encode_wav16(pcm.view_of())?
+        let tail = "\r\n--$BOUNDARY--\r\n".len()
+        let from = data.len() - tail - wav.len()
+        assert data.view_of()[from..data.len() - tail].to_vec() == wav
+    }
+}
+
+test "local whisper.cpp needs no key or model" {
+    provide {
+        http.Client.Stub(.empty()), std.sys.Clock.Fixed,
+        WhisperHttpAsr(WhisperHttpConfig.whisper_cpp("http://127.0.0.1:8080")),
+    } {
+        http.ClientStubCtrl.on_post("/inference", 200u16, "{\"text\":\"[BLANK_AUDIO]\\n\"}")
+        let res = Asr.transcribe([0.0f32, 0.1f32])?
+        assert res.text == ""
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("authorization") == .None
+    }
+}
+
+test "HTTP ASR failures name the engine and status" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, WhisperHttpAsr(WhisperHttpConfig.openai("bad")) } {
+        http.ClientStubCtrl.on_post("/v1/audio/transcriptions", 401u16, "{\"error\":\"invalid key\"}")
+        let res = try Asr.transcribe([0.0f32])
+        let .Err(e) = res else { assert false; return }
+        assert e.message.contains("Whisper returned HTTP 401")
+        assert e.message.contains("invalid key")
+    }
+    assert (try parse_whisper_reply("<html>")) is .Err(_)
+    assert (try parse_deepgram_reply("{}")) is .Err(_)
+}
+
+test "Deepgram uploads raw WAV and reads the first alternative" {
+    let cfg = DeepgramConfig { api_key: "dg-test", language: "en" }
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, DeepgramAsr(move cfg) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/listen", 200u16,
+            "{\"metadata\":{\"channels\":1},\"results\":{\"channels\":[{\"alternatives\":[{\"transcript\":\"go back\",\"confidence\":0.99,\"words\":[]}]}]}}",
+        )
+        let pcm = synth_audio([.Speech(40u64)], ASR_RATE)
+        assert Asr.transcribe(pcm.view_of())?.text == "go back"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en"
+        assert sent[0].headers.get("authorization") == .Some("Token dg-test")
+        assert sent[0].headers.get("content-type") == .Some("audio/wav")
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        assert data == encode_wav16(pcm.view_of())?
+    }
+    assert parse_deepgram_reply("{\"results\":{\"channels\":[]}}")? == ""
+}
+
+@target(os: "macos")
+test "whisper-cli gets a WAV path, and the recording is deleted afterwards" {
+    // `echo` stands in for whisper-cli, so the transcript is the argument list.
+    provide { std.sys.Host, WhisperCliAsr(WhisperCliConfig { model_path: "tiny.bin", program: "echo" }) } {
+        let heard = Asr.transcribe([0.0f32, 0.1f32])?.text
+        assert heard.starts_with("--model tiny.bin --language en --no-timestamps --no-prints --file /")
+        assert heard.ends_with("speech.wav")
+        let path = heard[heard.find("/")?..heard.len()]
+        assert !std.sys.Fs.exists(path)?
+    }
+    provide { std.sys.Host, WhisperCliAsr(WhisperCliConfig { model_path: "tiny.bin", program: "false" }) } {
+        assert (try Asr.transcribe([0.0f32])) is .Err(_)
+    }
+    provide { std.sys.Host, WhisperCliAsr(WhisperCliConfig { model_path: "tiny.bin", program: "no-such-whisper" }) } {
+        let res = try Asr.transcribe([0.0f32])
+        let .Err(e) = res else { assert false; return }
+        assert e.message.contains("is it installed?")
+    }
+}
+
+/// Where the last voiced sample lies on the simulated clock.
+priv fn speech_end(ms: u64) -> u64 { SIM_START_MS + ms }
+
+test "an instant command runs within 300 ms of the last voiced frame" {
+    provide { std.tasks.PoolTasks } {
+        let turn = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(700u64), .Quiet(900u64)], "Scroll down.", 60u64)?
+        assert turn.transcript == "Scroll down."
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.source == "instant"
+        assert run.actions == 1u64
+        assert run.journal[0].line == "scroll down 5"
+
+        // Measured from where the speech really ends, not from where the VAD thinks it does.
+        let done = turn.timing.first_action_ms ?? 0u64
+        assert done > speech_end(1100u64)
+        assert done - speech_end(1100u64) < 300u64
+        let felt = turn.timing.voice_to_action_ms() ?? 9_999u64
+        assert felt < 300u64
+    }
+}
+
+test "an instant click also makes the 300 ms budget" {
+    provide { std.tasks.PoolTasks } {
+        let turn = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(700u64), .Quiet(900u64)], "click New Message", 60u64)?
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.source == "instant"
+        assert run.journal[0].line == "click 1"
+        assert run.journal[0].label == .Some("New Message")
+        assert (turn.timing.first_action_ms ?? 9_999u64) - speech_end(1100u64) < 300u64
+    }
+}
+
+test "early transcription overlaps the pause and beats waiting for the endpoint" {
+    provide { std.tasks.PoolTasks } {
+        let parts: Vec<SimSound> = [.Quiet(400u64), .Speech(700u64), .Quiet(900u64)]
+        let early = simulate_voice_turn(VoiceConfig {}, parts.view_of(), "scroll down", 60u64)?
+        // Transcript and screen are both ready before the turn is declared over.
+        assert early.timing.asr_start_ms < early.timing.endpoint_ms
+        assert early.timing.transcript_ready_ms <= early.timing.endpoint_ms
+        assert (early.timing.screen_ready_ms ?? 9_999u64) <= early.timing.endpoint_ms
+        assert early.timing.discarded == 0u64
+
+        // Same endpoint, so the whole difference is the overlap.
+        let plain = VoiceConfig { speculative: false, endpoint_ms: 240u64 }
+        let late = simulate_voice_turn(plain, parts.view_of(), "scroll down", 60u64)?
+        assert late.timing.asr_start_ms >= late.timing.last_voiced_ms + 240u64
+        let early_ms = early.timing.voice_to_action_ms() ?? 9_999u64
+        let late_ms = late.timing.voice_to_action_ms() ?? 0u64
+        // At least the 60 ms transcription and the 25 ms screen read, less one 20 ms frame.
+        assert early_ms + 65u64 <= late_ms
+    }
+}
+
+test "a slow transcript delays the action but never loses it" {
+    provide { std.tasks.PoolTasks } {
+        let turn = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(700u64), .Quiet(1500u64)], "scroll down", 600u64)?
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.source == "instant"
+        let felt = turn.timing.voice_to_action_ms() ?? 0u64
+        assert felt >= 780u64 && felt < 860u64
+    }
+}
+
+test "speech that resumes during the pause discards the early transcript" {
+    provide { std.tasks.PoolTasks } {
+        // The 220 ms gap starts a transcription; the words after it must cancel it.
+        let turn = simulate_voice_turn(
+            VoiceConfig {},
+            [.Quiet(400u64), .Speech(500u64), .Quiet(220u64), .Speech(500u64), .Quiet(900u64)],
+            "scroll down", 60u64,
+        )?
+        assert turn.timing.discarded == 1u64
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.actions == 1u64
+        assert (turn.timing.first_action_ms ?? 0u64) > speech_end(1620u64)
+        assert (turn.timing.first_action_ms ?? 9_999u64) < speech_end(1620u64) + 300u64
+    }
+}
+
+test "a command for the model waits for the full endpoint" {
+    provide { std.tasks.PoolTasks } {
+        let turn = simulate_voice_turn(
+            VoiceConfig {},
+            [.Quiet(400u64), .Speech(700u64), .Quiet(1000u64)],
+            "reply to Dana and say thanks", 60u64,
+        )?
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.source == "model"
+        assert run.outcome == .Done("handled by the model")
+        assert turn.timing.endpoint_ms - turn.timing.last_voiced_ms >= 520u64
+    }
+}
+
+test "silence, clicks, and wordless audio run nothing" {
+    provide { std.tasks.PoolTasks } {
+        let quiet = simulate_voice_turn(VoiceConfig {}, [.Quiet(1500u64)], "scroll down", 60u64)?
+        assert quiet.outcome is .NoSpeech
+        let click = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(40u64), .Quiet(1000u64)], "scroll down", 60u64)?
+        assert click.outcome is .NoSpeech
+        let hum = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(700u64), .Quiet(1500u64)], "[BLANK_AUDIO]", 60u64)?
+        assert hum.outcome is .NoSpeech
+        assert hum.transcript == ""
+    }
+}
+
+test "releasing push-to-talk ends the turn at once" {
+    provide { std.tasks.PoolTasks } {
+        // The stream ends 20 ms after the words do.
+        let turn = simulate_voice_turn(VoiceConfig {}, [.Quiet(400u64), .Speech(700u64), .Quiet(20u64)], "scroll down", 60u64)?
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.actions == 1u64
+        assert (turn.timing.first_action_ms ?? 9_999u64) - speech_end(1100u64) < 150u64
+    }
+}
+
+/// Observes a turn from outside, and stands in for engines that fail or stall.
+priv shareable service Probe {
+    fn saw_observe()
+    fn saw_warm()
+    /// Counts a transcription and returns its number, from 1.
+    fn saw_transcribe() -> u64
+    fn observes() -> u64
+    fn warms() -> u64
+    fn transcribes() -> u64
+}
+
+priv layer ProbeState: Probe {
+    let reads: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+    let warmed: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+    let heard: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+
+    fn saw_observe() { std.sync.Shared.with_mutex(reads) { n => n += 1u64 } }
+    fn saw_warm() { std.sync.Shared.with_mutex(warmed) { n => n += 1u64 } }
+    fn saw_transcribe() -> u64 { std.sync.Shared.with_mutex(heard) { n => { n += 1u64; n } } }
+    fn observes() -> u64 { std.sync.Shared.with_mutex(reads) { n => n } }
+    fn warms() -> u64 { std.sync.Shared.with_mutex(warmed) { n => n } }
+    fn transcribes() -> u64 { std.sync.Shared.with_mutex(heard) { n => n } }
+}
+
+priv layer ProbeEnv: core.Environment needs { core.Environment, Probe } {
+    fn observe(image: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
+        let obs = core.Environment.observe(image, som)?
+        Probe.saw_observe()
+        obs
+    }
+    ..
+}
+
+priv layer ProbePlanner: core.Planner needs { Probe } {
+    fn name() -> str { "probe" }
+    fn warm(system: str) {
+        if system == core.system_prompt() { Probe.saw_warm() }
+    }
+    fn stream(_system: str, _messages: [core.ChatMessage], _on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        fail core.WingsuitError.new("the model must not be called")
+    }
+}
+
+/// Refuses to finish until the screen has been read, which only happens if both run at once.
+priv layer RendezvousAsr: Asr needs { Probe, std.sys.Clock } {
+    fn name() -> str { "rendezvous" }
+    fn transcribe(_pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        let _ = Probe.saw_transcribe()
+        for _ in 0..2_000u64 {
+            if Probe.observes() > 0u64 { return AsrResult { text: "scroll down" } }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        fail core.WingsuitError.new("the screen was not read while transcribing")
+    }
+}
+
+/// Fails its first `failures` calls.
+priv layer FlakyAsr(failures: u64): Asr needs { Probe } {
+    fn name() -> str { "flaky" }
+    fn transcribe(_pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        if Probe.saw_transcribe() <= failures { fail core.WingsuitError.new("network down") }
+        AsrResult { text: "scroll down" }
+    }
+}
+
+priv layer PressedStop: core.InterruptSvc {
+    fn is_stopped() -> bool { true }
+    fn human_active(_within_ms: u64) -> bool { false }
+    fn stop() {}
+    fn reset() {}
+}
+
+/// 400 ms of quiet, 700 ms of speech, 1 s of quiet.
+priv fn one_command() -> Vec<f32> {
+    synth_audio([.Quiet(400u64), .Speech(700u64), .Quiet(1000u64)], 48_000u32)
+}
+
+test "transcription really runs beside the screen read, which the pilot then reuses" {
+    provide {
+        std.sys.Clock.Live, std.tasks.PoolTasks, ProbeState,
+        VoiceSimDesktop(core.SimState.new()), core.SimEnv, ProbeEnv, core.SimClock,
+        ScriptedAudio(one_command(), 48_000u32), RendezvousAsr, ProbePlanner,
+        core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+    } {
+        let turn = run_voice_turn(VoiceConfig {}, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+        let .Ran(run) = turn.outcome else { assert false; return }
+        assert run.source == "instant"
+        assert Probe.transcribes() == 1u64
+        assert Probe.warms() == 1u64
+        // One read served both the speculation and the pilot.
+        assert Probe.observes() == 1u64
+    }
+}
+
+test "a failed early transcription is retried once, then reported" {
+    provide {
+        std.tasks.PoolTasks, ProbeState,
+        VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+        ScriptedAudio(one_command(), 48_000u32), FlakyAsr(1u64), ProbePlanner,
+        core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+    } {
+        let turn = run_voice_turn(VoiceConfig {}, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+        assert turn.outcome is .Ran(_)
+        assert Probe.transcribes() == 2u64
+    }
+    provide {
+        std.tasks.PoolTasks, ProbeState,
+        VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+        ScriptedAudio(one_command(), 48_000u32), FlakyAsr(9u64), ProbePlanner,
+        core.NoDecider, core.NeverInterrupt, core.NullOverlay, core.NullAudit,
+    } {
+        let res = try run_voice_turn(VoiceConfig {}, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())
+        let .Err(e) = res else { assert false; return }
+        assert e.message == "network down"
+        assert Probe.transcribes() == 2u64
+    }
+}
+
+test "the kill switch ends a turn before anything runs" {
+    provide {
+        std.tasks.PoolTasks,
+        VoiceSimDesktop(core.SimState.new()), core.SimEnv, core.SimClock,
+        ScriptedAudio(one_command(), 48_000u32), StubAsr("scroll down", 60u64), VoiceSimPlanner(450u64),
+        core.NoDecider, PressedStop, core.NullOverlay, core.NullAudit,
+    } {
+        let turn = run_voice_turn(VoiceConfig {}, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+        assert turn.outcome is .Stopped
+    }
+}
+
+test "a prefetched screen is served once, and never when stale or for a screenshot" {
+    provide {
+        ProbeState, VoiceSimDesktop(core.SimState.new()), core.SimEnv, ProbeEnv, core.SimClock,
+    } {
+        let now = core.ClockSvc.now_ms()
+        let marked = core.Observation { app: "Prefetched" }
+        provide { PrefetchedEnvironment(.Some(marked.clone()), now, 400u64) } {
+            assert core.Environment.observe(.Never, false)?.app == "Prefetched"
+            assert core.Environment.observe(.Never, false)?.app == "Mail"
+        }
+        provide { PrefetchedEnvironment(.Some(marked.clone()), now, 400u64) } {
+            assert core.Environment.observe(.Always, false)?.image_jpeg is .Some(_)
+        }
+        core.ClockSvc.sleep_ms(500u64)
+        provide { PrefetchedEnvironment(.Some(marked), now, 400u64) } {
+            assert core.Environment.observe(.Never, false)?.app == "Mail"
+        }
+    }
+}

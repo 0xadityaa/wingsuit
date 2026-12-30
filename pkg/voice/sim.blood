@@ -1,0 +1,112 @@
+/// Offline voice simulator: synthetic speech, simulated desktop, and simulated time.
+/// Every duration it reports is virtual, so results are identical on every machine.
+namespace voice
+
+/// One stretch of a synthetic recording.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum SimSound {
+    /// Speech-like tone, in milliseconds.
+    Speech(u64),
+    /// Room noise near -66 dBFS, in milliseconds.
+    Quiet(u64),
+}
+
+/// Render `parts` as mono audio at `rate`. The same parts always give the same samples.
+pub fn synth_audio(parts: [SimSound], rate: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let noise = std.rand.seeded(7u64)
+    let phase = 0.0f64
+    let step = 2.0 * std.f64.PI * 180.0 / rate.to_f64()
+    for part in parts {
+        let (ms, gain) = match part {
+            .Speech(ms) => (ms, 0.3f64),
+            .Quiet(ms) => (ms, 0.0f64),
+        }
+        for _ in 0..ms * rate.to_u64() / 1000u64 {
+            let tone = std.f64.sin(phase) + 0.5 * std.f64.sin(phase * 3.0)
+            let hiss = (noise.unit() - 0.5) * 0.0018
+            out.push((tone * gain + hiss).to_f32())
+            phase = phase + step
+        }
+    }
+    out
+}
+
+priv fn playback_start() -> u64 needs { core.ClockSvc } { core.ClockSvc.now_ms() }
+
+/// Plays a recording in time with `core.ClockSvc`, starting when the layer is provided. A read
+/// waits until its block would have been captured; one that is late gets it at once. The stream
+/// ends after the last sample.
+pub layer ScriptedAudio(move samples: Vec<f32>, rate: u32): AudioSource needs { core.ClockSvc } {
+    let start_ms: u64 = playback_start()
+    // Only the listening task reads, so this lock is never contended.
+    let position: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+
+    fn read(mut out: [f32]) -> AudioBlock fails { core.WingsuitError } {
+        let at = std.sync.Shared.with_mutex(position) { p => p }
+        let n = std.num.min(out.len(), samples.len() - at)
+        for i in 0..n { out[i] = samples[at + i] }
+        std.sync.Shared.with_mutex(position) { p => p += n }
+        let end_ms = start_ms + (at + n) * 1000u64 / rate.to_u64()
+        let now = core.ClockSvc.now_ms()
+        if end_ms > now { core.ClockSvc.sleep_ms(end_ms - now) }
+        AudioBlock { samples: n, end_ms }
+    }
+}
+
+priv layer VoiceSimDesktop(move initial: core.SimState): core.SimHandle {
+    let cell: std.sync.Shared<std.sync.Mutex<core.SimState>> = std.sync.Shared.new_mutex(move initial)
+
+    fn observe(image: core.ImagePolicy) -> core.Observation {
+        std.sync.Shared.with_mutex(cell) { st => st.observe(image) }
+    }
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        std.sync.Shared.with_mutex(cell) { st => st.perform(action, obs)? }
+    }
+    fn settle(timeout_ms: u64) -> core.SettleResult {
+        std.sync.Shared.with_mutex(cell) { st => st.settle(timeout_ms) }
+    }
+    fn now_ms() -> u64 { std.sync.Shared.with_mutex(cell) { st => st.clock_ms } }
+    fn sleep_ms(ms: u64) { std.sync.Shared.with_mutex(cell) { st => st.clock_ms += ms } }
+}
+
+/// Answers every task with `done` after a fixed delay.
+priv layer VoiceSimPlanner(reply_ms: u64): core.Planner needs { core.ClockSvc } {
+    fn name() -> str { "voice-sim" }
+    fn warm(_system: str) {}
+    fn stream(_system: str, _messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        core.ClockSvc.sleep_ms(reply_ms)
+        let _ = on_chunk(.Text("done \"handled by the model\"\n"))
+    }
+}
+
+/// Simulated time at which `simulate_voice_turn` starts playing its audio.
+pub const SIM_START_MS: u64 = 1000u64
+
+/// Run one voice turn on the simulated desktop (25 ms screen read, 10 ms action). The ASR hears
+/// `text` after `asr_ms`, and the audio is `parts` at `cfg.capture_rate`. Provide
+/// `std.tasks.PoolTasks`; only the caller's task moves simulated time, so threads do not affect it.
+pub fn simulate_voice_turn(
+    cfg: VoiceConfig,
+    parts: [SimSound],
+    text: str,
+    asr_ms: u64,
+) -> VoiceTurn needs { std.tasks.Tasks } fails { core.WingsuitError } {
+    let samples = synth_audio(parts, cfg.capture_rate)
+    let desktop = core.SimState.new()
+    desktop.clock_ms = SIM_START_MS
+    provide {
+        VoiceSimDesktop(move desktop),
+        core.SimEnv,
+        core.SimClock,
+        ScriptedAudio(move samples, cfg.capture_rate),
+        StubAsr(text, asr_ms),
+        VoiceSimPlanner(450u64),
+        core.NoDecider,
+        core.NeverInterrupt,
+        core.NullOverlay,
+        core.NullAudit,
+    } {
+        run_voice_turn(cfg, core.PilotConfig { platform: .Sim }, .None, mut core.RepeatState.new())?
+    }
+}

@@ -1,0 +1,368 @@
+/// Compact 1-line action DSL (4-8 tokens vs 25-40 for JSON tool calls), parser, and streaming splitter.
+namespace core
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Target {
+    Element(u64),
+    Point { x: f64, y: f64 },
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ScrollDir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+pub fn ScrollDir.name(d: ScrollDir) -> str {
+    match d {
+        .Up => "up",
+        .Down => "down",
+        .Left => "left",
+        .Right => "right",
+    }
+}
+
+pub fn ScrollDir.parse(s: str) -> Option<ScrollDir> {
+    match std.text.ascii_lower_str(s) {
+        "up" => .Some(.Up),
+        "down" => .Some(.Down),
+        "left" => .Some(.Left),
+        "right" => .Some(.Right),
+        _ => .None,
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub enum Action {
+    Click { target: Target, button: MouseButton, count: u64 },
+    Hover(Target),
+    Fill { id: u64, text: str },
+    Select { id: u64, option: str },
+    Type(str),
+    Key(str),
+    Menu(str),
+    Scroll { target: Option<Target>, dir: ScrollDir, amount: u64 },
+    Drag { from: Target, to: Target },
+    Zoom(Target),
+    Open(str),
+    Url(str),
+    Wait(f64),
+    Expect(str),
+    Look,
+    Note(str),
+    Say(str),
+    Ask(str),
+    Done(str),
+}
+
+pub fn Action.element_id(a: Action) -> Option<u64> {
+    match a {
+        .Click { target: .Element(id), .. } => .Some(id),
+        .Hover(.Element(id)) => .Some(id),
+        .Fill { id, .. } => .Some(id),
+        .Select { id, .. } => .Some(id),
+        .Scroll { target: .Some(.Element(id)), .. } => .Some(id),
+        .Zoom(.Element(id)) => .Some(id),
+        _ => .None,
+    }
+}
+
+pub fn Action.is_blind(a: Action) -> bool {
+    a is .Type(_) | .Key(_)
+}
+
+pub fn Action.ends_run(a: Action) -> bool {
+    a is .Done(_) | .Ask(_)
+}
+
+pub fn Action.is_mutating(a: Action) -> bool {
+    !(a is .Wait(_) | .Look | .Zoom(_) | .Note(_) | .Say(_) | .Ask(_) | .Done(_) | .Expect(_) | .Hover(_))
+}
+
+pub fn Action.retargeted(a: Action, new_id: u64) -> Action {
+    match a {
+        .Click { target: .Element(_), button, count } => .Click { target: .Element(new_id), button, count },
+        .Hover(.Element(_)) => .Hover(.Element(new_id)),
+        .Fill { text, .. } => .Fill { id: new_id, text: text.clone() },
+        .Select { option, .. } => .Select { id: new_id, option: option.clone() },
+        .Scroll { target: .Some(.Element(_)), dir, amount } => .Scroll { target: .Some(.Element(new_id)), dir, amount },
+        .Zoom(.Element(_)) => .Zoom(.Element(new_id)),
+        other => other.clone(),
+    }
+}
+
+pub fn quote_dsl(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len() + 2u64)
+    buf.push_byte('"')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '\\' { buf.push_str("\\\\") }
+        else if b == '"' { buf.push_str("\\\"") }
+        else if b == '\n' { buf.push_str("\\n") }
+        else if b == '\r' { buf.push_str("\\r") }
+        else if b == '\t' { buf.push_str("\\t") }
+        else { buf.push_byte(b) }
+    }
+    buf.push_byte('"')
+    let opt: Option<str> = try std.text.from_utf8_slice(buf.view_of())
+    opt ?? "\"\""
+}
+
+priv fn fmt_target(t: Target) -> str {
+    match t {
+        .Element(id) => "$id",
+        .Point { x, y } => "@${x.to_i64()},${y.to_i64()}",
+    }
+}
+
+pub fn Action.line(a: Action) -> str {
+    match a {
+        .Click { target, button, count } => {
+            let s = "click ${fmt_target(target)}"
+            if button == .Right { s.push(" right") }
+            if count == 2u64 { s.push(" double") }
+            s
+        },
+        .Hover(target) => "hover ${fmt_target(target)}",
+        .Fill { id, text } => "fill $id ${quote_dsl(text)}",
+        .Select { id, option } => "select $id ${quote_dsl(option)}",
+        .Type(text) => "type ${quote_dsl(text)}",
+        .Key(combo) => "key $combo",
+        .Menu(path) => "menu ${quote_dsl(path)}",
+        .Scroll { target, dir, amount } => {
+            match target {
+                .Some(t) => "scroll ${fmt_target(t)} ${dir.name()} $amount",
+                .None => "scroll ${dir.name()} $amount",
+            }
+        },
+        .Drag { from, to } => "drag ${fmt_target(from)} to ${fmt_target(to)}",
+        .Zoom(target) => "zoom ${fmt_target(target)}",
+        .Open(app) => "open ${quote_dsl(app)}",
+        .Url(u) => "url ${quote_dsl(u)}",
+        .Wait(secs) => "wait $secs",
+        .Expect(text) => "expect ${quote_dsl(text)}",
+        .Look => "look",
+        .Note(text) => "note ${quote_dsl(text)}",
+        .Say(text) => "say ${quote_dsl(text)}",
+        .Ask(text) => "ask ${quote_dsl(text)}",
+        .Done(text) => "done ${quote_dsl(text)}",
+    }
+}
+
+priv struct Token {
+    text: str,
+    quoted: bool,
+}
+
+priv fn tokenize_line(line: str) -> Vec<Token> {
+    let tokens: Vec<Token> = []
+    let buf = std.bytes.Bytes.new()
+    let in_quote = false
+    let escaped = false
+    let was_quoted = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if in_quote {
+            if escaped {
+                if b == 'n' { buf.push_byte('\n') }
+                else if b == 't' { buf.push_byte('\t') }
+                else if b == 'r' { buf.push_byte('\r') }
+                else { buf.push_byte(b) }
+                escaped = false
+            } else if b == '\\' {
+                escaped = true
+            } else if b == '"' {
+                in_quote = false
+            } else {
+                buf.push_byte(b)
+            }
+        } else if b == '"' && buf.len() == 0u64 && !was_quoted {
+            in_quote = true
+            was_quoted = true
+        } else if b == ' ' || b == '\t' {
+            if buf.len() > 0u64 || was_quoted {
+                let opt_s: Option<str> = try std.text.from_utf8_slice(buf.view_of())
+                let s = opt_s ?? ""
+                tokens.push(Token { text: s, quoted: was_quoted })
+                buf.clear()
+                was_quoted = false
+            }
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    if buf.len() > 0u64 || was_quoted {
+        let opt_s2: Option<str> = try std.text.from_utf8_slice(buf.view_of())
+        let s = opt_s2 ?? ""
+        tokens.push(Token { text: s, quoted: was_quoted })
+    }
+    tokens
+}
+
+priv fn parse_target(tok: Token) -> Option<Target> {
+    if tok.quoted || tok.text.is_empty() { return .None }
+    if tok.text.starts_with("@") {
+        let rest = tok.text[1..tok.text.len()].clone()
+        let parts = rest.split(",")
+        if parts.len() != 2u64 { return .None }
+        let .Ok(x) = try std.num.parse_f64(parts[0].trim()) else { return .None }
+        let .Ok(y) = try std.num.parse_f64(parts[1].trim()) else { return .None }
+        return .Some(.Point { x, y })
+    }
+    let parsed_u: Option<u64> = try std.num.parse_u64(tok.text)
+    match parsed_u {
+        .Some(id) => .Some(.Element(id)),
+        .None => .None,
+    }
+}
+
+priv fn join_args(args: [Token], start: u64) -> Option<str> {
+    if start >= args.len() { return .None }
+    if args[start].quoted { return .Some(args[start].text.clone()) }
+    let out = args[start].text.clone()
+    for i in (start + 1u64)..args.len() {
+        out.push(" ")
+        out.push(args[i].text)
+    }
+    .Some(out)
+}
+
+/// Parse one DSL line. Returns `.None` for blanks, comments, fences, and prose.
+pub fn parse_action(raw: str) -> Option<Action> {
+    let trimmed = raw.trim()
+    let line = if trimmed.starts_with("- ") { trimmed[2..trimmed.len()].trim() } else { trimmed }
+    if line.is_empty() || line.starts_with("#") || line.starts_with("```") { return .None }
+    let tokens = tokenize_line(line)
+    if tokens.is_empty() || tokens[0].quoted { return .None }
+    let verb = std.text.ascii_lower_str(tokens[0].text)
+    let args = tokens.view_of()[1..tokens.len()]
+    match verb {
+        "click" => {
+            if args.is_empty() { return .None }
+            let .Some(target) = parse_target(args[0]) else { return .None }
+            let button = MouseButton.Left
+            let count = 1u64
+            for i in 1..args.len() {
+                let flag = std.text.ascii_lower_str(args[i].text)
+                if flag == "right" { button = .Right }
+                else if flag == "double" { count = 2u64 }
+            }
+            .Some(.Click { target, button, count })
+        },
+        "hover" => {
+            if args.is_empty() { return .None }
+            let .Some(target) = parse_target(args[0]) else { return .None }
+            .Some(.Hover(target))
+        },
+        "fill" => {
+            if args.len() < 2u64 || args[0].quoted { return .None }
+            let opt_id: Option<u64> = try std.num.parse_u64(args[0].text)
+            let .Some(id) = opt_id else { return .None }
+            let .Some(text) = join_args(args, 1u64) else { return .None }
+            .Some(.Fill { id, text })
+        },
+        "select" => {
+            if args.len() < 2u64 || args[0].quoted { return .None }
+            let opt_id: Option<u64> = try std.num.parse_u64(args[0].text)
+            let .Some(id) = opt_id else { return .None }
+            let .Some(option) = join_args(args, 1u64) else { return .None }
+            .Some(.Select { id, option })
+        },
+        "type" => join_args(args, 0u64).map { move t => Action.Type(t) },
+        "key" => {
+            if args.is_empty() || args[0].quoted { return .None }
+            .Some(.Key(std.text.ascii_lower_str(args[0].text)))
+        },
+        "menu" => join_args(args, 0u64).map { move m => Action.Menu(m) },
+        "scroll" => {
+            if args.is_empty() { return .None }
+            let idx = 0u64
+            let target: Option<Target> = .None
+            if parse_target(args[0]) is .Some(t) {
+                target = .Some(t)
+                idx = 1u64
+            }
+            if idx >= args.len() { return .None }
+            let .Some(dir) = ScrollDir.parse(args[idx].text) else { return .None }
+            let raw_amt = if idx + 1u64 < args.len() {
+                let opt_amt: Option<u64> = try std.num.parse_u64(args[idx + 1u64].text)
+                opt_amt ?? 3u64
+            } else { 3u64 }
+            let amount = if raw_amt < 1u64 { 1u64 } else if raw_amt > 50u64 { 50u64 } else { raw_amt }
+            .Some(.Scroll { target, dir, amount })
+        },
+        "drag" => {
+            let ends: Vec<Token> = []
+            for tok in args {
+                if tok.quoted || std.text.ascii_lower_str(tok.text) != "to" {
+                    ends.push(tok.clone())
+                }
+            }
+            if ends.len() != 2u64 { return .None }
+            let .Some(from) = parse_target(ends[0]) else { return .None }
+            let .Some(to) = parse_target(ends[1]) else { return .None }
+            .Some(.Drag { from, to })
+        },
+        "zoom" => {
+            if args.is_empty() { return .None }
+            let .Some(target) = parse_target(args[0]) else { return .None }
+            .Some(.Zoom(target))
+        },
+        "open" => join_args(args, 0u64).map { move a => Action.Open(a) },
+        "url" => join_args(args, 0u64).map { move u => Action.Url(u) },
+        "wait" => {
+            let secs = if args.is_empty() { 0.5 } else { let opt_s: Option<f64> = try std.num.parse_f64(args[0].text); opt_s ?? 0.5 }
+            let clamped = if secs < 0.0 { 0.0 } else if secs > 10.0 { 10.0 } else { secs }
+            .Some(.Wait(clamped))
+        },
+        "expect" => join_args(args, 0u64).map { move t => Action.Expect(t) },
+        "look" => .Some(.Look),
+        "note" => join_args(args, 0u64).map { move t => Action.Note(t) },
+        "say" => join_args(args, 0u64).map { move t => Action.Say(t) },
+        "ask" => join_args(args, 0u64).map { move t => Action.Ask(t) },
+        "done" => .Some(.Done(join_args(args, 0u64) ?? "")),
+        _ => .None,
+    }
+}
+
+/// Turns arbitrary streamed text chunks into complete lines as early as possible.
+pub struct LineSplitter {
+    priv buffer: str = "",
+}
+
+pub fn LineSplitter.new() -> LineSplitter { LineSplitter {} }
+
+pub fn LineSplitter.feed(mut s: LineSplitter, chunk: str) -> Vec<str> {
+    s.buffer.push(chunk)
+    let lines: Vec<str> = []
+    loop (start: u64 = 0u64) {
+        let nl = try s.buffer.find_from("\n", start)
+        match nl {
+            .Ok(pos) => {
+                lines.push(s.buffer[start..pos].clone())
+                continue(pos + 1u64)
+            },
+            .Err(_) => {
+                if start > 0u64 {
+                    let rest = s.buffer[start..s.buffer.len()].clone()
+                    s.buffer = rest
+                }
+                break lines
+            },
+        }
+    }
+}
+
+pub fn LineSplitter.flush(mut s: LineSplitter) -> Option<str> {
+    let rest = s.buffer.clone()
+    s.buffer = ""
+    if rest.trim().is_empty() { .None } else { .Some(rest) }
+}

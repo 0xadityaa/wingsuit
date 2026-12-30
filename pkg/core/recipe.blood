@@ -1,0 +1,247 @@
+/// Saved recipes (zero-model replay with semantic + fuzzy fallback) and BLAKE3 hash-chained audit log.
+namespace core
+
+priv fn hex_digits() -> [u8; 16] {
+    ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+}
+
+pub fn bytes_to_hex(bytes: [u8]) -> str {
+    let digits = hex_digits()
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2u64)
+    for b in bytes {
+        out.push_byte(digits[(b >> 4u8).to_u64()])
+        out.push_byte(digits[(b & 0x0fu8).to_u64()])
+    }
+    let opt_hex: Option<str> = try std.text.from_utf8_slice(out.view_of())
+    opt_hex ?? ""
+}
+
+pub fn blake3_hex(text: str) -> str {
+    let digest = std.hash.blake3(std.bytes.of_str(text).view_of())
+    bytes_to_hex(digest)
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct RecipeStep {
+    pub line: str,
+    pub role: Option<str> = .None,
+    pub label: Option<str> = .None,
+    pub key: Option<str> = .None,
+}
+
+/// Resolve this step's element on a freshly read screen:
+/// 1) exact semantic key match, 2) unique (role, label) match, 3) dominant fuzzy match.
+pub fn RecipeStep.resolve(step: RecipeStep, obs: Observation) -> Option<UIElement> {
+    if step.key is .Some(k) {
+        for e in obs.elements {
+            if e.key == k { return .Some(e.clone()) }
+        }
+    }
+    let .Some(label) = step.label else { return .None }
+    if label.is_empty() { return .None }
+    let matches: Vec<UIElement> = []
+    for e in obs.elements {
+        let role_ok = match step.role {
+            .Some(r) => e.role == r,
+            .None => true,
+        }
+        if role_ok && e.label == label {
+            matches.push(e.clone())
+        }
+    }
+    if matches.len() > 1u64 {
+        let ctrls: Vec<UIElement> = []
+        for m in matches {
+            if m.role != "text" && m.role != "heading" {
+                ctrls.push(m.clone())
+            }
+        }
+        if ctrls.len() == 1u64 { return .Some(ctrls[0].clone()) }
+        return .None
+    }
+    if matches.len() == 1u64 { return .Some(matches[0].clone()) }
+
+    // Pass 3: Blood `pkg/fuzzy` fallback for minor label updates (e.g. "Save" -> "Save changes")
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let needle = std.bytes.of_str(label)
+    let best_score: i64 = 0
+    let second_score: i64 = 0
+    let best: Option<UIElement> = .None
+    for e in obs.elements {
+        if e.label.is_empty() { continue }
+        let role_ok = match step.role {
+            .Some(r) => e.role == r,
+            .None => e.role != "text" && e.role != "heading",
+        }
+        if !role_ok { continue }
+        let hay = std.bytes.of_str(e.label)
+        if matcher.score_only(needle.view_of(), hay.view_of()) is .Some(sc) {
+            if sc > best_score {
+                second_score = best_score
+                best_score = sc
+                best = .Some(e.clone())
+            } else if sc > second_score {
+                second_score = sc
+            }
+        }
+    }
+    if best_score >= 40 && best_score - second_score >= 12 {
+        return best
+    }
+    .None
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct Recipe {
+    pub task: str,
+    pub app: str,
+    pub steps: Vec<RecipeStep>,
+    pub recorded_with: str,
+    pub recorded_at_ms: u64,
+    pub clean: bool = true,
+}
+
+/// Build a recipe from a completed run's flight recorder journal.
+pub fn recipe_from_journal(
+    task: str,
+    app: str,
+    journal: [JournalEntry],
+    recorded_with: str,
+    now_ms: u64,
+) -> Recipe {
+    let clean = true
+    let steps: Vec<RecipeStep> = []
+    for entry in journal {
+        if !entry.ok || entry.secret {
+            clean = false
+        }
+        if entry.ok && !entry.line.starts_with("wait ") && !entry.line.starts_with("expect ") && !entry.line.starts_with("note ") {
+            steps.push(RecipeStep {
+                line: entry.line.clone(),
+                role: entry.role.clone(),
+                label: entry.label.clone(),
+                key: entry.key.clone(),
+            })
+        }
+    }
+    Recipe { task: task.clone(), app: app.clone(), steps, recorded_with: recorded_with.clone(), recorded_at_ms: now_ms, clean }
+}
+
+/// A recipe is safe to persist/replay only if clean and free of raw coordinates or drags.
+pub fn Recipe.is_replayable(r: Recipe) -> bool {
+    if !r.clean || r.steps.is_empty() { return false }
+    for step in r.steps {
+        let .Some(action) = parse_action(step.line) else { return false }
+        if action is .Click { target: .Point { .. }, .. } { return false }
+        if action is .Drag { .. } { return false }
+        if action.element_id() is .Some(_) && step.key is .None { return false }
+    }
+    true
+}
+
+pub fn normalize_task_key(task: str) -> str {
+    let lower = std.text.ascii_lower_str(task.trim())
+    let parts = lower.split(" ")
+    let kept: Vec<str> = []
+    for p in parts {
+        let t = p.trim()
+        if !t.is_empty() { kept.push(t) }
+    }
+    let joined = std.text.join(kept, " ")
+    loop {
+        if joined.ends_with(".") || joined.ends_with("!") || joined.ends_with("?") {
+            joined = joined[0..joined.len() - 1u64].trim()
+            continue
+        }
+        break joined
+    }
+}
+
+pub fn recipe_filename(app: str, task: str) -> str {
+    let input = std.text.ascii_lower_str(app)
+    input.push("\n")
+    input.push(normalize_task_key(task))
+    let digest = blake3_hex(input)
+    let out = digest[0..16].clone()
+    out.push(".json")
+    out
+}
+
+/// Genesis hash for the BLAKE3 audit chain (64 zeros).
+pub fn audit_genesis() -> str {
+    "0000000000000000000000000000000000000000000000000000000000000000"
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AuditRecord {
+    pub prev: str,
+    pub hash: str,
+    pub body: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AuditBody {
+    pub at_ms: u64,
+    pub task: str,
+    pub app: str,
+    pub action: str,
+    pub verdict: str,
+    pub result: str,
+    pub source: str,
+    pub target: Option<str> = .None,
+    pub approved: Option<bool> = .None,
+}
+
+pub fn compute_audit_hash(prev: str, body: str) -> str {
+    let combined = prev.clone()
+    combined.push(body)
+    blake3_hex(combined)
+}
+
+/// Append one hash-chained line to an in-memory JSONL audit buffer and return the new tail hash.
+pub fn make_audit_record(prev_hash: str, task: str, entry: JournalEntry) -> AuditRecord {
+    let target: Option<str> = match entry.label {
+        .Some(lbl) => {
+            let role = entry.role ?? ""
+            .Some("$role \"$lbl\"")
+        },
+        .None => .None,
+    }
+    let body_struct = AuditBody {
+        at_ms: entry.at_ms,
+        task: task.clone(),
+        app: entry.app.clone(),
+        action: entry.line.clone(),
+        verdict: entry.verdict.clone(),
+        result: entry.result.clone(),
+        source: entry.source.clone(),
+        target,
+        approved: entry.approved,
+    }
+    let body_json = std.json.encode(body_struct)
+    let hash = compute_audit_hash(prev_hash, body_json)
+    AuditRecord { prev: prev_hash.clone(), hash, body: body_json }
+}
+
+/// Verify an entire JSONL audit chain. Returns `(intact_count, first_broken_line_1_based)`.
+pub fn verify_audit_jsonl(content: str) -> (u64, Option<u64>) {
+    let prev = audit_genesis()
+    let count: u64 = 0u64
+    let lines = content.split("\n")
+    for raw in lines {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        count += 1u64
+        let parsed = try std.json.decode<AuditRecord>(line)
+        match parsed {
+            .Err(_) => return (count - 1u64, .Some(count)),
+            .Ok(rec) => {
+                if rec.prev != prev { return (count - 1u64, .Some(count)) }
+                let expected = compute_audit_hash(rec.prev, rec.body)
+                if rec.hash != expected { return (count - 1u64, .Some(count)) }
+                prev = rec.hash
+            },
+        }
+    }
+    (count, .None)
+}

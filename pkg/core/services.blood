@@ -1,0 +1,97 @@
+/// Effect service boundaries for Wingsuit.
+/// Every external dependency (OS body, LLM planner, Tier-2 decider, overlay, interrupt tap, clock, audit sink)
+/// is resolved statically at compile time via Blood `provide { ... }`.
+namespace core
+
+/// The body: reads screen/tree, executes actions, waits for settle, optionally zooms.
+pub service Environment {
+    fn observe(image: ImagePolicy, som: bool) -> Observation fails { WingsuitError }
+    fn perform(action: Action, obs: Observation) -> str fails { WingsuitError }
+    fn settle(timeout_ms: u64, quick: bool) -> SettleResult
+    fn meaning(action: Action) -> Option<str>
+    fn zoom(target: Target, obs: Observation) -> Option<Vec<u8>>
+}
+
+/// The brain: any model capable of streaming text lines.
+pub service Planner {
+    fn name() -> str
+    fn warm(system: str)
+    /// Stream text chunks & usage into `on_chunk`. Return `false` from `on_chunk` to cancel early!
+    fn stream(system: str, messages: [ChatMessage], on_chunk: PlanChunk -> bool) fails { WingsuitError }
+}
+
+/// Tier-2 safety classifier (Gemini Decision, Jev, fast LLM, or local heuristic).
+pub service Decider {
+    fn name() -> str
+    fn decide(context: str, image_jpeg: Option<[u8]>, questions: [Question]) -> Map<str, Answer> fails { WingsuitError }
+}
+
+/// Human-always-wins kill switch & activity detector.
+pub service InterruptSvc {
+    fn is_stopped() -> bool
+    fn human_active(within_ms: u64) -> bool
+    fn stop()
+    fn reset()
+}
+
+/// Visual HUD overlay + approval prompt hook.
+pub service OverlaySvc {
+    fn emit(event: PilotEvent)
+    fn confirm(action: Action, reason: str) -> bool
+}
+
+/// Monotonic millisecond clock (replaceable with deterministic clock in tests).
+pub service ClockSvc {
+    fn now_ms() -> u64
+    fn sleep_ms(ms: u64)
+}
+
+/// Append-only audit sink.
+pub service AuditSink {
+    fn append(task: str, entry: JournalEntry)
+}
+
+/// No-op overlay that auto-declines confirmations (safe default for headless runs).
+pub layer NullOverlay: OverlaySvc {
+    fn emit(_event: PilotEvent) {}
+    fn confirm(_action: Action, _reason: str) -> bool { false }
+}
+
+/// Auto-approve overlay strictly for isolated simulators and benchmarks.
+pub layer AutoApproveOverlay: OverlaySvc {
+    fn emit(_event: PilotEvent) {}
+    fn confirm(_action: Action, _reason: str) -> bool { true }
+}
+
+/// No-op audit sink for tests/benchmarks.
+pub layer NullAudit: AuditSink {
+    fn append(_task: str, _entry: JournalEntry) {}
+}
+
+/// Always-safe offline interrupt state for single-shot CLI/tests.
+pub layer NeverInterrupt: InterruptSvc {
+    fn is_stopped() -> bool { false }
+    fn human_active(_within_ms: u64) -> bool { false }
+    fn stop() {}
+    fn reset() {}
+}
+
+/// Offline no-decider layer (Tier-1 rules + fail-closed confirms).
+pub layer NoDecider: Decider {
+    fn name() -> str { "none" }
+    fn decide(_context: str, _image_jpeg: Option<[u8]>, _questions: [Question]) -> Map<str, Answer> fails { WingsuitError } {
+        fail WingsuitError.new("no decider configured")
+    }
+}
+
+/// System monotonic clock layer backed by `std.sys.Clock`.
+pub layer SysClock: ClockSvc needs { std.sys.Clock } {
+    fn now_ms() -> u64 {
+        std.sys.Clock.now() / 1_000_000u64
+    }
+    fn sleep_ms(ms: u64) {
+        if ms > 0u64 {
+            std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+        }
+    }
+}

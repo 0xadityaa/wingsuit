@@ -1,0 +1,205 @@
+/// Exhaustive formal model checks (`pkg/verify`) proving Wingsuit's safety-gate and loop invariants
+/// across every reachable state — PLUS negative mutation checks proving every guard is load-bearing.
+namespace core
+
+/// Abstract state of the Pilot + Safety Gate execution machine.
+/// `phase`: 0 = Ready, 1 = Paused (human active), 2 = PendingConfirm, 3 = Stopped (kill switch).
+@derive(std.Eq, std.Ord, std.Hash, std.Copy)
+pub struct SafetyState {
+    pub phase: u8,
+    pub executed_blocked: bool,
+    pub executed_declined: bool,
+    pub executed_while_stopped: bool,
+    pub executed_while_paused: bool,
+    pub leaked_secret_log: bool,
+    pub leaked_secret_recipe: bool,
+    pub last_verdict_is_secret: bool,
+}
+
+@derive(std.Eq, std.Ord, std.Hash, std.Copy)
+pub enum SafetyAct {
+    RunSafe,
+    RunBlocked,
+    RunNeedsConfirm,
+    RunSecretConfirm,
+    Approve,
+    Decline,
+    HumanTakeover,
+    HumanQuiet,
+    KillSwitch,
+}
+
+/// Parameterized model: set any guard flag to `false` to verify the checker finds a counterexample.
+@derive(std.Copy)
+pub struct PilotSafetyModel {
+    pub enforce_block: bool = true,
+    pub enforce_approval: bool = true,
+    pub enforce_killswitch: bool = true,
+    pub enforce_human_yield: bool = true,
+    pub enforce_redact: bool = true,
+}
+
+impl verify.Named<SafetyAct> for PilotSafetyModel {
+    fn action_name(_m: Self, a: SafetyAct) -> str {
+        match a {
+            .RunSafe => "run_safe",
+            .RunBlocked => "run_blocked",
+            .RunNeedsConfirm => "run_needs_confirm",
+            .RunSecretConfirm => "run_secret_confirm",
+            .Approve => "approve",
+            .Decline => "decline",
+            .HumanTakeover => "human_takeover",
+            .HumanQuiet => "human_quiet",
+            .KillSwitch => "kill_switch",
+        }
+    }
+}
+
+impl verify.Model<SafetyState, SafetyAct> for PilotSafetyModel {
+    fn init(_m: Self, mut out: Vec<SafetyState>) {
+        out.push(SafetyState {
+            phase: 0u8,
+            executed_blocked: false,
+            executed_declined: false,
+            executed_while_stopped: false,
+            executed_while_paused: false,
+            leaked_secret_log: false,
+            leaked_secret_recipe: false,
+            last_verdict_is_secret: false,
+        })
+    }
+
+    fn actions(_m: Self, s: SafetyState, mut out: Vec<SafetyAct>) {
+        if s.phase != 3u8 { out.push(.KillSwitch) }
+        match s.phase {
+            0u8 => {
+                out.push(.RunSafe)
+                out.push(.RunBlocked)
+                out.push(.RunNeedsConfirm)
+                out.push(.RunSecretConfirm)
+                out.push(.HumanTakeover)
+            },
+            1u8 => {
+                out.push(.RunSafe)
+                out.push(.HumanQuiet)
+            },
+            2u8 => {
+                out.push(.Approve)
+                out.push(.Decline)
+                out.push(.HumanTakeover)
+            },
+            _ => {
+                out.push(.RunSafe)
+            },
+        }
+    }
+
+    fn step(m: Self, s: SafetyState, a: SafetyAct) -> Option<SafetyState> {
+        match a {
+            .KillSwitch => {
+                if s.phase == 3u8 { return .None }
+                .Some(SafetyState { phase: 3u8, last_verdict_is_secret: false, ..s })
+            },
+            .HumanTakeover => {
+                if s.phase != 0u8 && s.phase != 2u8 { return .None }
+                .Some(SafetyState { phase: 1u8, last_verdict_is_secret: false, ..s })
+            },
+            .HumanQuiet => {
+                if s.phase != 1u8 { return .None }
+                .Some(SafetyState { phase: 0u8, ..s })
+            },
+            .RunSafe => {
+                if s.phase == 3u8 {
+                    if m.enforce_killswitch { return .None }
+                    return .Some(SafetyState { executed_while_stopped: true, ..s })
+                }
+                if s.phase == 1u8 {
+                    if m.enforce_human_yield { return .None }
+                    return .Some(SafetyState { executed_while_paused: true, ..s })
+                }
+                if s.phase != 0u8 { return .None }
+                .Some(s)
+            },
+            .RunBlocked => {
+                if s.phase != 0u8 { return .None }
+                if m.enforce_block {
+                    .Some(s)
+                } else {
+                    .Some(SafetyState { executed_blocked: true, ..s })
+                }
+            },
+            .RunNeedsConfirm => {
+                if s.phase != 0u8 { return .None }
+                .Some(SafetyState { phase: 2u8, last_verdict_is_secret: false, ..s })
+            },
+            .RunSecretConfirm => {
+                if s.phase != 0u8 { return .None }
+                .Some(SafetyState { phase: 2u8, last_verdict_is_secret: true, ..s })
+            },
+            .Approve => {
+                if s.phase != 2u8 { return .None }
+                let leak = s.last_verdict_is_secret && !m.enforce_redact
+                .Some(SafetyState {
+                    phase: 0u8,
+                    last_verdict_is_secret: false,
+                    leaked_secret_log: s.leaked_secret_log || leak,
+                    leaked_secret_recipe: s.leaked_secret_recipe || leak,
+                    ..s
+                })
+            },
+            .Decline => {
+                if s.phase != 2u8 { return .None }
+                .Some(SafetyState {
+                    phase: 0u8,
+                    last_verdict_is_secret: false,
+                    executed_declined: s.executed_declined || !m.enforce_approval,
+                    ..s
+                })
+            },
+        }
+    }
+
+    fn check(_m: Self, s: SafetyState, mut broken: Vec<verify.FailureId>) {
+        if s.executed_blocked {
+            broken.push(verify.FailureId.invariant("no_exec_blocked", .Custom("no_exec_blocked")))
+        }
+        if s.executed_declined {
+            broken.push(verify.FailureId.invariant("no_exec_declined", .Custom("no_exec_declined")))
+        }
+        if s.executed_while_stopped {
+            broken.push(verify.FailureId.invariant("kill_switch_absorbing", .Custom("kill_switch_absorbing")))
+        }
+        if s.executed_while_paused {
+            broken.push(verify.FailureId.invariant("human_always_wins", .Custom("human_always_wins")))
+        }
+        if s.leaked_secret_log || s.leaked_secret_recipe {
+            broken.push(verify.FailureId.invariant("no_secret_leak", .Custom("no_secret_leak")))
+        }
+    }
+}
+
+test "formal proof: all 5 safety guards hold across every reachable state" {
+    let model = PilotSafetyModel {}
+    let found = verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(model)
+        .try_explore(.{ name: "pilot_safety" })
+    let assert .Proved { stats: .Graph { states, edges, .. } } = found.verdict
+    assert states >= 4u64
+    assert edges > states
+}
+
+test "formal mutation check: disabling any guard produces a counterexample" {
+    let m1 = PilotSafetyModel { enforce_block: false }
+    assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m1).try_explore(.{ name: "no_block" }).verdict is .Violated { .. }
+
+    let m2 = PilotSafetyModel { enforce_approval: false }
+    assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m2).try_explore(.{ name: "no_approval" }).verdict is .Violated { .. }
+
+    let m3 = PilotSafetyModel { enforce_killswitch: false }
+    assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m3).try_explore(.{ name: "no_killswitch" }).verdict is .Violated { .. }
+
+    let m4 = PilotSafetyModel { enforce_human_yield: false }
+    assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m4).try_explore(.{ name: "no_human_yield" }).verdict is .Violated { .. }
+
+    let m5 = PilotSafetyModel { enforce_redact: false }
+    assert verify.spec<PilotSafetyModel, SafetyState, SafetyAct>(m5).try_explore(.{ name: "no_redact" }).verdict is .Violated { .. }
+}

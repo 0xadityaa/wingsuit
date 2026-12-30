@@ -1,0 +1,334 @@
+/// Zero-model instant command engine (<5 ms).
+/// Unambiguous commands resolve locally and still execute through `Gate` and `Environment`.
+namespace core
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct RepeatState {
+    pub last_dir: Option<ScrollDir> = .None,
+    pub last_amount: u64 = 3u64,
+    pub last_at_ms: u64 = 0u64,
+}
+
+pub fn RepeatState.new() -> RepeatState { RepeatState {} }
+
+pub fn is_known_browser(app_name: str) -> bool {
+    let app = std.text.ascii_lower_str(app_name)
+    let browsers = [
+        "safari", "chrome", "chromium", "arc", "firefox", "edge",
+        "brave", "dia", "opera", "vivaldi", "zen", "orion",
+    ]
+    for b in browsers {
+        if app.contains(b) { return true }
+    }
+    false
+}
+
+priv fn strip_polite_prefix(raw: str) -> str {
+    let s = raw.trim()
+    let lower = std.text.ascii_lower_str(s)
+    let prefixes = [
+        "please ", "hey wingsuit, ", "hey wingsuit ", "wingsuit, ", "wingsuit ",
+        "can you ", "could you ", "would you ",
+    ]
+    for p in prefixes {
+        if lower.starts_with(p) {
+            return strip_polite_prefix(s[p.len()..s.len()])
+        }
+    }
+    if lower.ends_with(" please") {
+        return s[0..s.len() - 7u64].trim()
+    }
+    if lower.ends_with(" please.") || lower.ends_with(" please!") {
+        return s[0..s.len() - 8u64].trim()
+    }
+    s
+}
+
+priv fn strip_trailing_punct(s: str) -> str {
+    let out = s.trim()
+    loop {
+        if out.ends_with(".") || out.ends_with("!") {
+            out = out[0..out.len() - 1u64].trim()
+            continue
+        }
+        break out
+    }
+}
+
+priv fn is_url_like(s: str) -> bool {
+    if s.contains(" ") || s.is_empty() { return false }
+    let lower = std.text.ascii_lower_str(s)
+    if lower.starts_with("http://") || lower.starts_with("https://") { return true }
+    let tlds = [".com", ".org", ".net", ".io", ".dev", ".ai", ".app", ".co", ".edu", ".gov", ".me", ".xyz"]
+    let host = match (try lower.find("/")) {
+        .Ok(pos) => lower[0..pos].clone(),
+        .Err(_) => lower.clone(),
+    }
+    let first = host.byte(0u64)
+    if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) { return false }
+    for tld in tlds {
+        if host.ends_with(tld) && host.len() > tld.len() { return true }
+    }
+    false
+}
+
+priv fn normalize_url(s: str) -> str {
+    let lower = std.text.ascii_lower_str(s)
+    if lower.starts_with("http://") || lower.starts_with("https://") { return s.clone() }
+    let out = "https://"
+    out.push(s)
+    out
+}
+
+priv fn has_multi_clause(lower: str) -> bool {
+    let markers = [
+        " and ", " then ", " into ", " with ", " for ", " from ",
+        " about ", " after ", " before ", " until ", " because ",
+        ",", ";", "?",
+    ]
+    for m in markers {
+        if lower.contains(m) { return true }
+    }
+    false
+}
+
+priv fn parse_small_count(word: str) -> Option<u64> {
+    match word {
+        "a" | "one" | "1" => .Some(1u64),
+        "two" | "2" => .Some(2u64),
+        "three" | "3" => .Some(3u64),
+        "four" | "4" => .Some(4u64),
+        "five" | "5" => .Some(5u64),
+        _ => {
+            let opt_n: Option<u64> = try std.num.parse_u64(word)
+            match opt_n {
+                .Some(n) if n >= 1u64 && n <= 30u64 => .Some(n),
+                _ => .None,
+            }
+        },
+    }
+}
+
+priv fn match_scroll_multilingual(raw_trimmed: str) -> Option<(ScrollDir, u64)> {
+    // Exact multilingual short scroll commands (ES, FR, ZH, AR, SW)
+    match raw_trimmed {
+        "向下滚动" | "往下滚" | "往下滑" => return .Some((.Down, 5u64)),
+        "向上滚动" | "往上滚" | "往上滑" => return .Some((.Up, 5u64)),
+        "مرر للأسفل" | "انزل للأسفل" => return .Some((.Down, 5u64)),
+        "مرر للأعلى" | "اصعد للأعلى" => return .Some((.Up, 5u64)),
+        _ => (),
+    }
+    let lower = std.text.ascii_lower_str(raw_trimmed)
+    match lower {
+        "desplázate hacia abajo" | "desplazate hacia abajo" | "baja" | "desciende"
+        | "descends" | "défiler vers le bas" | "defiler vers le bas"
+        | "sogeza chini" => return .Some((.Down, 5u64)),
+        "desplázate hacia arriba" | "desplazate hacia arriba" | "sube"
+        | "monte" | "défiler vers le haut" | "defiler vers le haut"
+        | "sogeza juu" => return .Some((.Up, 5u64)),
+        "scroll down" | "go down" => return .Some((.Down, 5u64)),
+        "scroll up" | "go up" => return .Some((.Up, 5u64)),
+        "scroll left" => return .Some((.Left, 5u64)),
+        "scroll right" => return .Some((.Right, 5u64)),
+        "page down" | "scroll down a page" | "scroll down a full page" | "scroll down 1 page" => return .Some((.Down, 12u64)),
+        "page up" | "scroll up a page" | "scroll up a full page" | "scroll up 1 page" => return .Some((.Up, 12u64)),
+        "scroll down half a page" | "scroll down a little" | "scroll down a bit" => return .Some((.Down, 6u64)),
+        "scroll up half a page" | "scroll up a little" | "scroll up a bit" => return .Some((.Up, 6u64)),
+        "scroll down a lot" => return .Some((.Down, 18u64)),
+        "scroll up a lot" => return .Some((.Up, 18u64)),
+        _ => (),
+    }
+    if lower.starts_with("scroll ") {
+        let parts = lower.split(" ")
+        if parts.len() >= 2u64 {
+            if ScrollDir.parse(parts[1]) is .Some(dir) {
+                if parts.len() == 2u64 { return .Some((dir, 5u64)) }
+                if parse_small_count(parts[2]) is .Some(n) {
+                    let is_pages = parts.len() >= 4u64 && (parts[3] == "page" || parts[3] == "pages" || parts[3] == "screen" || parts[3] == "screens")
+                    let mult = if is_pages { 12u64 } else { 1u64 }
+                    let amt = n * mult
+                    return .Some((dir, if amt > 50u64 { 50u64 } else { amt }))
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn match_shortcut(lower: str, app: str, platform: Platform) -> Option<Action> {
+    let mod_key = match platform {
+        .Mac => "cmd",
+        .Linux | .Browser | .Sim => "ctrl",
+    }
+    // Global undo works in any app.
+    if lower == "undo" || lower == "undo that" || lower == "undo it" || lower == "deshacer" || lower == "annuler" {
+        return .Some(.Key("${mod_key}+z"))
+    }
+    if lower == "next tab" || lower == "switch to next tab" || lower == "go to next tab" {
+        return .Some(.Key("ctrl+tab"))
+    }
+    if lower == "previous tab" || lower == "prev tab" || lower == "switch to previous tab" {
+        return .Some(.Key("ctrl+shift+tab"))
+    }
+    if lower == "zoom in" { return .Some(.Key("${mod_key}+=")) }
+    if lower == "zoom out" { return .Some(.Key("${mod_key}+-")) }
+
+    // Browser-only shortcuts (cmd+r means Reply in Mail / Run in Xcode!).
+    if !is_known_browser(app) { return .None }
+    match lower {
+        "find" | "open find" | "open the find bar" | "find bar" | "find on page"
+        | "buscar en esta página" | "buscar en esta pagina" => .Some(.Key("${mod_key}+f")),
+        "back" | "go back" | "go back a page" | "atrás" | "atras" | "ir atrás" => {
+            if platform == .Mac { .Some(.Key("cmd+[")) } else { .Some(.Key("alt+left")) }
+        },
+        "forward" | "go forward" | "adelante" | "ir adelante" => {
+            if platform == .Mac { .Some(.Key("cmd+]")) } else { .Some(.Key("alt+right")) }
+        },
+        "reload" | "refresh" | "reload page" | "reload the page" | "refresh the page"
+        | "recargar" | "actualizar" => .Some(.Key("${mod_key}+r")),
+        "new tab" | "open a new tab" | "open new tab" | "nueva pestaña" => .Some(.Key("${mod_key}+t")),
+        _ => .None,
+    }
+}
+
+/// Resolve an exact or unambiguous fuzzy element label in the current observation.
+pub fn resolve_named_control(query: str, obs: Observation) -> Option<UIElement> {
+    let target = std.text.ascii_lower_str(query.trim())
+    if target.is_empty() { return .None }
+    // Allow direct numeric reference: "click 12"
+    let opt_id: Option<u64> = try std.num.parse_u64(target)
+    if opt_id is .Some(id) {
+        return obs.find_element(id)
+    }
+    // Pass 1: exact label match on interactive controls first, then any element.
+    let exact_ctrl: Vec<UIElement> = []
+    let exact_any: Vec<UIElement> = []
+    for e in obs.elements {
+        if std.text.ascii_lower_str(e.label.trim()) == target {
+            if e.role != "text" && e.role != "heading" && e.role != "image" {
+                exact_ctrl.push(e.clone())
+            }
+            exact_any.push(e.clone())
+        }
+    }
+    if exact_ctrl.len() == 1u64 { return .Some(exact_ctrl[0].clone()) }
+    if exact_any.len() == 1u64 { return .Some(exact_any[0].clone()) }
+    if exact_ctrl.len() > 1u64 { return .None } // ambiguous
+
+    // Pass 2: high-confidence fuzzy match only when uniquely dominant.
+    let best_score: i64 = 0
+    let second_score: i64 = 0
+    let best_elem: Option<UIElement> = .None
+    for e in obs.elements {
+        if e.role == "text" || e.role == "heading" || e.role == "image" || e.label.is_empty() { continue }
+        let label_lower = std.text.ascii_lower_str(e.label)
+        if fuzzy_score(target, label_lower) is .Some(sc) {
+            if sc > best_score {
+                second_score = best_score
+                best_score = sc
+                best_elem = .Some(e.clone())
+            } else if sc > second_score {
+                second_score = sc
+            }
+        }
+    }
+    if best_score >= 80 && best_score - second_score >= 15 {
+        return best_elem
+    }
+    .None
+}
+
+priv fn fuzzy_score(needle: str, haystack: str) -> Option<i64> {
+    if haystack == needle { return .Some(100) }
+    if haystack.starts_with(needle) && needle.len() >= 3u64 { return .Some(90) }
+    if haystack.contains(needle) && needle.len() >= 4u64 { return .Some(82) }
+    .None
+}
+
+/// Attempt to match a user task to zero-model actions. Returns `.None` if an LLM is needed.
+pub fn match_instant(
+    task: str,
+    obs: Observation,
+    platform: Platform,
+    mut repeat: RepeatState,
+    now_ms: u64,
+) -> Option<Vec<Action>> {
+    let cleaned = strip_trailing_punct(strip_polite_prefix(task))
+    if cleaned.is_empty() { return .None }
+    let lower = std.text.ascii_lower_str(cleaned)
+
+    // 1. Direct URL
+    if is_url_like(lower) {
+        let u = normalize_url(cleaned)
+        return .Some([Action.Url(u), Action.Done("Opened $cleaned")])
+    }
+
+    // 2. Multilingual scroll commands (checked before multi-clause filter for non-ASCII)
+    if match_scroll_multilingual(cleaned) is .Some((dir, amt)) {
+        repeat.last_dir = .Some(dir)
+        repeat.last_amount = amt
+        repeat.last_at_ms = now_ms
+        return .Some([Action.Scroll { target: .None, dir, amount: amt }, Action.Done("Scrolled ${dir.name()}")])
+    }
+
+    // 3. Contextual repeat within 15s
+    if now_ms >= repeat.last_at_ms && (now_ms - repeat.last_at_ms) <= 15_000u64 {
+        if repeat.last_dir is .Some(dir) {
+            if lower == "again" || lower == "more" {
+                repeat.last_at_ms = now_ms
+                return .Some([Action.Scroll { target: .None, dir, amount: repeat.last_amount }, Action.Done("Scrolled ${dir.name()}")])
+            }
+            if lower == "a little more" {
+                let half = repeat.last_amount / 2u64
+                let amt = if half < 1u64 { 1u64 } else { half }
+                repeat.last_at_ms = now_ms
+                return .Some([Action.Scroll { target: .None, dir, amount: amt }, Action.Done("Scrolled ${dir.name()}")])
+            }
+            if lower == "another page" || lower == "one more page" {
+                repeat.last_at_ms = now_ms
+                return .Some([Action.Scroll { target: .None, dir, amount: 12u64 }, Action.Done("Scrolled ${dir.name()}")])
+            }
+        }
+    }
+
+    // Reject multi-clause instructions so the LLM handles complex requests.
+    if has_multi_clause(lower) { return .None }
+
+    // 4. Browser/global shortcuts
+    if match_shortcut(lower, obs.app, platform) is .Some(act) {
+        return .Some([act, Action.Done("Ran shortcut")])
+    }
+
+    // 5. Open / Launch / Go to
+    let open_prefixes = ["open ", "launch ", "go to ", "navigate to "]
+    for prefix in open_prefixes {
+        if lower.starts_with(prefix) {
+            let rest = cleaned[prefix.len()..cleaned.len()].trim()
+            if rest.is_empty() { return .None }
+            let words = rest.split(" ")
+            if words.len() > 3u64 { return .None }
+            if is_url_like(std.text.ascii_lower_str(rest)) {
+                return .Some([Action.Url(normalize_url(rest)), Action.Done("Opened $rest")])
+            }
+            if prefix == "go to " || prefix == "navigate to " { return .None }
+            return .Some([Action.Open(rest.clone()), Action.Done("Opened $rest")])
+        }
+    }
+
+    // 6. Direct named control click/press ("click Search", "press 12")
+    let click_prefixes = ["click the ", "click ", "press the ", "press ", "tap "]
+    for prefix in click_prefixes {
+        if lower.starts_with(prefix) {
+            let name = cleaned[prefix.len()..cleaned.len()].trim()
+            if resolve_named_control(name, obs) is .Some(elem) {
+                return .Some([
+                    Action.Click { target: .Element(elem.id), button: .Left, count: 1u64 },
+                    Action.Done("Clicked ${elem.label}"),
+                ])
+            }
+            return .None
+        }
+    }
+
+    .None
+}

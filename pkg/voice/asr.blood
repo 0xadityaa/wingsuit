@@ -1,0 +1,301 @@
+/// Speech-to-text behind one service, with layers for local, hosted, and simulated engines.
+namespace voice
+
+@derive(std.Eq, std.Show)
+pub struct AsrResult {
+    /// Cleaned transcript; empty when the engine heard no words.
+    pub text: str,
+    /// Time the engine took.
+    pub latency_ms: u64 = 0u64,
+    /// `latency_ms` has not elapsed on any clock yet. `run_voice_turn` waits it out on
+    /// `core.ClockSvc`, so a simulated engine costs the same as a real one.
+    pub simulated: bool = false,
+}
+
+/// Turns 16 kHz mono speech into text. `shareable` so it can run on a worker task while the
+/// caller keeps listening.
+pub shareable service Asr {
+    fn name() -> str
+    fn transcribe(pcm16k: [f32]) -> AsrResult fails { core.WingsuitError }
+}
+
+priv const BOUNDARY: str = "----wingsuit-voice-4f1d0c7ab2e94c5e9a63"
+
+priv const ASR_TIMEOUT_MS: u64 = 20_000u64
+
+/// Trim a transcript, join its lines, and drop markers such as `[BLANK_AUDIO]` or `(silence)`.
+pub fn clean_transcript(raw: str) -> str {
+    let out = ""
+    for line in raw.split("\n") {
+        let part = line.trim()
+        let marker = (part.starts_with("[") && part.ends_with("]"))
+            || (part.starts_with("(") && part.ends_with(")"))
+        if part.is_empty() || marker { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(part)
+    }
+    out
+}
+
+/// Where and how `WhisperHttpAsr` sends audio.
+@derive(std.Eq)
+pub struct WhisperHttpConfig {
+    /// Full endpoint URL.
+    pub url: str,
+    /// Sent as the `model` field; left out when empty.
+    pub model: str = "",
+    /// Sent as a bearer token; left out when empty.
+    pub api_key: str = "",
+    /// ISO-639-1 code such as `en`; empty lets the engine detect it.
+    pub language: str = "",
+    /// Words the engine should expect, such as app names.
+    pub prompt: str = "",
+}
+
+/// A local `whisper-server` from whisper.cpp, e.g. `http://127.0.0.1:8080`.
+pub fn WhisperHttpConfig.whisper_cpp(base_url: str) -> WhisperHttpConfig {
+    WhisperHttpConfig { url: join_url(base_url, "inference") }
+}
+
+/// Any server with OpenAI's transcription API; `base_url` ends in `/v1`.
+pub fn WhisperHttpConfig.openai_compatible(base_url: str, model: str, api_key: str) -> WhisperHttpConfig {
+    WhisperHttpConfig {
+        url: join_url(base_url, "audio/transcriptions"),
+        model: model.clone(),
+        api_key: api_key.clone(),
+    }
+}
+
+pub fn WhisperHttpConfig.openai(api_key: str) -> WhisperHttpConfig {
+    WhisperHttpConfig.openai_compatible("https://api.openai.com/v1", "whisper-1", api_key)
+}
+
+pub fn WhisperHttpConfig.groq(api_key: str) -> WhisperHttpConfig {
+    WhisperHttpConfig.openai_compatible("https://api.groq.com/openai/v1", "whisper-large-v3-turbo", api_key)
+}
+
+priv fn join_url(base: str, path: str) -> str {
+    let out = base.clone()
+    if !out.ends_with("/") { out.push("/") }
+    out.push(path)
+    out
+}
+
+priv fn push_form_field(mut out: std.bytes.Bytes, name: str, value: str) {
+    if value.is_empty() { return }
+    out.push_str("--$BOUNDARY\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
+}
+
+/// Build the `multipart/form-data` body for a Whisper transcription request.
+pub fn build_whisper_form(cfg: WhisperHttpConfig, wav: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(wav.len() + 1024u64)
+    push_form_field(mut out, "model", cfg.model)
+    push_form_field(mut out, "language", cfg.language)
+    push_form_field(mut out, "prompt", cfg.prompt)
+    push_form_field(mut out, "temperature", "0")
+    push_form_field(mut out, "response_format", "json")
+    out.push_str("--$BOUNDARY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n")
+    out.push_bytes(wav)
+    out.push_str("\r\n--$BOUNDARY--\r\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+@derive(std.Json)
+priv struct WhisperReply {
+    text: str,
+}
+
+@derive(std.Json)
+priv struct DeepgramReply {
+    results: DeepgramResults,
+}
+
+@derive(std.Json)
+priv struct DeepgramResults {
+    channels: Vec<DeepgramChannel>,
+}
+
+@derive(std.Json)
+priv struct DeepgramChannel {
+    alternatives: Vec<DeepgramAlternative>,
+}
+
+@derive(std.Json)
+priv struct DeepgramAlternative {
+    transcript: str,
+}
+
+/// Read the transcript from a Whisper `{"text": "..."}` reply.
+pub fn parse_whisper_reply(body: str) -> str fails { core.WingsuitError } {
+    let reply: Option<WhisperReply> = try std.json.decode<WhisperReply>(body)
+    let .Some(r) = reply else { fail core.WingsuitError.new("Whisper reply has no `text`") }
+    clean_transcript(r.text)
+}
+
+/// Read the best transcript from a Deepgram `/v1/listen` reply.
+pub fn parse_deepgram_reply(body: str) -> str fails { core.WingsuitError } {
+    let reply: Option<DeepgramReply> = try std.json.decode<DeepgramReply>(body)
+    let .Some(r) = reply else { fail core.WingsuitError.new("Deepgram reply has no `results.channels`") }
+    if r.results.channels.is_empty() { return "" }
+    if r.results.channels[0].alternatives.is_empty() { return "" }
+    clean_transcript(r.results.channels[0].alternatives[0].transcript)
+}
+
+priv struct AudioUpload {
+    engine: str,
+    url: str,
+    content_type: str,
+    /// Left out when empty.
+    authorization: str,
+}
+
+/// POST `body` and return the reply text, failing on any non-2xx status.
+priv fn post_audio(to: AudioUpload, move body: Vec<u8>) -> str needs { http.Client } fails { core.WingsuitError } {
+    let engine = to.engine
+    let req = http.ClientRequest.post(to.url)
+        .with_bytes_body(move body)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: 5_000u64,
+            headers_ms: ASR_TIMEOUT_MS,
+            idle_ms: ASR_TIMEOUT_MS,
+            total_ms: ASR_TIMEOUT_MS,
+        })
+        .with_max_response_bytes(4u64 * 1024u64 * 1024u64)
+    let .Ok(typed) = try req.with_header("content-type", to.content_type) else {
+        fail core.WingsuitError.new("$engine: invalid content type")
+    }
+    req = typed
+    if !to.authorization.is_empty() {
+        let .Ok(authed) = try req.with_header("authorization", to.authorization) else {
+            fail core.WingsuitError.new("$engine: the API key has characters a header cannot carry")
+        }
+        req = authed
+    }
+    let resp = try { http.Client.execute(req)? } catch {
+        err => fail core.WingsuitError.new("$engine request failed: $err")
+    }
+    let text = std.text.from_utf8_lossy(resp.body.view_of())
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        let clip = text[0u64..text.floor_char_boundary(std.num.min(400u64, text.len()))].clone()
+        fail core.WingsuitError.new("$engine returned HTTP ${resp.status}: $clip")
+    }
+    text
+}
+
+priv fn elapsed_ms(start_ns: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now > start_ns { (now - start_ns) / 1_000_000u64 } else { 0u64 }
+}
+
+/// whisper.cpp server, OpenAI, Groq, or any server speaking either API.
+pub layer WhisperHttpAsr(move cfg: WhisperHttpConfig): Asr needs { http.Client, std.sys.Clock } {
+    fn name() -> str {
+        if cfg.model.is_empty() { "whisper-http" } else { "whisper-http/${cfg.model}" }
+    }
+    fn transcribe(pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        let start = std.sys.Clock.now()
+        let wav = encode_wav16(pcm16k)?
+        let auth = if cfg.api_key.is_empty() { "" } else { "Bearer ${cfg.api_key}" }
+        let body = build_whisper_form(cfg, wav.view_of())
+        let reply = post_audio(AudioUpload {
+            engine: "Whisper",
+            url: cfg.url.clone(),
+            content_type: "multipart/form-data; boundary=$BOUNDARY",
+            authorization: auth,
+        }, move body)?
+        AsrResult { text: parse_whisper_reply(reply)?, latency_ms: elapsed_ms(start) }
+    }
+}
+
+@derive(std.Eq)
+pub struct DeepgramConfig {
+    pub api_key: str,
+    pub model: str = "nova-3",
+    /// Language code such as `en` or `multi`; empty uses Deepgram's default.
+    pub language: str = "",
+    pub base_url: str = "https://api.deepgram.com",
+}
+
+/// Deepgram pre-recorded REST API.
+pub layer DeepgramAsr(move cfg: DeepgramConfig): Asr needs { http.Client, std.sys.Clock } {
+    fn name() -> str { "deepgram/${cfg.model}" }
+    fn transcribe(pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        let start = std.sys.Clock.now()
+        let wav = encode_wav16(pcm16k)?
+        let url = join_url(cfg.base_url, "v1/listen?model=${cfg.model}&smart_format=true")
+        if !cfg.language.is_empty() { url.push("&language=${cfg.language}") }
+        let reply = post_audio(AudioUpload {
+            engine: "Deepgram",
+            url,
+            content_type: "audio/wav",
+            authorization: "Token ${cfg.api_key}",
+        }, move wav)?
+        AsrResult { text: parse_deepgram_reply(reply)?, latency_ms: elapsed_ms(start) }
+    }
+}
+
+/// Arguments for one `whisper-cli` run that prints only the transcript.
+pub fn whisper_cli_args(model_path: str, wav_path: str, language: str) -> Vec<str> {
+    [
+        "--model", model_path.clone(),
+        "--language", if language.is_empty() { "auto" } else { language.clone() },
+        "--no-timestamps", "--no-prints",
+        "--file", wav_path.clone(),
+    ]
+}
+
+@derive(std.Eq)
+pub struct WhisperCliConfig {
+    /// Path to a ggml model file.
+    pub model_path: str,
+    pub program: str = "whisper-cli",
+    /// Language code, or empty to detect it.
+    pub language: str = "en",
+    /// Existing directory that briefly holds each recording.
+    pub temp_dir: str = "/tmp",
+}
+
+/// Local `whisper-cli` from whisper.cpp. Loads the model on every call, so a warm
+/// `whisper-server` through `WhisperHttpAsr` answers much sooner.
+pub layer WhisperCliAsr(move cfg: WhisperCliConfig): Asr needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    fn name() -> str { "whisper-cli" }
+    fn transcribe(pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        let start = std.sys.Clock.now()
+        let wav = encode_wav16(pcm16k)?
+        // The recording is private, so it goes in a fresh directory that is always removed.
+        let made = try std.r#test.TempDir.new_in(cfg.temp_dir, "wingsuit-asr")
+        let .Ok(dir) = move made else { fail core.WingsuitError.new("no temporary directory for the recording") }
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let joined = try dir.join("speech.wav")
+        let .Ok(path) = joined else { fail core.WingsuitError.new("no temporary path for the recording") }
+        if (try std.sys.Fs.write(path, wav)) is .Err(_) {
+            fail core.WingsuitError.new("could not write the recording to $path")
+        }
+        let cmd = std.sys.Command {
+            program: cfg.program.clone(),
+            args: whisper_cli_args(cfg.model_path, path, cfg.language),
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: ASR_TIMEOUT_MS * 1_000_000u64,
+        }
+        let out = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => {
+                let said = output.stderr.trim()
+                let clip = said[0u64..said.floor_char_boundary(std.num.min(400u64, said.len()))]
+                fail core.WingsuitError.new("${cfg.program} failed: $clip")
+            },
+            std.sys.IoError { .. } => fail core.WingsuitError.new("could not run ${cfg.program} (is it installed?)"),
+        }
+        AsrResult { text: clean_transcript(out.stdout), latency_ms: elapsed_ms(start) }
+    }
+}
+
+/// Deterministic engine for tests and offline latency benchmarks: always hears `text` and
+/// reports `latency_ms` as simulated time.
+pub layer StubAsr(text: str, latency_ms: u64): Asr {
+    fn name() -> str { "stub" }
+    fn transcribe(_pcm16k: [f32]) -> AsrResult fails { core.WingsuitError } {
+        AsrResult { text: clean_transcript(text), latency_ms, simulated: true }
+    }
+}

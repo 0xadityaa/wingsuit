@@ -1,0 +1,181 @@
+namespace models
+
+/// Build JSON-lines user message for Claude Code `--input-format stream-json`.
+pub fn build_claude_cli_input(msg: core.ChatMessage) -> str {
+    let out = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":["
+    if msg.image_jpeg is .Some(img) {
+        let b64 = std.enc.base64_str(img.view_of(), .Standard)
+        out.push("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"$b64\"}},")
+    }
+    out.push("{\"type\":\"text\",\"text\":")
+    out.push(std.json.encode(msg.text))
+    out.push("}]}}\n")
+    out
+}
+
+/// Parse one stdout JSON line from `claude -p --output-format stream-json --include-partial-messages`.
+/// Returns `(Option<PlanChunk>, finished_turn)`.
+pub fn parse_claude_cli_line(line: str, prev_billed: f64) -> (Option<core.PlanChunk>, bool, f64) fails { core.WingsuitError } {
+    let val_opt: Option<std.json.Value> = try std.json.decode<std.json.Value>(line)
+    let .Some(root) = val_opt else { return (.None, false, prev_billed) }
+    let kind = json_get_str(root, "type") ?? ""
+    if kind == "stream_event" {
+        if json_get_obj(root, "event") is .Some(ev) {
+            let ev_type = json_get_str(ev, "type") ?? ""
+            if ev_type == "content_block_delta" {
+                if json_get_obj(ev, "delta") is .Some(delta) {
+                    if json_get_str(delta, "text") is .Some(t) {
+                        if !t.is_empty() { return (.Some(.Text(t)), false, prev_billed) }
+                    }
+                }
+            } else if ev_type == "message_start" {
+                if json_get_obj(ev, "message") is .Some(msg) {
+                    if json_get_obj(msg, "usage") is .Some(u) {
+                        let cached = json_get_u64(u, "cache_read_input_tokens") ?? 0u64
+                        let written = json_get_u64(u, "cache_creation_input_tokens") ?? 0u64
+                        let fresh = (json_get_u64(u, "input_tokens") ?? 0u64) + written
+                        return (.Some(.Usage(core.Usage { input: fresh + cached, cached_input: cached, cache_write: written })), false, prev_billed)
+                    }
+                }
+            } else if ev_type == "message_delta" {
+                if json_get_obj(ev, "usage") is .Some(u) {
+                    if json_get_u64(u, "output_tokens") is .Some(out_tok) {
+                        return (.Some(.Usage(core.Usage { output: out_tok })), false, prev_billed)
+                    }
+                }
+            }
+        }
+        return (.None, false, prev_billed)
+    }
+    if kind == "result" {
+        if json_get_bool(root, "is_error") == .Some(true) {
+            let msg = json_get_str(root, "result") ?? "request failed"
+            fail core.WingsuitError.new("claude-cli: $msg")
+        }
+        let next_billed = prev_billed
+        if json_get_f64(root, "total_cost_usd") is .Some(total) {
+            let delta = if total > prev_billed { total - prev_billed } else { 0.0 }
+            next_billed = total
+            return (.Some(.Usage(core.Usage { cost_usd: delta })), true, next_billed)
+        }
+        return (.None, true, next_billed)
+    }
+    (.None, false, prev_billed)
+}
+
+/// One-shot / single-turn streaming `claude-cli` planner.
+pub layer ClaudeCliPlanner(model: str): core.Planner needs { std.sys.Process, std.sys.Env } {
+    fn name() -> str { "claude-cli/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        if messages.is_empty() { return }
+        let args: Vec<str> = [
+            "-p", "--model", model.clone(),
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose", "--include-partial-messages",
+            "--system-prompt", system.clone(),
+            "--tools", "", "--strict-mcp-config",
+            "--setting-sources", "", "--no-session-persistence",
+        ]
+        let payload = build_claude_cli_input(messages[messages.len() - 1u64])
+        stream_cli("claude", args, payload, on_chunk)?
+    }
+}
+
+/// Codex emits complete agent messages, followed by optional turn usage.
+pub fn parse_codex_cli_line(line: str) -> (Option<core.PlanChunk>, bool) fails { core.WingsuitError } {
+    let opt: Option<std.json.Value> = try std.json.Value.parse(line)
+    let .Some(root) = opt else { fail core.WingsuitError.new("invalid codex JSON line") }
+    let kind = json_get_str(root, "type") ?? ""
+    if kind == "item.completed" {
+        if json_get_obj(root, "item") is .Some(item) {
+            if json_get_str(item, "type") == .Some("agent_message") {
+                if json_get_str(item, "text") is .Some(t) { return (.Some(.Text(t)), false) }
+            }
+        }
+    }
+    if kind == "turn.completed" {
+        if json_get_obj(root, "usage") is .Some(u) {
+            return (.Some(.Usage(core.Usage {
+                input: json_get_u64(u, "input_tokens") ?? 0u64,
+                cached_input: json_get_u64(u, "cached_input_tokens") ?? 0u64,
+                output: json_get_u64(u, "output_tokens") ?? 0u64,
+            })), true)
+        }
+        return (.None, true)
+    }
+    if kind == "turn.failed" || kind == "error" {
+        let error = json_get_obj(root, "error") ?? root.clone()
+        let detail = json_get_str(error, "message") ?? "turn failed"
+        fail core.WingsuitError.new("codex-cli: $detail")
+    }
+    (.None, false)
+}
+
+/// Text-only transcript on stdin. No prompt data is passed via argv.
+pub layer CodexCliPlanner(model: str): core.Planner needs { std.sys.Process } {
+    fn name() -> str { "codex-cli/$model" }
+    fn warm(_system: str) {}
+    fn stream(system: str, messages: [core.ChatMessage], on_chunk: core.PlanChunk -> bool) fails { core.WingsuitError } {
+        if messages.is_empty() { return }
+        let args: Vec<str> = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", model.clone(), "-"]
+        let prompt = system.clone()
+        for m in messages {
+            if m.image_jpeg is .Some(_) { fail core.WingsuitError.new("codex-cli stdin requires text-only messages") }
+            prompt.push(if m.role == .User { "\nUser: " } else { "\nAssistant: " })
+            prompt.push(m.text)
+        }
+        stream_cli("codex", args, prompt, on_chunk)?
+    }
+}
+
+priv fn stream_cli(program: str, args: Vec<str>, payload: str, on_chunk: core.PlanChunk -> bool)
+    needs { std.sys.Process } fails { core.WingsuitError } {
+    let cmd = std.sys.Command {
+        program: program.clone(), args: args.clone(), cwd: "/tmp",
+        stdout: .Capture, stderr: .Null, timeout_ns: 90_000_000_000u64,
+    }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd, options)? } catch {
+        err => fail core.WingsuitError.new("failed to start $program CLI: $err")
+    }
+    defer child.abort()
+    if (try child.write_all(std.bytes.of_str(payload).view_of())) is .Err(_) {
+        fail core.WingsuitError.new("failed to write prompt to $program CLI")
+    }
+    child.close_stdin()
+    let buf = std.bytes.Bytes.new()
+    let pending = std.bytes.Bytes.new()
+    let billed = 0.0
+    loop {
+        buf.clear()
+        let n: Option<u64> = try child.read_stdout_within(mut buf, 75_000_000_000u64)
+        let .Some(count) = n else { fail core.WingsuitError.new("$program CLI read failed") }
+        // Decode complete lines only, including UTF-8 split across reads.
+        let bytes = buf.view_of()
+        for i in 0..(count + 1u64) {
+            if i == count && count > 0u64 { break }
+            if i < count && bytes[i] != '\n' {
+                pending.push_byte(bytes[i])
+                continue
+            }
+            let text: Option<str> = try std.text.from_utf8_slice(pending.view_of())
+            let .Some(line) = text else { fail core.WingsuitError.new("invalid CLI UTF-8") }
+            pending.clear()
+            if line.trim().is_empty() { continue }
+            if program == "codex" {
+                let (chunk, done) = parse_codex_cli_line(line)?
+                if chunk is .Some(ch) { if !on_chunk(ch) { return } }
+                if done { return }
+            } else {
+                let (chunk, done, cost) = parse_claude_cli_line(line, billed)?
+                billed = cost
+                if chunk is .Some(ch) { if !on_chunk(ch) { return } }
+                if done { return }
+            }
+        }
+        if count == 0u64 { fail core.WingsuitError.new("$program CLI ended before turn completion") }
+    }
+}

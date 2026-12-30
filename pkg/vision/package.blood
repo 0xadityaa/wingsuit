@@ -1,0 +1,8 @@
+Package {
+    name: "vision"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "core", source: .Workspace },
+        Dep { name: "image", source: .Blood },
+    ]
+}

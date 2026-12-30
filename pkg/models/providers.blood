@@ -1,0 +1,69 @@
+/// Provider registry (`provider:model` specs), price table, and cost calculation.
+namespace models
+
+@derive(std.Eq, std.Show)
+pub struct ProviderSpec {
+    pub id: str,
+    pub base_url: str,
+    pub key_env: Option<str>,
+}
+
+pub fn known_providers() -> Vec<ProviderSpec> {
+    [
+        ProviderSpec { id: "anthropic", base_url: "https://api.anthropic.com", key_env: .Some("ANTHROPIC_API_KEY") },
+        ProviderSpec { id: "openai", base_url: "https://api.openai.com/v1", key_env: .Some("OPENAI_API_KEY") },
+        ProviderSpec { id: "gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key_env: .Some("GEMINI_API_KEY") },
+        ProviderSpec { id: "groq", base_url: "https://api.groq.com/openai/v1", key_env: .Some("GROQ_API_KEY") },
+        ProviderSpec { id: "cerebras", base_url: "https://api.cerebras.ai/v1", key_env: .Some("CEREBRAS_API_KEY") },
+        ProviderSpec { id: "deepseek", base_url: "https://api.deepseek.com/v1", key_env: .Some("DEEPSEEK_API_KEY") },
+        ProviderSpec { id: "openrouter", base_url: "https://openrouter.ai/api/v1", key_env: .Some("OPENROUTER_API_KEY") },
+        ProviderSpec { id: "ollama", base_url: "http://localhost:11434/v1", key_env: .None },
+        ProviderSpec { id: "lmstudio", base_url: "http://localhost:1234/v1", key_env: .None },
+        ProviderSpec { id: "llamacpp", base_url: "http://localhost:8080/v1", key_env: .None },
+    ]
+}
+
+/// Split `"provider:model"` into `(provider_id, model_id)`.
+pub fn parse_model_spec(spec: str) -> Option<(str, str)> {
+    let .Ok(idx) = try spec.find(":") else { return .None }
+    let prov = std.text.ascii_lower_str(spec[0..idx].trim())
+    let model = spec[idx + 1u64..spec.len()].trim().clone()
+    if prov.is_empty() || model.is_empty() { return .None }
+    .Some((prov, model))
+}
+
+pub fn lookup_provider(id: str) -> Option<ProviderSpec> {
+    let wanted = std.text.ascii_lower_str(id)
+    for p in known_providers() {
+        if p.id == wanted { return .Some(p.clone()) }
+    }
+    .None
+}
+
+/// USD per 1M tokens. Loaded from `bench/prices.json` so missing prices never masquerade as free.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ModelPrice {
+    pub input: f64,
+    pub cached_input: f64,
+    pub cache_write: Option<f64> = .None,
+    pub output: f64,
+    pub source: str = "",
+    pub as_of: str = "",
+}
+
+pub fn compute_cost_usd(price: ModelPrice, usage: core.Usage) -> f64 {
+    if usage.cost_usd > 0.0 { return usage.cost_usd }
+    let non_fresh = usage.cached_input + usage.cache_write
+    let fresh = if usage.input > non_fresh { usage.input - non_fresh } else { 0u64 }
+    let cw_rate = price.cache_write ?? price.input
+    let total = fresh.to_f64() * price.input
+        + usage.cached_input.to_f64() * price.cached_input
+        + usage.cache_write.to_f64() * cw_rate
+        + usage.output.to_f64() * price.output
+    total / 1_000_000.0
+}
+
+pub fn parse_price_table(json_text: str) -> Map<str, ModelPrice> {
+    let opt: Option<Map<str, ModelPrice>> = try std.json.decode<Map<str, ModelPrice>>(json_text)
+    opt ?? Map.new()
+}
