@@ -1,0 +1,28 @@
+Package {
+    name: "platform_mac"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "core", source: .Workspace },
+        Dep { name: "vision", source: .Workspace },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["ws_mac_*"]
+        macos: Link {
+            c_sources: ["shim/wingsuit_mac.m"]
+            include_dirs: ["shim"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: [
+                "Foundation",
+                "AppKit",
+                "ApplicationServices",
+                "CoreGraphics",
+                "CoreMedia",
+                "CoreVideo",
+                "QuartzCore",
+                "ScreenCaptureKit",
+                "AVFoundation",
+            ]
+        }
+    }
+}

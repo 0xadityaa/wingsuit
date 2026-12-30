@@ -1,0 +1,81 @@
+namespace platform_linux
+
+pub extern service LinuxShim {
+    fn ping() -> i32 = "ws_linux_ping"
+    fn display_open(@ptr name: [u8]) -> i32 = "ws_linux_display_open"
+    fn display_close() = "ws_linux_display_close"
+    fn screen_size(mut w: i32, mut h: i32) -> i32 = "ws_linux_screen_size"
+    fn active_window(@ptr mut buf: [u8], cap: i32) -> i32 = "ws_linux_active_window"
+    fn list_vault_rects(@ptr mut buf: [u8], cap: i32) -> i32 = "ws_linux_list_vault_rects"
+    fn capture_rgba(@ptr mut buf: [u8], cap: i32, mut w: i32, mut h: i32) -> i32 = "ws_linux_capture_rgba"
+    fn click(x: f64, y: f64, button: i32, count: i32) -> i32 = "ws_linux_click"
+    fn hover(x: f64, y: f64) -> i32 = "ws_linux_hover"
+    fn drag(x: f64, y: f64, x1: f64, y1: f64) -> i32 = "ws_linux_drag"
+    fn scroll(x: f64, y: f64, has_point: i32, dx: i32, dy: i32) -> i32 = "ws_linux_scroll"
+    fn type_text(@ptr text: [u8]) -> i32 = "ws_linux_type_text"
+    fn key_combo(@ptr combo: [u8]) -> i32 = "ws_linux_key_combo"
+    fn install_sigusr1() -> i32 = "ws_linux_install_sigusr1"
+    fn sigusr1_fired() -> i32 = "ws_linux_sigusr1_fired"
+    fn sigusr1_clear() = "ws_linux_sigusr1_clear"
+    fn input_changed() -> i32 = "ws_linux_input_changed"
+}
+
+@derive(std.Json)
+pub struct ActiveWindow {
+    pub wm_class: str = "",
+    pub title: str = "",
+    pub proc_name: str = "",
+    pub pid: u64 = 0u64,
+    pub frame: core.Rect = core.Rect.zero(),
+}
+
+pub fn is_password_manager(wm_class: str, title: str, proc_name: str) -> bool {
+    let s = std.text.ascii_lower_str("$wm_class\n$title\n$proc_name")
+    for name in ["keepassxc", "1password", "bitwarden", "seahorse", "kde wallet", "kwallet", "gnome-keyring"] {
+        if s.contains(name) { return true }
+    }
+    false
+}
+
+pub fn parse_active_window_json(raw: str) -> ActiveWindow fails { std.json.Bad } {
+    std.json.decode<ActiveWindow>(raw)?
+}
+
+pub fn parse_vault_rects_json(raw: str) -> Vec<core.Rect> fails { std.json.Bad } {
+    std.json.decode<Vec<core.Rect>>(raw)?
+}
+
+pub fn normalize_linux_combo(combo: str) -> str {
+    let out = ""
+    for word in combo.split("+") {
+        let token = std.text.ascii_lower_str(word.trim())
+        let key = match token {
+            "control" => "ctrl",
+            "option" => "alt",
+            "cmd" | "command" | "win" | "meta" => "super",
+            "return" => "enter",
+            "escape" => "esc",
+            "del" => "delete",
+            _ => token.clone(),
+        }
+        if key.is_empty() { return "" }
+        if !out.is_empty() { out = "$out+" }
+        out = "$out$key"
+    }
+    out
+}
+
+pub service X11Backend {
+    fn active() -> ActiveWindow fails { core.WingsuitError }
+    fn vaults() -> Vec<core.Rect> fails { core.WingsuitError }
+    fn capture() -> image.Image fails { core.WingsuitError }
+    fn click(x: f64, y: f64, button: i32, count: i32) -> bool
+    fn hover(x: f64, y: f64) -> bool
+    fn drag(x: f64, y: f64, x1: f64, y1: f64) -> bool
+    fn scroll(x: f64, y: f64, has_point: bool, dx: i32, dy: i32) -> bool
+    fn type_text(text: str) -> bool
+    fn key_combo(combo: str) -> bool
+    fn interrupted() -> bool
+    fn input_changed() -> bool
+    fn clear_interrupt()
+}

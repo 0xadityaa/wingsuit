@@ -1,0 +1,130 @@
+/// Turns the shim's accessibility JSON into a `core.Observation`.
+namespace platform_mac
+
+/// One element as the shim reports it. `slot` indexes the shim's table of live handles.
+@derive(std.Json)
+pub struct AxElement {
+    pub slot: u64,
+    pub role: str,
+    pub label: str = "",
+    pub value: Option<str> = .None,
+    pub placeholder: Option<str> = .None,
+    pub href: Option<str> = .None,
+    /// Containers above the element, e.g. `/Window/Group/Toolbar`.
+    pub path: str = "",
+    pub frame: core.Rect,
+    pub enabled: bool = true,
+    pub focused: bool = false,
+    pub pressable: bool = false,
+    pub secure: bool = false,
+    pub checked: Option<bool> = .None,
+    pub selected: Option<bool> = .None,
+    pub expanded: Option<bool> = .None,
+    pub depth: u64 = 0u64,
+}
+
+@derive(std.Json)
+pub struct AxSnapshot {
+    pub pid: i64,
+    pub app: str,
+    pub bundle: Option<str> = .None,
+    pub window: str = "",
+    pub url: Option<str> = .None,
+    pub modal: bool = false,
+    pub canvas: bool = false,
+    pub window_frame: Option<core.Rect> = .None,
+    pub viewport: Option<core.ViewportInfo> = .None,
+    /// Every password field found, including those past the end of `elements`.
+    pub secure_frames: Vec<core.Rect> = [],
+    pub elements: Vec<AxElement> = [],
+    /// The app has more elements than were read.
+    pub truncated: bool = false,
+}
+
+/// An observation, plus what is needed to act on it.
+pub struct AxReading {
+    pub observation: core.Observation,
+    /// Element ID to shim slot. Valid until the next snapshot.
+    pub slots: Map<u64, u64>,
+    pub pid: i32,
+    pub window_frame: Option<core.Rect>,
+    /// Areas to black out in any picture of this screen.
+    pub secure_frames: Vec<core.Rect>,
+}
+
+pub const MASK: str = "•••"
+
+pub fn parse_ax_json(raw: str) -> AxSnapshot fails { core.WingsuitError } {
+    try { std.json.decode<AxSnapshot>(raw)? } catch {
+        // The error is left out on purpose: it can quote the text around it.
+        _ => fail core.WingsuitError.new("the accessibility snapshot is not valid JSON"),
+    }
+}
+
+priv fn is_text_entry(role: str) -> bool {
+    role == "textfield" || role == "textarea" || role == "combobox"
+}
+
+/// Give every element its stable ID and mask secrets. A "show password" toggle turns a password
+/// field into an ordinary one, so a text field that is named like a secret counts as secure too.
+pub fn reading_from_ax(snap: AxSnapshot, mut registry: core.IdRegistry, now_ms: u64) -> AxReading {
+    let raw: Vec<core.UIElement> = []
+    let secure_frames = snap.secure_frames.clone()
+    for e in snap.elements {
+        let secure = e.secure || (is_text_entry(e.role) && core.is_secret_label(e.label))
+        if secure { secure_frames.push(e.frame) }
+        let value: Option<str> = match e.value {
+            .Some(v) => if secure && !v.is_empty() { .Some(MASK.clone()) } else { .Some(v.clone()) },
+            .None => .None,
+        }
+        raw.push(core.UIElement {
+            key: "${e.role}|${e.label}|${path_tail(e.path)}",
+            role: e.role.clone(),
+            label: e.label.clone(),
+            value,
+            placeholder: e.placeholder.clone(),
+            href: e.href.clone(),
+            input_type: if secure { .Some("password") } else { .None },
+            frame: e.frame,
+            enabled: e.enabled,
+            focused: e.focused,
+            checked: e.checked,
+            selected: e.selected,
+            expanded: e.expanded,
+            depth: e.depth,
+            pressable: e.pressable,
+            secure,
+        })
+    }
+    let elements = registry.assign(move raw)
+    let slots: Map<u64, u64> = Map.new()
+    for i in 0..elements.len() { slots.insert(elements[i].id, snap.elements[i].slot) }
+    let origin = snap.window_frame ?? core.Rect.zero()
+    AxReading {
+        observation: core.Observation {
+            app: snap.app.clone(),
+            window: snap.window.clone(),
+            url: snap.url.clone(),
+            elements,
+            has_modal: snap.modal,
+            viewport: snap.viewport,
+            // Points are window-relative with or without a picture, so a point the model read off
+            // an earlier screenshot still lands.
+            image_origin_x: origin.x,
+            image_origin_y: origin.y,
+            has_canvas: snap.canvas,
+            captured_at_ms: now_ms,
+        },
+        slots,
+        pid: snap.pid.to_i32(),
+        window_frame: snap.window_frame,
+        secure_frames,
+    }
+}
+
+/// The last 40 bytes of a container path: enough to tell twins apart, short enough to survive
+/// small changes near the root.
+priv fn path_tail(path: str) -> str {
+    if path.len() <= 40u64 { return path.clone() }
+    path[path.floor_char_boundary(path.len() - 40u64)..path.len()].clone()
+}

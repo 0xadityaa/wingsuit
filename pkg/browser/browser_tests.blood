@@ -1,0 +1,94 @@
+namespace browser
+
+test "CDP matches replies and ignores events" {
+    let request = cdp_request(3u64,"Runtime.evaluate","{}")
+    assert field(json_value(request)?,"method")=="Runtime.evaluate"
+    assert cdp_response(3u64,"{\"method\":\"Page.loadEventFired\"}")? is .None
+    assert cdp_response(3u64,"{\"id\":2,\"result\":{}}")? is .None
+    assert cdp_response(3u64,"{\"id\":3,\"result\":{}}")? is .Some(_)
+    assert (try cdp_response(3u64,"{\"id\":3,\"error\":{\"message\":\"bad\"}}")) is .Err(_)
+}
+
+priv fn sample() -> str {
+    let o = core.Observation {
+        app:"Chromium",window:"example",has_canvas:true,has_modal:true,
+        image_jpeg:.Some([1u8,2u8,3u8]),
+        viewport:.Some(core.ViewportInfo { scroll_y:24.0,content_h:1600.0,viewport_h:800.0 }),
+        elements:[
+            core.UIElement { id:1u64,key:"a",role:"textfield",input_type:.Some("password"),secure:true,value:.Some("secret") },
+            core.UIElement { id:2u64,key:"b",role:"checkbox",checked:.Some(true),expanded:.Some(false) },
+            core.UIElement { id:3u64,key:"c",role:"radio",checked:.Some(false),selected:.Some(true) },
+        ],
+    }
+    std.json.encode(wire_observation(o))
+}
+
+test "snapshot round trip retains viewport and control state and strips passwords" {
+    let s = sample()
+    assert !s.contains("secret")
+    let o = parse_snapshot(s)?
+    assert o.has_canvas && o.has_modal
+    let vp = o.viewport ?? core.ViewportInfo {}
+    assert vp.scroll_y==24.0 && vp.content_h==1600.0
+    assert o.elements[0].secure && o.elements[0].value is .None
+    assert o.elements[1].checked==.Some(true) && o.elements[1].expanded==.Some(false)
+    assert o.elements[2].checked==.Some(false) && o.elements[2].selected==.Some(true)
+    assert o.image_jpeg is .Some(_)
+    assert snapshot_js().contains("getBoundingClientRect")
+}
+
+test "CDP key normalization" {
+    let k = normalize_key("CMD+Shift+a")?
+    assert k.vk==65u64 && k.modifiers==12u64 && k.key=="A"
+    let arrow = normalize_key("ctrl+alt+left")?
+    assert arrow.vk==37u64 && arrow.modifiers==3u64
+    assert normalize_key("Enter")?.vk==13u64
+    assert (try normalize_key("invalid")) is .Err(_)
+}
+
+priv fn post_stub(path: str, body: str) -> http.StubRoute {
+    http.StubRoute.text(.Post,.Exact { path:path.clone() },200u16,body)
+}
+
+test "remote environment uses authenticated JSON endpoints" {
+    let cfg = RemoteBodyConfig { base_url:"https://example.org",token:"tok",extra_header:"proxy" }
+    let req = remote_request(cfg,"/perform","{}")?
+    assert req.headers.get("X-Wingsuit-Token")==.Some("tok")
+    assert req.headers.get("Authorization")==.Some("Bearer proxy")
+    let stub = http.ClientStubConfig.empty()
+        .with_route(post_stub("/observe",sample()))
+        .with_route(post_stub("/perform","{\"result\":\"clicked\"}"))
+        .with_route(post_stub("/settle","{\"changed\":true,\"waited_ms\":20}"))
+        .with_route(post_stub("/navigate","{}"))
+        .with_route(post_stub("/eval","{\"result\":\"done\"}"))
+        .with_route(post_stub("/zoom","{\"jpeg\":\"AQID\"}"))
+        .with_route(post_stub("/reset","{}"))
+        .with_route(http.StubRoute.text(.Get,.Exact { path:"/health" },200u16,"{\"ok\":true}"))
+    provide { http.Client.Stub(move stub) } {
+        assert remote_health(cfg)?
+        remote_navigate(cfg,"about:blank")?
+        assert remote_eval(cfg,"document.title")?=="done"
+        provide { RemoteBodyEnv(cfg) } {
+            let o = core.Environment.observe(.Always,true)?
+            assert o.elements.len()==3u64
+            assert core.Environment.perform(.Click { target:.Element(2u64),button:.Left,count:1u64 },o)?=="clicked"
+            assert core.Environment.settle(200u64,true).changed
+            assert core.Environment.zoom(.Element(1u64),o) is .Some(_)
+        }
+        remote_reset(cfg)?
+    }
+}
+
+test "discover Chromium page via HTTP" {
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Exact {path:"/json"},200u16,"[{\"type\":\"page\",\"webSocketDebuggerUrl\":\"ws://example/page\"}]"))
+    provide { http.Client.Stub(move stub) } {
+        let tabs = cdp_list_targets(9222u16)?
+        assert tabs[0].ws_url=="ws://example/page"
+    }
+}
+
+test "Chromium snapshot with integer CSS coordinates and null properties" {
+    let o = parse_snapshot("{\"app\":\"Chromium\",\"window\":\"Test\",\"url\":\"about:blank\",\"has_canvas\":true,\"has_modal\":false,\"elements\":[{\"id\":0,\"key\":\"textfield|#pw\",\"role\":\"textfield\",\"label\":\"\",\"value\":null,\"placeholder\":null,\"href\":null,\"input_type\":\"password\",\"frame\":{\"x\":0,\"y\":0,\"w\":100,\"h\":20},\"enabled\":true,\"focused\":false,\"checked\":null,\"selected\":null,\"expanded\":null,\"depth\":1,\"pressable\":true,\"secure\":true}],\"viewport\":{\"scroll_x\":0,\"scroll_y\":30,\"content_w\":1000,\"content_h\":1600,\"viewport_w\":1000,\"viewport_h\":800},\"image_width\":0,\"image_height\":0,\"image_scale\":1,\"jpeg\":null}")?
+    assert o.has_canvas && o.elements[0].secure
+    assert o.elements[0].frame.w==100.0
+}

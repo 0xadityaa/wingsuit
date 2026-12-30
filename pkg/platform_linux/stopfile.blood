@@ -1,0 +1,48 @@
+namespace platform_linux
+
+pub fn stopfile_present(home: str) -> bool needs { std.sys.Fs } {
+    if home.is_empty() { return false }
+    let dir = "$home/.wingsuit"
+    if (try std.sys.Fs.lstat(dir)) is .Ok(parent) {
+        if parent.kind != .Dir { return false }
+        if (try std.sys.Fs.lstat("$dir/stop")) is .Ok(entry) {
+            return entry.kind == .File
+        }
+    }
+    false
+}
+
+@derive(std.Copy)
+priv struct InterruptState {
+    pub stopped: bool = false,
+    pub last_input: Option<u64> = .None,
+}
+
+pub layer LinuxInterrupt(home: str): core.InterruptSvc needs { std.sys.Fs, X11Backend, core.ClockSvc } {
+    let state: std.sync.Shared<std.sync.Mutex<InterruptState>> = std.sync.Shared.new_mutex(InterruptState {})
+
+    fn is_stopped() -> bool {
+        let stopped = std.sync.Shared.with_mutex(state) { s => s.stopped }
+        stopped || X11Backend.interrupted() || stopfile_present(home)
+    }
+    fn human_active(within_ms: u64) -> bool {
+        let now = core.ClockSvc.now_ms()
+        let changed = X11Backend.input_changed()
+        let last = std.sync.Shared.with_mutex(state) { s =>
+            if changed { s.last_input = .Some(now) }
+            s.last_input
+        }
+        if last is .Some(t) { return now >= t && now - t < within_ms }
+        false
+    }
+    fn stop() {
+        std.sync.Shared.with_mutex(state) { s => s.stopped = true }
+    }
+    fn reset() {
+        X11Backend.clear_interrupt()
+        std.sync.Shared.with_mutex(state) { s =>
+            s.stopped = false
+            s.last_input = .None
+        }
+    }
+}

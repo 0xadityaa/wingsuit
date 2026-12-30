@@ -5,6 +5,9 @@ Workspace {
         "pkg/vision",
         "pkg/models",
         "pkg/voice",
+        "pkg/browser",
+        "pkg/platform_mac",
+        "pkg/platform_linux",
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] },

@@ -1,0 +1,153 @@
+/// Declarations for `shim/wingsuit_mac.m`, plus the buffer handling that keeps callers away from
+/// raw C strings. `shim/wingsuit_mac.h` documents each function.
+namespace platform_mac
+
+/// Every function takes its own locks, so this can be called from worker tasks.
+pub shareable extern service MacShim {
+    fn ping() -> i32 = "ws_mac_ping"
+    fn permissions_check() -> i32 = "ws_mac_permissions_check"
+    fn permissions_request() -> i32 = "ws_mac_permissions_request"
+    fn screen_locked() -> i32 = "ws_mac_screen_locked"
+    fn frontmost_pid() -> i32 = "ws_mac_frontmost_pid"
+    fn find_app_pid(@ptr name: [u8]) -> i32 = "ws_mac_find_app_pid"
+    fn open_app(@ptr name: [u8], background: i32) -> i32 = "ws_mac_open_app"
+    fn open_url(@ptr url: [u8]) -> i32 = "ws_mac_open_url"
+    fn now_ms() -> i64 = "ws_mac_now_ms"
+    fn sleep_ms(ms: i32) = "ws_mac_sleep_ms"
+
+    fn ax_snapshot(target_pid: i32, @ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_ax_snapshot"
+    fn ax_press(slot: i32) -> i32 = "ws_mac_ax_press"
+    fn click(x: f64, y: f64, button: i32, count: i32, target_pid: i32, background: i32) -> i32 = "ws_mac_click"
+    fn hover(x: f64, y: f64) -> i32 = "ws_mac_hover"
+    fn drag(x0: f64, y0: f64, x1: f64, y1: f64, target_pid: i32, background: i32) -> i32 = "ws_mac_drag"
+    fn scroll(x: f64, y: f64, has_point: i32, dx: i32, dy: i32, target_pid: i32, background: i32) -> i32 = "ws_mac_scroll"
+    fn type_unicode(@ptr text: [u8], target_pid: i32, background: i32) -> i32 = "ws_mac_type_unicode"
+    fn key_combo(@ptr combo: [u8], target_pid: i32, background: i32) -> i32 = "ws_mac_key_combo"
+    fn fill_slot(slot: i32, @ptr text: [u8], target_pid: i32, background: i32) -> i32 = "ws_mac_fill_slot"
+    fn select_slot(slot: i32, @ptr option: [u8]) -> i32 = "ws_mac_select_slot"
+    fn press_menu(@ptr path: [u8], target_pid: i32) -> i32 = "ws_mac_press_menu"
+    fn press_shortcut(@ptr combo: [u8], target_pid: i32, @ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_press_shortcut"
+    fn menu_meaning(@ptr combo: [u8], target_pid: i32, @ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_menu_meaning"
+    fn combo_parse(@ptr combo: [u8], mut code: i32, mut flags: i64) -> i32 = "ws_mac_combo_parse"
+    fn owner_name(x: f64, y: f64, @ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_owner_name"
+
+    fn screen_start(max_long_edge: i32) -> i32 = "ws_mac_screen_start"
+    fn screen_capture_rgba(@ptr mut out: [u8], cap: i32, mut w: i32, mut h: i32) -> i32 = "ws_mac_screen_capture_rgba"
+    fn screen_change_count() -> i32 = "ws_mac_screen_change_count"
+    fn screen_stop() = "ws_mac_screen_stop"
+    fn screen_scale() -> f64 = "ws_mac_screen_scale"
+    fn screen_focus(x: f64, y: f64, w: f64, h: f64) = "ws_mac_screen_focus"
+    fn window_capture_rgba(
+        pid: i32, mut x: f64, mut y: f64, mut w: f64, mut h: f64, max_long_edge: i32,
+        @ptr mut out: [u8], cap: i32, mut px_w: i32, mut px_h: i32,
+    ) -> i32 = "ws_mac_window_capture_rgba"
+
+    fn watchdog_start() -> i32 = "ws_mac_watchdog_start"
+    fn watchdog_is_listening() -> i32 = "ws_mac_watchdog_is_listening"
+    fn watchdog_is_stopped() -> i32 = "ws_mac_watchdog_is_stopped"
+    fn watchdog_human_active(within_ms: i32) -> i32 = "ws_mac_watchdog_human_active"
+    fn watchdog_stop() = "ws_mac_watchdog_stop"
+    fn watchdog_reset() = "ws_mac_watchdog_reset"
+    fn watchdog_shutdown() = "ws_mac_watchdog_shutdown"
+    fn watchdog_await_approval(timeout_ms: i32) -> i32 = "ws_mac_watchdog_await_approval"
+    fn watchdog_ptt_down() -> i32 = "ws_mac_watchdog_ptt_down"
+
+    fn overlay_show() = "ws_mac_overlay_show"
+    fn overlay_ping(x: f64, y: f64, @ptr label: [u8]) = "ws_mac_overlay_ping"
+    fn overlay_caption(@ptr text: [u8]) = "ws_mac_overlay_caption"
+    fn overlay_hide() = "ws_mac_overlay_hide"
+
+    fn mic_permission() -> i32 = "ws_mac_mic_permission"
+    fn mic_start() -> i32 = "ws_mac_mic_start"
+    fn mic_read(@ptr mut out: [f32], max_samples: i32) -> i32 = "ws_mac_mic_read"
+    fn mic_available() -> i32 = "ws_mac_mic_available"
+    fn mic_stop() = "ws_mac_mic_stop"
+
+    fn selftest() -> i32 = "ws_mac_selftest"
+    fn ax_fixture(@ptr mut out: [u8], cap: i32) -> i32 = "ws_mac_ax_fixture"
+}
+
+/// What a shim call returned. The numbers are the `WS_*` codes in the header.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ShimStatus {
+    Ok,
+    /// Sent, but the app gave no way to confirm the effect.
+    Unverified,
+    BadArgument,
+    NoPermission,
+    NotFound,
+    Occluded,
+    NotFront,
+    NoFocus,
+    Readback,
+    Timeout,
+    BufferTooSmall,
+    Stopped,
+    Failed,
+    Locked,
+    NotRunning,
+}
+
+pub fn ShimStatus.from_code(code: i32) -> ShimStatus {
+    match code {
+        0i32 => .Ok,
+        -1i32 => .BadArgument,
+        -2i32 => .NoPermission,
+        -3i32 => .NotFound,
+        -4i32 => .Occluded,
+        -5i32 => .NotFront,
+        -6i32 => .NoFocus,
+        -7i32 => .Readback,
+        -8i32 => .Timeout,
+        -9i32 => .BufferTooSmall,
+        -10i32 => .Stopped,
+        -12i32 => .Locked,
+        -13i32 => .NotRunning,
+        other => if other > 0i32 { .Unverified } else { .Failed },
+    }
+}
+
+/// Explain a failure in words the model and a log reader can act on.
+pub fn ShimStatus.explain(s: ShimStatus) -> str {
+    match s {
+        .Ok => "ok",
+        .Unverified => "sent, but the app did not confirm it",
+        .BadArgument => "the shim rejected an argument",
+        .NoPermission => "macOS permission is missing (Accessibility or Screen Recording)",
+        .NotFound => "not found",
+        .Occluded => "another window is on top at that point, so nothing was sent",
+        .NotFront => "another app came to the front, so the keys were withheld",
+        .NoFocus => "the field would not take keyboard focus (a dialog may be covering it)",
+        .Readback => "typed, but the field shows something else (it may not accept typed text)",
+        .Timeout => "macOS did not answer in time",
+        .BufferTooSmall => "the result did not fit its buffer",
+        .Stopped => "stopped by the person",
+        .Failed => "macOS refused the request",
+        .Locked => "the screen is locked",
+        .NotRunning => "not running",
+    }
+}
+
+/// Text as a NUL-terminated C string. Text after an embedded NUL would be lost, so that fails.
+pub fn c_text(s: str) -> Vec<u8> fails { core.WingsuitError } {
+    let out: Vec<u8> = Vec.with_capacity(s.len() + 1u64)
+    for i in 0..s.len() {
+        if s.byte(i) == 0u8 { fail core.WingsuitError.new("text contains a NUL character") }
+        out.push(s.byte(i))
+    }
+    out.push(0u8)
+    out
+}
+
+/// The first `len` bytes of a buffer the shim filled, as text.
+pub fn text_from(buf: [u8], len: i32) -> str fails { core.WingsuitError } {
+    if len < 0i32 || len.to_u64() > buf.len() {
+        fail core.WingsuitError.new(ShimStatus.from_code(len).explain())
+    }
+    std.text.from_utf8_lossy(buf[0u64..len.to_u64()])
+}
+
+/// Clamp a duration or size to what the shim's `int32_t` can hold.
+pub fn to_c_int(n: u64) -> i32 {
+    if n > 2_147_483_647u64 { 2_147_483_647i32 } else { n.to_i32() }
+}

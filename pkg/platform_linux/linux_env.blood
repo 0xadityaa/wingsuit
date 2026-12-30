@@ -1,0 +1,199 @@
+namespace platform_linux
+
+pub struct LinuxEnvConfig {
+    pub quality: u32 = 85u32,
+    pub elements: Vec<core.UIElement> = [],
+}
+
+priv fn terminated(s: str) -> Vec<u8> {
+    let buf: Vec<u8> = []
+    for i in 0..s.len() {
+        if s.byte(i) == 0u8 { return [0u8] }
+        buf.push(s.byte(i))
+    }
+    buf.push(0u8)
+    buf
+}
+
+/// Call once before providing LiveX11Backend. Empty name uses DISPLAY.
+pub fn open_linux_display(name: str) -> bool needs { LinuxShim } {
+    let bytes = terminated(name)
+    bytes.len() == name.len() + 1u64 && LinuxShim.install_sigusr1() == 1i32 && LinuxShim.display_open(bytes) == 1i32
+}
+
+pub layer LiveX11Backend: X11Backend needs { LinuxShim } {
+    fn active() -> ActiveWindow fails { core.WingsuitError } {
+        let buf = Vec.filled(65536u64, 0u8)
+        let n = LinuxShim.active_window(mut buf, 65536i32)
+        if n > 0i32 {
+            if (try parse_active_window_json(std.text.from_utf8_lossy(buf[0..n.to_u64()]))) is .Ok(win) { return win }
+        }
+        fail core.WingsuitError.new("Cannot query X11 active window")
+    }
+    fn vaults() -> Vec<core.Rect> fails { core.WingsuitError } {
+        let buf = Vec.filled(65536u64, 0u8)
+        let n = LinuxShim.list_vault_rects(mut buf, 65536i32)
+        if n > 0i32 {
+            if (try parse_vault_rects_json(std.text.from_utf8_lossy(buf[0..n.to_u64()]))) is .Ok(rects) { return rects }
+        }
+        fail core.WingsuitError.new("Cannot determine X11 vault masks")
+    }
+    fn capture() -> image.Image fails { core.WingsuitError } {
+        let w = 0i32
+        let h = 0i32
+        if LinuxShim.screen_size(mut w, mut h) == 1i32 && w > 0i32 && h > 0i32 {
+            let n = w.to_u64() * h.to_u64() * 4u64
+            if n <= 2147483647u64 {
+                let pixels = Vec.filled(n, 0u8)
+                if LinuxShim.capture_rgba(mut pixels, n.to_i32(), mut w, mut h) == 1i32 && w.to_u64() * h.to_u64() * 4u64 == n {
+                    return image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+                }
+            }
+        }
+        fail core.WingsuitError.new("Cannot capture X11 screen")
+    }
+    fn click(x: f64, y: f64, button: i32, count: i32) -> bool { LinuxShim.click(x, y, button, count) == 1i32 }
+    fn hover(x: f64, y: f64) -> bool { LinuxShim.hover(x, y) == 1i32 }
+    fn drag(x: f64, y: f64, x1: f64, y1: f64) -> bool { LinuxShim.drag(x, y, x1, y1) == 1i32 }
+    fn scroll(x: f64, y: f64, has_point: bool, dx: i32, dy: i32) -> bool {
+        LinuxShim.scroll(x, y, if has_point { 1i32 } else { 0i32 }, dx, dy) == 1i32
+    }
+    fn type_text(text: str) -> bool {
+        let buf = terminated(text)
+        buf.len() == text.len() + 1u64 && LinuxShim.type_text(buf) == 1i32
+    }
+    fn key_combo(combo: str) -> bool { LinuxShim.key_combo(terminated(combo)) == 1i32 }
+    fn interrupted() -> bool { LinuxShim.sigusr1_fired() != 0i32 }
+    fn input_changed() -> bool { LinuxShim.input_changed() != 0i32 }
+    fn clear_interrupt() { LinuxShim.sigusr1_clear() }
+}
+
+priv fn point(target: core.Target, obs: core.Observation) -> (f64, f64) fails { core.WingsuitError } {
+    match target {
+        .Point { x, y } => (obs.image_origin_x + x * obs.image_scale, obs.image_origin_y + y * obs.image_scale),
+        .Element(id) => {
+            if obs.find_element(id) is .Some(e) { return (e.frame.center_x(), e.frame.center_y()) }
+            fail core.WingsuitError.new("Unknown X11 element $id")
+        },
+    }
+}
+
+priv fn masked_frame(obs: core.Observation, win: ActiveWindow) -> image.Image needs { X11Backend } fails { core.WingsuitError } {
+    let img = X11Backend.capture()?
+    let rects = X11Backend.vaults()?
+    vision.mask_rects_rgba(mut img, rects, 1.0, 0.0, 0.0)
+    if is_password_manager(win.wm_class, win.title, win.proc_name) {
+        vision.mask_rects_rgba(mut img, [win.frame], 1.0, 0.0, 0.0)
+    }
+    vision.mask_secure_elements(mut img, obs)
+    img
+}
+
+priv fn do_scroll(target: Option<core.Target>, dir: core.ScrollDir, amount: u64, obs: core.Observation) -> str needs { X11Backend, core.ClockSvc } fails { core.WingsuitError } {
+    let x = 0.0
+    let y = 0.0
+    if target is .Some(t) {
+        let (px, py) = point(t, obs)?
+        x = px
+        y = py
+    }
+    if amount > 50u64 || amount == 0u64 { fail core.WingsuitError.new("Invalid scroll amount") }
+    let n = amount.to_i32()
+    let dx = match dir { .Left => -n, .Right => n, _ => 0i32 }
+    let dy = match dir { .Up => -n, .Down => n, _ => 0i32 }
+    let before: Option<image.Image> = if dy != 0i32 { .Some(X11Backend.capture()?) } else { .None }
+    if !X11Backend.scroll(x, y, target is .Some(_), dx, dy) { fail core.WingsuitError.new("X11 scroll failed") }
+    if before is .Some(a) {
+        core.ClockSvc.sleep_ms(80u64)
+        let b = X11Backend.capture()?
+        if a.w != b.w || a.h != b.h { return "screen resized during scroll" }
+        let check = vision.verify_vertical_scroll(a.pixels, b.pixels, a.w.to_u64(), a.h.to_u64(), dy > 0i32, 600)
+        if !check.moved { return "no vertical scroll detected" }
+        return "scrolled ${check.shift_px}px"
+    }
+    "scrolled"
+}
+
+pub layer LinuxEnvironment(config: LinuxEnvConfig): core.Environment needs { X11Backend, core.ClockSvc } {
+    fn observe(policy: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
+        let win = X11Backend.active()?
+        let vault = is_password_manager(win.wm_class, win.title, win.proc_name)
+        let obs = core.Observation {
+            app: win.wm_class.clone(),
+            window: if vault { "[redacted]" } else { win.title.clone() },
+            elements: config.elements.clone(),
+            captured_at_ms: core.ClockSvc.now_ms(),
+        }
+        if policy != .Never {
+            let img = masked_frame(obs, win)?
+            obs.image_width = img.w.to_u64()
+            obs.image_height = img.h.to_u64()
+            if som { vision.annotate_som(mut img, obs, 120u64) }
+            if (try image.jpeg_encode(img, config.quality)) is .Ok(bytes) {
+                obs.image_jpeg = .Some(bytes)
+            } else { fail core.WingsuitError.new("JPEG encoding failed") }
+        }
+        obs
+    }
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        let ok = match action {
+            .Click { target, button, count } => {
+                let (x, y) = point(target, obs)?
+                count > 0u64 && count <= 3u64 && X11Backend.click(x, y, if button == .Right { 3i32 } else { 1i32 }, count.to_i32())
+            },
+            .Hover(t) => {
+                let (x, y) = point(t, obs)?
+                X11Backend.hover(x, y)
+            },
+            .Drag { from, to } => {
+                let (x, y) = point(from, obs)?
+                let (x1, y1) = point(to, obs)?
+                X11Backend.drag(x, y, x1, y1)
+            },
+            .Type(text) => X11Backend.type_text(text),
+            .Key(combo) => X11Backend.key_combo(normalize_linux_combo(combo)),
+            .Scroll { target, dir, amount } => return do_scroll(target, dir, amount, obs)?,
+            .Wait(seconds) => {
+                if seconds > 0.0 { core.ClockSvc.sleep_ms((seconds * 1000.0).to_u64()) }
+                true
+            },
+            .Look | .Zoom(_) | .Note(_) | .Say(_) => true,
+            _ => fail core.WingsuitError.new("Unsupported X11 action"),
+        }
+        if !ok { fail core.WingsuitError.new("X11 input failed") }
+        "ok"
+    }
+    fn settle(timeout_ms: u64, quick: bool) -> core.SettleResult {
+        let waited = 0u64
+        let changed = false
+        let step = if quick { 20u64 } else { 50u64 }
+        if (try X11Backend.capture()) is .Ok(first) {
+            let prev = first
+            loop {
+                if waited >= timeout_ms { break }
+                let delay = if step < timeout_ms - waited { step } else { timeout_ms - waited }
+                core.ClockSvc.sleep_ms(delay)
+                waited += delay
+                if (try X11Backend.capture()) is .Ok(next) {
+                    if prev.w == next.w && prev.h == next.h && !vision.frame_changed(prev.pixels, next.pixels, prev.w.to_u64(), prev.h.to_u64(), 8u64, 0.002) { break }
+                    changed = true
+                    prev = next
+                } else { break }
+            }
+        }
+        core.SettleResult { changed, waited_ms: waited }
+    }
+    fn meaning(_action: core.Action) -> Option<str> { .None }
+    fn zoom(target: core.Target, obs: core.Observation) -> Option<Vec<u8>> {
+        if (try point(target, obs)) is .Ok(p) {
+            let (x, y) = p
+            if (try { masked_frame(obs, X11Backend.active()?)? }) is .Ok(img) {
+                if (try vision.render_zoom_crop(img, x, y, 240u32, 2u32, config.quality)) is .Ok(result) {
+                    let (bytes, _) = result
+                    return .Some(bytes.clone())
+                }
+            }
+        }
+        .None
+    }
+}

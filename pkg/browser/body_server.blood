@@ -1,0 +1,133 @@
+namespace browser
+
+pub struct BodyServerConfig {
+    pub port: u16 = 8080u16,
+    pub token: str = "",
+    pub browser: BrowserConfig = BrowserConfig {},
+}
+
+priv fn route(cfg: BodyServerConfig, mut last: core.Observation, path: str, body: str) -> str
+    needs { core.Environment, http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { core.WingsuitError } {
+    let bad = core.WingsuitError.new("invalid request")
+    match path {
+        "/health" => std.json.encode(RemoteHealthResp { ok:true }),
+        "/observe" => {
+            let .Ok(req) = try std.json.decode<RemoteObserveReq>(body) else { fail bad }
+            let policy: core.ImagePolicy = match req.image { "always"=>.Always, "never"=>.Never, "auto"=>.Auto, _=>fail bad }
+            last = core.Environment.observe(policy,req.som)?
+            std.json.encode(wire_observation(last))
+        },
+        "/perform" => {
+            let .Ok(req) = try std.json.decode<RemotePerformReq>(body) else { fail bad }
+            let .Some(a) = core.parse_action(req.line) else { fail bad }
+            let result = core.Environment.perform(a,last)?
+            std.json.encode(RemotePerformResp { result })
+        },
+        "/settle" => {
+            let .Ok(req) = try std.json.decode<RemoteSettleReq>(body) else { fail bad }
+            let r = core.Environment.settle(req.timeout_ms,req.quick)
+            std.json.encode(RemoteSettleResp { changed:r.changed,waited_ms:r.waited_ms })
+        },
+        "/zoom" => {
+            let .Ok(req) = try std.json.decode<RemoteZoomReq>(body) else { fail bad }
+            let .Some(.Zoom(t)) = core.parse_action(req.line) else { fail bad }
+            let jpeg: Option<str> = if core.Environment.zoom(t,last) is .Some(bytes) { .Some(std.enc.base64_str(bytes.view_of(),.Standard)) } else { .None }
+            std.json.encode(RemoteZoomResp { jpeg })
+        },
+        "/navigate" => {
+            let .Ok(req) = try std.json.decode<RemoteNavigateReq>(body) else { fail bad }
+            let result = core.Environment.perform(.Url(req.url.clone()),last)?
+            last = core.Observation {}
+            std.json.encode(RemotePerformResp { result })
+        },
+        "/eval" => {
+            let .Ok(req) = try std.json.decode<RemoteEvalReq>(body) else { fail bad }
+            std.json.encode(RemoteEvalResp { result:browser_eval(cfg.browser,req.js)? })
+        },
+        "/reset" => {
+            let _ = core.Environment.perform(.Url("about:blank"),last)?
+            last = core.Observation {}
+            std.json.encode(RemoteHealthResp { ok:true })
+        },
+        _ => fail bad,
+    }
+}
+
+priv fn reply(fd: std.os.Fd, status: str, body: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let response = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n$body"
+    std.sys.Net.send(fd,std.bytes.of_str(response).view_of())?
+}
+
+priv fn serve_one(fd: std.os.Fd, cfg: BodyServerConfig, mut last: core.Observation)
+    needs { core.Environment, http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let bad = "{\"error\":\"invalid HTTP request\"}"
+    let header = ""
+    while true {
+        if buf.len()>=16384u64 { return reply(fd,"400 Bad Request",bad)? }
+        if std.sys.Net.recv_upto(fd,mut buf,4096u64)?==0u64 { return }
+        let bytes = buf.view_of()
+        let end = 0u64
+        for i in 3u64..bytes.len() {
+            if bytes[i-3u64]==13u8 && bytes[i-2u64]==10u8 && bytes[i-1u64]==13u8 && bytes[i]==10u8 {
+                end=i+1u64
+                break
+            }
+        }
+        if end>0u64 {
+            let .Ok(s) = try std.text.from_utf8_slice(bytes[0..end]) else { return reply(fd,"400 Bad Request",bad)? }
+            header=s.clone()
+            break
+        }
+    }
+    let lines = header.split("\r\n")
+    let parts = lines[0].split(" ")
+    if parts.len()!=3u64 || (if parts[1]=="/health" { parts[0]!="GET" } else { parts[0]!="POST" }) { return reply(fd,"400 Bad Request",bad)? }
+    let length: Option<u64> = .None
+    let token = ""
+    for i in 1u64..lines.len() {
+        let line = lines[i]
+        if line.is_empty() { continue }
+        let .Ok(pos) = try line.find(":") else { return reply(fd,"400 Bad Request",bad)? }
+        let name = std.text.ascii_lower_str(line[0..pos].trim())
+        let value = line[pos+1u64..line.len()].trim()
+        if name=="transfer-encoding" { return reply(fd,"400 Bad Request",bad)? }
+        if name=="x-wingsuit-token" { token=value.clone() }
+        if name=="content-length" {
+            if length is .Some(_) { return reply(fd,"400 Bad Request",bad)? }
+            length=try std.num.parse_u64(value)
+            if length is .None { return reply(fd,"400 Bad Request",bad)? }
+        }
+    }
+    if !cfg.token.is_empty() && token!=cfg.token { return reply(fd,"401 Unauthorized","{\"error\":\"unauthorized\"}")? }
+    if parts[0]=="POST" && length is .None { return reply(fd,"411 Length Required",bad)? }
+    let size = length ?? 0u64
+    if size>4194304u64 { return reply(fd,"413 Content Too Large",bad)? }
+    let total = header.len()+size
+    while buf.len()<total {
+        let need = total-buf.len()
+        if std.sys.Net.recv_upto(fd,mut buf,need)?==0u64 { return }
+    }
+    let .Ok(body) = try std.text.from_utf8_slice(buf.view_of()[header.len()..total]) else { return reply(fd,"400 Bad Request",bad)? }
+    match try route(cfg,mut last,parts[1],body) {
+        .Ok(s)=>reply(fd,"200 OK",s)?,
+        .Err(e)=>reply(fd,"400 Bad Request","{\"error\":${std.json.encode(e.message)}}")?,
+    }
+}
+
+/// One browser session, serialized requests. Only expose the listener externally with a token.
+pub fn run_body_server(cfg: BodyServerConfig) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { std.sys.IoError } {
+    let addr = if cfg.token.is_empty() { std.sys.SocketAddr.localhost(cfg.port) } else { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0u32),cfg.port) }
+    let listener = std.sys.Net.listen(addr,std.sys.ListenOptions { backlog:32 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let last = core.Observation {}
+    provide { BrowserEnv(cfg.browser) } {
+        while true {
+            let fd = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move fd)
+            if (try serve_one(fd,cfg,mut last)) is .Err(_) { continue }
+        }
+    }
+}

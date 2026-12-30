@@ -1,0 +1,156 @@
+/// Pure Blood Chrome DevTools Protocol client over WebSocket.
+namespace browser
+
+pub struct CdpTarget {
+    pub id: str,
+    pub title: str,
+    pub url: str,
+    pub ws_url: str,
+    pub kind: str,
+}
+
+priv fn field(v: std.json.Value, name: str) -> str {
+    let .Ok(item) = try v.get(name) else { return "" }
+    item.as_str() ?? ""
+}
+
+priv fn target_info(v: std.json.Value) -> CdpTarget {
+    CdpTarget { id: field(v,"id"), title: field(v,"title"), url: field(v,"url"), ws_url: field(v,"webSocketDebuggerUrl"), kind: field(v,"type") }
+}
+
+priv fn execute_text(req: http.ClientRequest) -> str needs { http.Client } fails { core.WingsuitError } {
+    let .Ok(resp) = try http.Client.execute(req) else { fail core.WingsuitError.new("HTTP request failed") }
+    let body: Option<str> = try std.text.from_utf8_slice(resp.body.view_of())
+    let .Some(s) = body else { fail core.WingsuitError.new("invalid response encoding") }
+    if resp.status / 100u16 != 2u16 { fail core.WingsuitError.new("HTTP ${resp.status}: $s") }
+    s
+}
+
+priv fn json_value(s: str) -> std.json.Value fails { core.WingsuitError } {
+    let v: Option<std.json.Value> = try std.json.Value.parse(s)
+    let .Some(item) = v else { fail core.WingsuitError.new("invalid JSON") }
+    item
+}
+
+pub fn cdp_list_targets(port: u16) -> Vec<CdpTarget> needs { http.Client } fails { core.WingsuitError } {
+    let v = json_value(execute_text(http.ClientRequest.get("http://127.0.0.1:$port/json"))?)?
+    let out: Vec<CdpTarget> = []
+    for i in 0..v.len() {
+        if (try v.at(i)) is .Ok(t) { out.push(target_info(t)) }
+    }
+    out
+}
+
+pub fn cdp_new_tab(port: u16, url: str) -> CdpTarget needs { http.Client } fails { core.WingsuitError } {
+    let hex = "0123456789ABCDEF"
+    let query = ""
+    for i in 0..url.len() {
+        let n = url.byte(i).to_u64()
+        let a = n / 16u64
+        let b = n % 16u64
+        query.push("%")
+        query.push(hex[a..a+1u64])
+        query.push(hex[b..b+1u64])
+    }
+    target_info(json_value(execute_text(http.ClientRequest.put("http://127.0.0.1:$port/json/new?$query"))?)?)
+}
+
+pub fn cdp_connect(ws_url: str) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { core.WingsuitError } {
+    let headers: Vec<(str,str)> = []
+    let .Ok(conn) = try http.WsConn.connect(ws_url, headers.view_of(), .None, http.WsDialConfig {}) else { fail core.WingsuitError.new("CDP connection failed") }
+    move conn
+}
+
+pub fn cdp_request(id: u64, method: str, params: str) -> str {
+    let name = std.json.encode(method)
+    "{\"id\":$id,\"method\":$name,\"params\":$params}"
+}
+
+pub fn cdp_response(id: u64, payload: str) -> Option<std.json.Value> fails { core.WingsuitError } {
+    let v = json_value(payload)?
+    let .Ok(n) = try v.get("id") else { return .None }
+    if n.as_u64() != .Some(id) { return .None }
+    if (try v.get("error")) is .Ok(err) { fail core.WingsuitError.new(field(err,"message")) }
+    let .Ok(r) = try v.get("result") else { fail core.WingsuitError.new("missing CDP result") }
+    .Some(move r)
+}
+
+pub fn cdp_call(mut c: http.WsConn, method: str, params: str = "{}") -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } {
+    let end = http.read_deadline(std.sys.Clock.now(), 15000u64)
+    let id = std.sync.next_unique_id() % 2147483647u64
+    if (try c.send_text(cdp_request(id,method,params),end)) is .Err(_) { fail core.WingsuitError.new("CDP send failed") }
+    while true {
+        let .Ok(.Some(event)) = try c.next_event(end) else { fail core.WingsuitError.new("CDP disconnected during $method") }
+        if event is .Message(.Text(s)) {
+            if cdp_response(id,s)? is .Some(result) { return result }
+        }
+        if event is .Closed(_) { break }
+    }
+    fail core.WingsuitError.new("CDP closed")
+}
+
+pub fn cdp_evaluate(mut c: http.WsConn, js: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } {
+    let code = std.json.encode(js)
+    let r = cdp_call(mut c,"Runtime.evaluate","{\"expression\":$code,\"returnByValue\":true,\"awaitPromise\":true}")?
+    if (try r.get("exceptionDetails")) is .Ok(_) { fail core.WingsuitError.new("JavaScript exception") }
+    let .Ok(obj) = try r.get("result") else { fail core.WingsuitError.new("missing runtime result") }
+    let .Ok(v) = try obj.get("value") else { return "undefined" }
+    v.as_str() ?? std.json.encode(v)
+}
+
+pub fn cdp_targets(mut c: http.WsConn) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } { cdp_call(mut c,"Target.getTargets")? }
+pub fn cdp_ax_tree(mut c: http.WsConn) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } { cdp_call(mut c,"Accessibility.getFullAXTree")? }
+pub fn cdp_box_model(mut c: http.WsConn, backend_id: u64) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } {
+    cdp_call(mut c,"DOM.getBoxModel","{\"backendNodeId\":$backend_id}")?
+}
+pub fn cdp_navigate(mut c: http.WsConn, url: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } {
+    let dest = std.json.encode(url)
+    let r = cdp_call(mut c,"Page.navigate","{\"url\":$dest}")?
+    let err = field(r,"errorText")
+    if !err.is_empty() { fail core.WingsuitError.new(err) }
+}
+
+priv fn unbase64(s: str) -> Vec<u8> fails { core.WingsuitError } {
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(s).view_of(),.Standard)
+    let .Some(buf) = bytes else { fail core.WingsuitError.new("invalid base64") }
+    buf
+}
+
+pub fn cdp_screenshot(mut c: http.WsConn, quality: u32, clip: str = "") -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { core.WingsuitError } {
+    let r = cdp_call(mut c,"Page.captureScreenshot","{\"format\":\"jpeg\",\"quality\":$quality$clip}")?
+    unbase64(field(r,"data"))?
+}
+
+/// Keep off-screen controls after visible content and always retain password masks.
+pub fn snapshot_js() -> str {
+    let js = ""
+    js.push("(() => {\n")
+    js.push("const controls='input,textarea,select,button,a[href],summary,[tabindex],[onclick],[contenteditable=true],[role]:not([role=presentation]):not([role=none])';\n")
+    js.push("const groups=[[],[],[],[]], indexes=new WeakMap(), keys=new Map(), root=document.scrollingElement||document.documentElement;\n")
+    js.push("let has_canvas=false,has_modal=false;\n")
+    js.push("const clean=s=>String(s||'').trim().replace(/\\s+/g,' ').slice(0,150);\n")
+    js.push("for(const e of document.querySelectorAll(controls+',canvas,svg,dialog,[aria-modal=true],label,h1,h2,h3,h4,p,li,td,th,span,div,img')){\n")
+    js.push("const tag=e.localName, active=e.matches(controls);\n")
+    js.push("if(!active && (tag==='div'||tag==='span') && e.childElementCount)continue;\n")
+    js.push("const r=e.getBoundingClientRect();\n")
+    js.push("if(!r.width||!r.height||!e.isConnected||e.closest('[hidden],[aria-hidden=true]')||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;\n")
+    js.push("const visible=r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;\n")
+    js.push("if(visible&&(tag==='canvas'||tag==='svg'))has_canvas=true;\n")
+    js.push("if(visible&&e.matches('dialog,[aria-modal=true]'))has_modal=true;\n")
+    js.push("const secure=tag==='input'&&e.type==='password', bucket=groups[secure?0:active?(visible?1:3):2];\n")
+    js.push("if(!active&&!visible||!secure&&bucket.length>=260)continue;\n")
+    js.push("const attr=k=>e.getAttribute('aria-'+k),flag=k=>attr(k)==null?null:attr(k)==='true';\n")
+    js.push("const label=clean(attr('label')||attr('labelledby')?.split(' ').map(id=>document.getElementById(id)?.textContent).join(' ')||e.labels?.[0]?.innerText||e.placeholder||e.title||e.alt||e.innerText||(e.type==='submit'?e.value:''));\n")
+    js.push("if(!active&&(!label||e.closest('button,a,select')))continue;\n")
+    js.push("const role=e.getAttribute('role')||({input:['checkbox','radio'].includes(e.type)?e.type:['submit','button','reset'].includes(e.type)?'button':'textfield',textarea:'textarea',select:'combobox',a:'link',button:'button',img:'image',td:'cell'})[tag]||(/^h[1-6]/.test(tag)?'heading':active?'button':'text');\n")
+    js.push("const path=[];for(let n=e;n&&n!==document.documentElement;n=n.parentElement){if(n.id){path.push('#'+n.id);break}if(!indexes.has(n)){let i=0;for(const child of n.parentElement.children)indexes.set(child,++i)}path.push(n.localName+':'+indexes.get(n))}\n")
+    js.push("const base=role+'|'+path.reverse().join('/'),count=keys.get(base)||0,key=count?base+'#'+count:base;keys.set(base,count+1);\n")
+    js.push("bucket.push({id:0,key,role,label,value:secure||e.value==null?null:String(e.value).slice(0,256),placeholder:e.placeholder||null,href:tag==='a'?String(e.href||'').slice(0,180):null,input_type:tag==='input'?e.type:null,frame:{x:r.x,y:r.y,w:r.width,h:r.height},enabled:!e.matches(':disabled')&&attr('disabled')!=='true',focused:e===document.activeElement,checked:['checkbox','radio'].includes(e.type)?e.checked:flag('checked'),selected:e.selected??flag('selected'),expanded:flag('expanded'),depth:path.length,pressable:active,secure});\n")
+    js.push("if(e.dataset.wsId!==key)e.dataset.wsId=key;\n")
+    js.push("}\n")
+    js.push("return JSON.stringify({app:'Chromium',window:document.title,url:location.href,has_canvas,has_modal,elements:groups.flat().slice(0,Math.max(260,groups[0].length)),viewport:{scroll_x:scrollX,scroll_y:scrollY,content_w:root.scrollWidth,content_h:root.scrollHeight,viewport_w:innerWidth,viewport_h:innerHeight},image_width:0,image_height:0,image_scale:1,jpeg:null});\n")
+    js.push("})()\n")
+    js
+}

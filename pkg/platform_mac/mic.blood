@@ -1,0 +1,78 @@
+/// Microphone input at 16 kHz mono, in the shape `voice.AudioSource` needs. This package does not
+/// depend on `voice`; the CLI joins the two with a few lines around `read_mic_pcm16k`.
+namespace platform_mac
+
+pub const MIC_RATE: u32 = 16_000u32
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum MacMicStatus {
+    /// macOS has not asked the person yet; starting the microphone will.
+    NotAsked,
+    Restricted,
+    Denied,
+    Allowed,
+}
+
+pub fn MacMicStatus.from_code(code: i32) -> MacMicStatus {
+    match code {
+        1i32 => .Restricted,
+        2i32 => .Denied,
+        3i32 => .Allowed,
+        _ => .NotAsked,
+    }
+}
+
+/// Current microphone permission. Never prompts.
+pub fn mic_status() -> MacMicStatus needs { MacShim } {
+    MacMicStatus.from_code(MacShim.mic_permission())
+}
+
+/// Start recording, asking the person for permission if macOS has not yet. Safe to call twice.
+pub fn start_mic() needs { MacShim } fails { core.WingsuitError } {
+    match ShimStatus.from_code(MacShim.mic_start()) {
+        .Ok => (),
+        .NoPermission => fail core.WingsuitError.new("microphone access is off; allow it in System Settings > Privacy & Security > Microphone"),
+        .NotFound => fail core.WingsuitError.new("no microphone is connected"),
+        other => fail core.WingsuitError.new("could not start the microphone: ${other.explain()}"),
+    }
+}
+
+pub fn stop_mic() needs { MacShim } { MacShim.mic_stop() }
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct MicBlock {
+    /// Samples written to the start of the buffer. 0 means nobody spoke up in time.
+    pub samples: u64,
+    /// `core.ClockSvc` time at which the last of these samples was captured.
+    pub end_ms: u64,
+}
+
+/// When the newest sample just read was captured, given how many are still waiting behind it.
+pub fn capture_end_ms(now_ms: u64, waiting: u64) -> u64 {
+    let behind = waiting * 1000u64 / MIC_RATE.to_u64()
+    if now_ms > behind { now_ms - behind } else { 0u64 }
+}
+
+/// Fill `out` as far as possible, waiting up to `wait_ms` for the first sample. Restarts the
+/// microphone when the audio device changed. Call `start_mic` first.
+pub fn read_mic_pcm16k(mut out: [f32], wait_ms: u64) -> MicBlock needs { MacShim, core.ClockSvc } fails { core.WingsuitError } {
+    if out.len() == 0u64 { fail core.WingsuitError.new("the audio buffer is empty") }
+    let cap = to_c_int(out.len())
+    let start = core.ClockSvc.now_ms()
+    loop {
+        let got = MacShim.mic_read(mut out, cap)
+        if got > 0i32 {
+            let waiting = std.num.max(MacShim.mic_available(), 0i32).to_u64()
+            return MicBlock { samples: got.to_u64(), end_ms: capture_end_ms(core.ClockSvc.now_ms(), waiting) }
+        }
+        if got < 0i32 {
+            if ShimStatus.from_code(got) != .NotRunning {
+                fail core.WingsuitError.new("microphone: ${ShimStatus.from_code(got).explain()}")
+            }
+            start_mic()?
+        }
+        let now = core.ClockSvc.now_ms()
+        if now >= start + wait_ms { return MicBlock { samples: 0u64, end_ms: now } }
+        core.ClockSvc.sleep_ms(5u64)
+    }
+}

@@ -1,0 +1,218 @@
+namespace browser
+
+@derive(std.Json)
+pub struct RemoteElement {
+    pub id: u64 = 0u64,
+    pub key: str = "",
+    pub role: str = "",
+    pub label: str = "",
+    pub value: Option<str> = .None,
+    pub placeholder: Option<str> = .None,
+    pub href: Option<str> = .None,
+    pub input_type: Option<str> = .None,
+    pub frame: core.Rect = core.Rect.zero(),
+    pub enabled: bool = true,
+    pub focused: bool = false,
+    pub checked: Option<bool> = .None,
+    pub selected: Option<bool> = .None,
+    pub expanded: Option<bool> = .None,
+    pub depth: u64 = 0u64,
+    pub pressable: bool = false,
+    pub secure: bool = false,
+}
+
+priv fn to_RemoteElement(e: core.UIElement) -> RemoteElement {
+    RemoteElement {
+        id: e.id,
+        key: e.key.clone(),
+        role: e.role.clone(),
+        label: e.label.clone(),
+        value: if e.secure { .None } else { e.value.clone() },
+        placeholder: e.placeholder.clone(),
+        href: e.href.clone(),
+        input_type: e.input_type.clone(),
+        frame: e.frame,
+        enabled: e.enabled,
+        focused: e.focused,
+        checked: e.checked,
+        selected: e.selected,
+        expanded: e.expanded,
+        depth: e.depth,
+        pressable: e.pressable,
+        secure: e.secure,
+    }
+}
+
+priv fn to_UIElement(e: RemoteElement) -> core.UIElement {
+    core.UIElement {
+        id: e.id,
+        key: e.key.clone(),
+        role: e.role.clone(),
+        label: e.label.clone(),
+        value: if e.secure { .None } else { e.value.clone() },
+        placeholder: e.placeholder.clone(),
+        href: e.href.clone(),
+        input_type: e.input_type.clone(),
+        frame: e.frame,
+        enabled: e.enabled,
+        focused: e.focused,
+        checked: e.checked,
+        selected: e.selected,
+        expanded: e.expanded,
+        depth: e.depth,
+        pressable: e.pressable,
+        secure: e.secure,
+    }
+}
+
+@derive(std.Json)
+pub struct RemoteObserveReq {
+    pub image: str,
+    pub som: bool,
+}
+
+@derive(std.Json)
+pub struct RemoteObserveResp {
+    pub app: str,
+    pub window: str,
+    pub url: Option<str>,
+    pub has_canvas: bool,
+    pub has_modal: bool,
+    pub elements: Vec<RemoteElement>,
+    pub viewport: Option<core.ViewportInfo>,
+    pub image_width: u64,
+    pub image_height: u64,
+    pub image_scale: f64,
+    pub jpeg: Option<str>,
+}
+
+@derive(std.Json)
+pub struct RemotePerformReq {
+    pub line: str,
+}
+
+@derive(std.Json)
+pub struct RemotePerformResp {
+    pub result: str,
+}
+
+@derive(std.Json, Copy)
+pub struct RemoteSettleReq {
+    pub timeout_ms: u64,
+    pub quick: bool,
+}
+
+@derive(std.Json, Copy)
+pub struct RemoteSettleResp {
+    pub changed: bool,
+    pub waited_ms: u64,
+}
+
+@derive(std.Json)
+pub struct RemoteZoomReq {
+    pub line: str,
+}
+
+@derive(std.Json)
+pub struct RemoteZoomResp {
+    pub jpeg: Option<str>,
+}
+
+@derive(std.Json)
+pub struct RemoteNavigateReq {
+    pub url: str,
+}
+
+@derive(std.Json)
+pub struct RemoteEvalReq {
+    pub js: str,
+}
+
+@derive(std.Json)
+pub struct RemoteEvalResp {
+    pub result: str,
+}
+
+@derive(std.Json, Copy)
+pub struct RemoteHealthResp {
+    pub ok: bool,
+}
+pub struct RemoteBodyConfig {
+    pub base_url: str,
+    pub token: str = "",
+    pub extra_header: str = "",
+}
+
+priv fn wire_observation(o: core.Observation) -> RemoteObserveResp {
+    let elements: Vec<RemoteElement> = []
+    for e in o.elements { elements.push(to_RemoteElement(e)) }
+    let jpeg: Option<str> = if o.image_jpeg is .Some(bytes) { .Some(std.enc.base64_str(bytes.view_of(),.Standard)) } else { .None }
+    RemoteObserveResp { app:o.app.clone(), window:o.window.clone(), url:o.url.clone(), elements, has_canvas:o.has_canvas, has_modal:o.has_modal, viewport:o.viewport, image_width:o.image_width, image_height:o.image_height, image_scale:o.image_scale, jpeg }
+}
+
+pub fn parse_snapshot(s: str) -> core.Observation fails { core.WingsuitError } {
+    let .Ok(r) = try std.json.decode<RemoteObserveResp>(s) else { fail core.WingsuitError.new("invalid observation") }
+    let elements: Vec<core.UIElement> = []
+    for e in r.elements { elements.push(to_UIElement(e)) }
+    let image_jpeg: Option<Vec<u8>> = if r.jpeg is .Some(data) { .Some(unbase64(data)?) } else { .None }
+    core.Observation { app:r.app.clone(), window:r.window.clone(), url:r.url.clone(), elements, has_canvas:r.has_canvas, has_modal:r.has_modal, viewport:r.viewport, image_width:r.image_width, image_height:r.image_height, image_scale:r.image_scale, image_jpeg }
+}
+
+priv fn remote_request(cfg: RemoteBodyConfig, path: str, body: str) -> http.ClientRequest fails { core.WingsuitError } {
+    let url = "${cfg.base_url}$path"
+    let req = if path == "/health" { http.ClientRequest.get(url) } else { http.ClientRequest.post(url).with_json_body(body) }
+    if !cfg.token.is_empty() {
+        let .Ok(next) = try req.with_header("X-Wingsuit-Token",cfg.token) else { fail core.WingsuitError.new("invalid token header") }
+        req = next
+    }
+    if !cfg.extra_header.is_empty() {
+        let .Ok(next) = try req.with_header("Authorization","Bearer ${cfg.extra_header}") else { fail core.WingsuitError.new("invalid bearer header") }
+        req = next
+    }
+    req.with_max_response_bytes(16777216u64)
+}
+
+priv fn remote(cfg: RemoteBodyConfig, path: str, body: str) -> str needs { http.Client } fails { core.WingsuitError } {
+    execute_text(remote_request(cfg,path,body)?)?
+}
+pub fn remote_navigate(cfg: RemoteBodyConfig, url: str) needs { http.Client } fails { core.WingsuitError } {
+    let _ = remote(cfg,"/navigate",std.json.encode(RemoteNavigateReq { url:url.clone() }))?
+}
+pub fn remote_reset(cfg: RemoteBodyConfig) needs { http.Client } fails { core.WingsuitError } {
+    let _ = remote(cfg,"/reset","{}")?
+}
+pub fn remote_eval(cfg: RemoteBodyConfig, js: str) -> str needs { http.Client } fails { core.WingsuitError } {
+    let s = remote(cfg,"/eval",std.json.encode(RemoteEvalReq { js:js.clone() }))?
+    let .Ok(r) = try std.json.decode<RemoteEvalResp>(s) else { fail core.WingsuitError.new("invalid eval response") }
+    r.result.clone()
+}
+pub fn remote_health(cfg: RemoteBodyConfig) -> bool needs { http.Client } fails { core.WingsuitError } {
+    let s = remote(cfg,"/health","")?
+    let .Ok(r) = try std.json.decode<RemoteHealthResp>(s) else { fail core.WingsuitError.new("invalid health response") }
+    r.ok
+}
+
+pub layer RemoteBodyEnv(cfg: RemoteBodyConfig): core.Environment needs { http.Client } {
+    fn observe(image: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
+        let policy = match image { .Always=>"always", .Never=>"never", .Auto=>"auto" }
+        parse_snapshot(remote(cfg,"/observe",std.json.encode(RemoteObserveReq { image:policy,som }))?)?
+    }
+    fn perform(action: core.Action, _obs: core.Observation) -> str fails { core.WingsuitError } {
+        let s = remote(cfg,"/perform",std.json.encode(RemotePerformReq { line:action.line() }))?
+        let .Ok(r) = try std.json.decode<RemotePerformResp>(s) else { fail core.WingsuitError.new("invalid action response") }
+        r.result.clone()
+    }
+    fn settle(timeout_ms: u64, quick: bool) -> core.SettleResult {
+        let .Ok(s) = try remote(cfg,"/settle",std.json.encode(RemoteSettleReq { timeout_ms,quick })) else { return core.SettleResult {} }
+        let .Ok(r) = try std.json.decode<RemoteSettleResp>(s) else { return core.SettleResult {} }
+        core.SettleResult { changed:r.changed, waited_ms:r.waited_ms }
+    }
+    fn meaning(_action: core.Action) -> Option<str> { .None }
+    fn zoom(target: core.Target, _obs: core.Observation) -> Option<Vec<u8>> {
+        let line = core.Action.Zoom(target).line()
+        let .Ok(s) = try remote(cfg,"/zoom",std.json.encode(RemoteZoomReq { line })) else { return .None }
+        let .Ok(r) = try std.json.decode<RemoteZoomResp>(s) else { return .None }
+        let .Some(data) = r.jpeg else { return .None }
+        try unbase64(data)
+    }
+}

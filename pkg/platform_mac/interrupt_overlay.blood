@@ -1,0 +1,108 @@
+/// Kill switch, on-screen overlay, permissions, and a clock that keeps the overlay drawn.
+namespace platform_mac
+
+/// The person's real input, heard through an event tap: Esc twice stops the run, and any other
+/// input means "hands off". Call `start_watchdog` first; without it only `stop` stops a run.
+pub layer MacInterrupt: core.InterruptSvc needs { MacShim } {
+    fn is_stopped() -> bool { MacShim.watchdog_is_stopped() != 0i32 }
+    fn human_active(within_ms: u64) -> bool { MacShim.watchdog_human_active(to_c_int(within_ms)) != 0i32 }
+    fn stop() { MacShim.watchdog_stop() }
+    fn reset() { MacShim.watchdog_reset() }
+}
+
+/// Start listening for the person. An agent should not run on a real desktop if this fails.
+pub fn start_watchdog() needs { MacShim } fails { core.WingsuitError } {
+    match ShimStatus.from_code(MacShim.watchdog_start()) {
+        .Ok => (),
+        .NoPermission => fail core.WingsuitError.new("the Esc-Esc kill switch needs Accessibility or Input Monitoring permission"),
+        other => fail core.WingsuitError.new("could not start the kill switch: ${other.explain()}"),
+    }
+}
+
+/// Whether Right Option, the push-to-talk key, is held.
+pub fn talk_key_down() -> bool needs { MacShim } { MacShim.watchdog_ptt_down() != 0i32 }
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct MacOverlayConfig {
+    /// Draw captions and rings on screen. Approvals by key work either way.
+    pub visible: bool = true,
+    /// How long a step waits for Option+Y. No answer is a no.
+    pub approval_timeout_ms: u64 = 60_000u64,
+}
+
+/// Captions what the agent is doing and asks for approval with Option+Y (yes) or Escape (no).
+pub layer MacOverlay(cfg: MacOverlayConfig): core.OverlaySvc needs { MacShim } {
+    fn emit(event: core.PilotEvent) {
+        if !cfg.visible { return }
+        if caption_for(event) is .Some(text) { show_caption(text) }
+    }
+    fn confirm(action: core.Action, reason: str) -> bool {
+        // The question is shown even when captions are off: an unseen question cannot be answered.
+        show_caption("${core.clip_text(action.line(), 60u64)}: ${core.clip_text(reason, 60u64)}.  ⌥Y yes  esc no")
+        let yes = MacShim.watchdog_await_approval(to_c_int(cfg.approval_timeout_ms)) == 1i32
+        show_caption("")
+        yes
+    }
+}
+
+priv fn show_caption(text: str) needs { MacShim } {
+    MacShim.overlay_show()
+    // The only failure is a NUL in the text, and a missing caption is no reason to stop.
+    if (try c_text(text)) is .Ok(line) { MacShim.overlay_caption(line) }
+}
+
+/// The caption for an event, `.Some("")` to clear it, or `.None` to leave it alone.
+pub fn caption_for(event: core.PilotEvent) -> Option<str> {
+    match event {
+        .Turn(_) => .Some("thinking…"),
+        .ActionLine(line) => .Some(core.clip_text(line, 90u64)),
+        .Note(text) => .Some(core.clip_text(text, 90u64)),
+        .Said(text) => .Some(core.clip_text(text, 120u64)),
+        .Blocked { reason, .. } => .Some("blocked: ${core.clip_text(reason, 90u64)}"),
+        .Paused => .Some("paused while you work"),
+        .Resumed => .Some(""),
+        _ => .None,
+    }
+}
+
+/// What macOS allows this process to do.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct MacPermissions {
+    pub accessibility: bool,
+    pub screen_recording: bool,
+    pub input_monitoring: bool,
+}
+
+pub fn MacPermissions.from_bits(bits: i32) -> MacPermissions {
+    MacPermissions {
+        accessibility: (bits & 1i32) != 0i32,
+        screen_recording: (bits & 2i32) != 0i32,
+        input_monitoring: (bits & 4i32) != 0i32,
+    }
+}
+
+/// Read the current permissions. Never prompts.
+pub fn MacPermissions.check() -> MacPermissions needs { MacShim } {
+    MacPermissions.from_bits(MacShim.permissions_check())
+}
+
+/// Show the system prompts for whatever is missing.
+pub fn MacPermissions.request() -> MacPermissions needs { MacShim } {
+    MacPermissions.from_bits(MacShim.permissions_request())
+}
+
+/// Names of the missing permissions as System Settings shows them.
+pub fn MacPermissions.missing(p: MacPermissions) -> Vec<str> {
+    let out: Vec<str> = []
+    if !p.accessibility { out.push("Accessibility") }
+    if !p.screen_recording { out.push("Screen Recording") }
+    if !p.input_monitoring { out.push("Input Monitoring") }
+    out
+}
+
+/// Real time. Prefer this over `core.SysClock` with `MacOverlay`: sleeping on the main thread
+/// also draws the overlay.
+pub layer MacClock: core.ClockSvc needs { MacShim } {
+    fn now_ms() -> u64 { MacShim.now_ms().to_u64() }
+    fn sleep_ms(ms: u64) { MacShim.sleep_ms(to_c_int(ms)) }
+}

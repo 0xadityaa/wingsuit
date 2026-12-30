@@ -1,0 +1,86 @@
+/// Key names and the wording of action results.
+namespace platform_mac
+
+/// Rewrite a key combo in the shim's vocabulary: `core.normalize_combo` order and aliases, plus
+/// symbol names. Returns `.None` for anything that is not modifiers and exactly one known key.
+pub fn normalize_mac_combo(combo: str) -> Option<str> {
+    let text = std.text.ascii_lower_str(combo.trim())
+    // The last `+` of `cmd++` is the key itself.
+    if text == "+" || text.ends_with("++") {
+        let rest = text[0u64..text.len() - 1u64].clone()
+        rest.push("plus")
+        text = rest
+    }
+    let mods: Vec<str> = []
+    let key = ""
+    for part in core.normalize_combo(text).split("+") {
+        if part == "cmd" || part == "shift" || part == "alt" || part == "ctrl" || part == "fn" {
+            if !mods.contains(part) { mods.push(part.clone()) }
+            continue
+        }
+        if !key.is_empty() { return .None }
+        key = mac_key_name(part)?
+    }
+    if key.is_empty() { return .None }
+    let out = ""
+    for m in ["cmd", "shift", "alt", "ctrl", "fn"] {
+        if mods.contains(m) { out.push(m); out.push("+") }
+    }
+    out.push(key)
+    .Some(out)
+}
+
+priv fn mac_key_name(name: str) -> Option<str> {
+    let key = match name {
+        "plus" | "equals" => "=",
+        "minus" => "-",
+        "comma" => ",",
+        "period" => ".",
+        "slash" => "/",
+        "del" => "forwarddelete",
+        "arrowleft" => "left",
+        "arrowright" => "right",
+        "arrowup" => "up",
+        "arrowdown" => "down",
+        "page_up" => "pageup",
+        "page_down" => "pagedown",
+        other => other,
+    }
+    let known: Vec<str> = [
+        "return", "tab", "space", "delete", "escape", "forwarddelete", "home", "end", "pageup", "pagedown",
+        "left", "right", "up", "down", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+    ]
+    let single = key.len() == 1u64 && "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`".contains(key)
+    if single || known.contains(key) { .Some(key.clone()) } else { .None }
+}
+
+/// Lines for the shim's scroll call as `(dx, dy)`: positive is right and down.
+pub fn scroll_delta(dir: core.ScrollDir, amount: u64) -> (i32, i32) {
+    let n = std.num.min(amount, 50u64).to_i32()
+    match dir {
+        .Up => (0i32, -n),
+        .Down => (0i32, n),
+        .Left => (-n, 0i32),
+        .Right => (n, 0i32),
+    }
+}
+
+/// Screen point for a target: an element's center, or an image pixel mapped back to the screen.
+pub fn target_point(target: core.Target, obs: core.Observation) -> (f64, f64) fails { core.WingsuitError } {
+    match target {
+        .Element(id) => {
+            let .Some(e) = obs.find_element(id) else { fail core.WingsuitError.new("element $id is not on screen") }
+            (e.frame.center_x(), e.frame.center_y())
+        },
+        .Point { x, y } => (x * obs.image_scale + obs.image_origin_x, y * obs.image_scale + obs.image_origin_y),
+    }
+}
+
+/// `done` when the shim call worked, otherwise a failure that says why.
+pub fn action_note(code: i32, done: str) -> str fails { core.WingsuitError } {
+    match ShimStatus.from_code(code) {
+        .Ok => done.clone(),
+        .Unverified => "$done (the app did not confirm it)",
+        other => fail core.WingsuitError.new(other.explain()),
+    }
+}

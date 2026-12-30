@@ -1,0 +1,331 @@
+/// Tests for the macOS body. None of them reads the screen, posts an event, or shows a window:
+/// they use pure logic, made-up snapshots, and the shim's read-only status calls.
+namespace platform_mac
+
+priv fn fixture_reading(mut registry: core.IdRegistry) -> AxReading needs { MacShim } fails { core.WingsuitError } {
+    let buf: Vec<u8> = Vec.filled(65_536u64, 0u8)
+    let n = MacShim.ax_fixture(mut buf, 65_536i32)
+    reading_from_ax(parse_ax_json(text_from(buf, n)?)?, mut registry, 77u64)
+}
+
+priv fn by_label(obs: core.Observation, label: str) -> core.UIElement {
+    for e in obs.elements { if e.label == label { return e.clone() } }
+    core.UIElement {}
+}
+
+test "shim links, answers, and passes its own checks" {
+    provide { MacShim } {
+        assert MacShim.ping() == 1i32
+        assert MacShim.selftest() == 0i32
+    }
+}
+
+test "status calls answer without prompting" {
+    provide { MacShim } {
+        let bits = MacShim.permissions_check()
+        assert bits >= 0i32 && bits <= 7i32
+        assert MacPermissions.check() == MacPermissions.from_bits(bits)
+        let locked = MacShim.screen_locked()
+        assert locked == 0i32 || locked == 1i32
+        let mic = MacShim.mic_permission()
+        assert mic >= 0i32 && mic <= 3i32
+        assert MacShim.now_ms() > 0
+    }
+}
+
+test "nothing runs until it is started" {
+    provide { MacShim } {
+        assert MacShim.watchdog_is_listening() == 0i32
+        assert MacShim.watchdog_ptt_down() == 0i32
+        // With nobody listening, silence must not count as approval.
+        assert MacShim.watchdog_await_approval(10i32) == 0i32
+        assert MacShim.screen_change_count() == 0i32
+        assert MacShim.screen_scale() == 0.0
+        let buf: Vec<u8> = Vec.filled(16u64, 0u8)
+        let w = 9i32
+        let h = 9i32
+        assert ShimStatus.from_code(MacShim.screen_capture_rgba(mut buf, 16i32, mut w, mut h)) == .NotRunning
+        assert w == 0i32 && h == 0i32
+        let pcm: Vec<f32> = Vec.filled(8u64, 0.0f32)
+        assert ShimStatus.from_code(MacShim.mic_read(mut pcm, 8i32)) == .NotRunning
+        assert MacShim.mic_available() == 0i32
+    }
+}
+
+test "bad arguments are refused before anything is sent" {
+    provide { MacShim } {
+        // Each of these fails validation, so no event is built whatever the permissions are.
+        assert ShimStatus.from_code(MacShim.click(1.0, 1.0, 9i32, 1i32, 0i32, 0i32)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.click(1.0, 1.0, 0i32, 0i32, 0i32, 0i32)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.hover(std.f64.NAN, 0.0)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.key_combo(c_text("cmd+nope")?, 0i32, 0i32)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.open_url(c_text("file:///Applications/Calculator.app")?)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.open_url(c_text("javascript:alert(1)")?)) == .BadArgument
+        assert ShimStatus.from_code(MacShim.ax_press(0i32)) == .NotFound
+        assert ShimStatus.from_code(MacShim.ax_press(-1i32)) == .NotFound
+        assert ShimStatus.from_code(MacShim.fill_slot(3i32, c_text("x")?, 0i32, 0i32)) == .NotFound
+        assert MacShim.find_app_pid(c_text("no such app 7f3a")?) == 0i32
+    }
+}
+
+test "stop flag round trip" {
+    provide { MacShim, MacInterrupt } {
+        core.InterruptSvc.reset()
+        assert !core.InterruptSvc.is_stopped()
+        core.InterruptSvc.stop()
+        assert core.InterruptSvc.is_stopped()
+        // A stopped run refuses to act. Typing nothing keeps this harmless even if that ever breaks.
+        assert ShimStatus.from_code(MacShim.type_unicode(c_text("")?, 0i32, 0i32)) == .Stopped
+        core.InterruptSvc.reset()
+        assert !core.InterruptSvc.is_stopped()
+        assert !core.InterruptSvc.human_active(1_000u64)
+    }
+}
+
+test "a real snapshot's JSON becomes an observation" {
+    provide { MacShim } {
+        let registry = core.IdRegistry.new()
+        let r = fixture_reading(mut registry)?
+        let obs = r.observation
+        assert obs.app == "Fixture \"App\""
+        assert obs.window.starts_with("Sign in\\\n\t")
+        assert obs.url == .Some("https://example.com/login")
+        assert obs.has_modal
+        assert obs.captured_at_ms == 77u64
+        assert r.pid == 4242i32
+        assert obs.image_origin_x == 100.0 && obs.image_origin_y == 50.0
+
+        assert by_label(obs, "close window").pressable
+        // The text field borrows the name of the text on its left.
+        let email = Option<core.UIElement>.None
+        for e in obs.elements { if e.role == "textfield" && !e.secure { email = .Some(e.clone()) } }
+        let .Some(field) = email else { assert false; return }
+        assert field.label == "Email"
+        assert field.value == .Some("zoë@example.com 🛩")
+        assert field.focused
+        assert by_label(obs, "Remember me").checked == .Some(true)
+        assert !by_label(obs, "Half \u{fffd}").enabled
+        // Off-window controls and containers are not listed.
+        assert by_label(obs, "Outside the window").role == ""
+        assert by_label(obs, "Container").role == ""
+
+        assert r.slots.len() == obs.elements.len()
+        for i in 0..obs.elements.len() { assert r.slots.get_cloned(obs.elements[i].id) == .Some(i) }
+        // IDs hold across reads.
+        let again = fixture_reading(mut registry)?
+        assert again.observation.elements == obs.elements
+        assert again.observation.fingerprint() == obs.fingerprint()
+    }
+}
+
+test "passwords never leave the shim" {
+    provide { MacShim } {
+        let buf: Vec<u8> = Vec.filled(65_536u64, 0u8)
+        let n = MacShim.ax_fixture(mut buf, 65_536i32)
+        let raw = text_from(buf, n)?
+        assert !raw.contains("hunter2")
+        let r = fixture_reading(mut core.IdRegistry.new())?
+        let pw = by_label(r.observation, "Password")
+        assert pw.secure
+        assert pw.value == .Some(MASK)
+        assert r.secure_frames.len() >= 1u64
+        assert !core.format_obs_full(r.observation).contains("hunter")
+    }
+}
+
+test "a snapshot that does not fit stays valid JSON" {
+    provide { MacShim } {
+        for cap in [700u64, 900u64, 1_400u64] {
+            let buf: Vec<u8> = Vec.filled(cap, 0u8)
+            let n = MacShim.ax_fixture(mut buf, to_c_int(cap))
+            let snap = parse_ax_json(text_from(buf, n)?)?
+            assert snap.truncated
+            assert snap.elements.len() < 6u64
+            // Fields that were cut from the list are still known, so they can be blacked out.
+            assert snap.secure_frames.len() == 1u64
+        }
+        let tiny: Vec<u8> = Vec.filled(40u64, 0u8)
+        assert ShimStatus.from_code(MacShim.ax_fixture(mut tiny, 40i32)) == .BufferTooSmall
+    }
+}
+
+priv const SHOWN_PASSWORD: str = r#"{"pid":7,"app":"Web","window":"Login","url":null,"modal":false,"canvas":false,
+"window_frame":{"x":0.0,"y":0.0,"w":800.0,"h":600.0},
+"viewport":{"scroll_x":0.0,"scroll_y":100.0,"content_w":800.0,"content_h":2000.0,"viewport_w":800.0,"viewport_h":500.0},
+"secure_frames":[],"truncated":false,"elements":[
+{"slot":0,"depth":2,"role":"textfield","label":"Password","value":"swordfish","placeholder":null,"href":null,"path":"/W","frame":{"x":10.0,"y":10.0,"w":100.0,"h":20.0},"enabled":true,"focused":false,"pressable":false,"secure":false,"checked":null,"selected":null,"expanded":null},
+{"slot":1,"depth":2,"role":"button","label":"OK","value":null,"placeholder":null,"href":null,"path":"/W","frame":{"x":10.0,"y":40.0,"w":60.0,"h":20.0},"enabled":true,"focused":false,"pressable":true,"secure":false,"checked":null,"selected":null,"expanded":null},
+{"slot":2,"depth":2,"role":"button","label":"OK","value":null,"placeholder":null,"href":null,"path":"/W","frame":{"x":90.0,"y":40.0,"w":60.0,"h":20.0},"enabled":true,"focused":false,"pressable":true,"secure":false,"checked":null,"selected":null,"expanded":null}]}"#
+
+test "a password revealed by the page is masked too" {
+    let r = reading_from_ax(parse_ax_json(SHOWN_PASSWORD)?, mut core.IdRegistry.new(), 0u64)
+    assert r.observation.elements[0].secure
+    assert r.observation.elements[0].value == .Some(MASK)
+    assert r.secure_frames == [core.Rect.new(10.0, 10.0, 100.0, 20.0)]
+    assert !r.observation.has_modal
+    let .Some(view) = r.observation.viewport else { assert false; return }
+    assert view.has_more_below() && view.has_more_above()
+}
+
+test "same-named controls get their own IDs and slots" {
+    let r = reading_from_ax(parse_ax_json(SHOWN_PASSWORD)?, mut core.IdRegistry.new(), 0u64)
+    let first = r.observation.elements[1].id
+    let second = r.observation.elements[2].id
+    assert first != second
+    assert r.slots.get_cloned(first) == .Some(1u64)
+    assert r.slots.get_cloned(second) == .Some(2u64)
+}
+
+test "broken JSON fails without quoting its content" {
+    let got = try parse_ax_json("{\"pid\":1,\"app\":\"hunter2")
+    let .Err(e) = got else { assert false; return }
+    assert !e.message.contains("hunter2")
+}
+
+test "key combos normalize" {
+    assert normalize_mac_combo("Command+Shift+T") == .Some("cmd+shift+t")
+    assert normalize_mac_combo("shift+meta+enter") == .Some("cmd+shift+return")
+    assert normalize_mac_combo("ctrl + option + ArrowLeft") == .Some("alt+ctrl+left")
+    assert normalize_mac_combo("esc") == .Some("escape")
+    assert normalize_mac_combo("backspace") == .Some("delete")
+    assert normalize_mac_combo("cmd++") == .Some("cmd+=")
+    assert normalize_mac_combo("cmd+plus") == .Some("cmd+=")
+    assert normalize_mac_combo("cmd+comma") == .Some("cmd+,")
+    for bad in ["", "cmd", "cmd+shift", "a+b", "cmd+nope", "é"] { assert normalize_mac_combo(bad) is .None }
+}
+
+test "every normalized combo means the same to the shim" {
+    provide { MacShim } {
+        let keys: Vec<str> = [
+            "return", "tab", "space", "delete", "escape", "forwarddelete", "home", "end", "pageup", "pagedown", "left",
+            "right", "up", "down", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        ]
+        let singles = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`"
+        for i in 0..singles.len() { keys.push(singles[i..i + 1u64].clone()) }
+        let seen: Set<i32> = Set.new()
+        for key in keys {
+            let .Some(combo) = normalize_mac_combo("cmd+shift+$key") else { assert false; return }
+            let code = -1i32
+            let flags = 0
+            assert MacShim.combo_parse(c_text(combo)?, mut code, mut flags) == 0i32
+            assert flags == 0x120000
+            // Two names for one key would press the wrong one.
+            assert seen.insert(code)
+        }
+        let code = 0i32
+        let flags = 0
+        assert MacShim.combo_parse(c_text("cmd+a")?, mut code, mut flags) == 0i32
+        assert code == 0i32 && flags == 0x100000
+        assert MacShim.combo_parse(c_text("cmd+shift+alt+ctrl+fn+t")?, mut code, mut flags) == 0i32
+        assert code == 17i32 && flags == 0x9e0000
+    }
+}
+
+test "targets map to screen points" {
+    let obs = core.Observation {
+        elements: [core.UIElement { id: 4u64, role: "button", frame: core.Rect.new(100.0, 40.0, 20.0, 10.0) }],
+        image_scale: 1.5,
+        image_origin_x: 200.0,
+        image_origin_y: 100.0,
+    }
+    assert target_point(.Element(4u64), obs)? == (110.0, 45.0)
+    assert target_point(.Point { x: 10.0, y: 20.0 }, obs)? == (215.0, 130.0)
+    assert (try target_point(.Element(9u64), obs)) is .Err(_)
+}
+
+test "scroll directions and limits" {
+    assert scroll_delta(.Down, 3u64) == (0i32, 3i32)
+    assert scroll_delta(.Up, 3u64) == (0i32, -3i32)
+    assert scroll_delta(.Right, 2u64) == (2i32, 0i32)
+    assert scroll_delta(.Left, 900u64) == (-50i32, 0i32)
+}
+
+test "shim codes become notes or failures" {
+    assert action_note(0i32, "pressed")? == "pressed"
+    assert action_note(1i32, "pressed")?.contains("did not confirm")
+    let got = try action_note(-4i32, "clicked")
+    let .Err(e) = got else { assert false; return }
+    assert e.message.contains("another window is on top")
+    assert ShimStatus.from_code(-99i32) == .Failed
+}
+
+test "text crosses to C whole or not at all" {
+    assert c_text("hé")? == [104u8, 195u8, 169u8, 0u8]
+    assert (try c_text("a\0b")) is .Err(_)
+    assert text_from([104u8, 105u8, 0u8], 2i32)? == "hi"
+    assert (try text_from([104u8], 5i32)) is .Err(_)
+    assert (try text_from([104u8], -9i32)) is .Err(_)
+    assert to_c_int(9_000_000_000u64) == 2_147_483_647i32
+}
+
+test "window crop stays inside the picture" {
+    assert window_crop(1000u32, 500u32, 2.0, core.Rect.new(200.0, 100.0, 400.0, 300.0)) is .Some(image.Rect { x: 100u32, y: 50u32, w: 200u32, h: 150u32 })
+    assert window_crop(1000u32, 500u32, 2.0, core.Rect.new(-50.0, 900.0, 400.0, 300.0)) is .Some(image.Rect { x: 0u32, y: 450u32, w: 175u32, h: 50u32 })
+    // On another display.
+    assert window_crop(1000u32, 500u32, 2.0, core.Rect.new(2500.0, 0.0, 400.0, 300.0)) is .None
+}
+
+test "settling waits for a reaction and then for stillness" {
+    let slow = SettlePace.for_screen(1_500u64, false)
+    assert !slow.is_settled(60u64, 60u64, false)
+    assert slow.is_settled(120u64, 120u64, false)
+    assert !slow.is_settled(400u64, 30u64, true)
+    assert slow.is_settled(400u64, 120u64, true)
+    assert slow.is_settled(1_500u64, 0u64, true)
+    assert SettlePace.for_screen(1_500u64, true).timeout_ms == 600u64
+    // Between batched actions, one unchanged reading of the tree is enough.
+    assert SettlePace.for_tree(1_500u64, true).is_settled(0u64, 0u64, false)
+    assert !SettlePace.for_tree(1_500u64, false).is_settled(100u64, 100u64, false)
+}
+
+test "captions say what matters and permissions read back" {
+    assert caption_for(.Blocked { line: "click 1", reason: "no" }) == .Some("blocked: no")
+    assert caption_for(.Resumed) == .Some("")
+    assert caption_for(.StallDetected(1u64)) is .None
+    let p = MacPermissions.from_bits(5i32)
+    assert p.accessibility && !p.screen_recording && p.input_monitoring
+    assert p.missing() == ["Screen Recording"]
+}
+
+test "microphone block timing accounts for what is still queued" {
+    assert capture_end_ms(1_000u64, 0u64) == 1_000u64
+    assert capture_end_ms(1_000u64, 1_600u64) == 900u64
+    assert capture_end_ms(10u64, 16_000u64) == 0u64
+    assert MacMicStatus.from_code(3i32) == .Allowed
+    assert MacMicStatus.from_code(0i32) == .NotAsked
+}
+
+test "the live layers wire together and refuse to act blind" {
+    provide {
+        MacShim,
+        MacClock,
+        MacInterrupt,
+        MacOverlay(MacOverlayConfig { visible: false }),
+        MacEnvironment(MacEnvConfig { show_pings: false }),
+    } {
+        let obs = core.Observation { elements: [core.UIElement { id: 1u64, role: "button", label: "Send", pressable: true }] }
+        assert core.Environment.perform(.Look, obs)? == "ok"
+        assert core.Environment.perform(.Wait(0.0), obs)? == "waited"
+        // Nothing has been observed, so there is no app that these could be meant for.
+        for action in [
+            core.Action.Click { target: .Element(1u64), button: .Left, count: 1u64 },
+            core.Action.Fill { id: 1u64, text: "x" },
+            core.Action.Type("x"),
+            core.Action.Key("cmd+a"),
+            core.Action.Menu("File > Close"),
+            core.Action.Scroll { target: .None, dir: .Down, amount: 1u64 },
+        ] {
+            let got = try core.Environment.perform(action, obs)
+            let .Err(e) = got else { assert false; return }
+            assert e.message.contains("observe the screen")
+        }
+        assert (try core.Environment.perform(.Key("cmd+nope"), obs)) is .Err(_)
+        assert (try core.Environment.perform(.Url("file:///etc/hosts"), obs)) is .Err(_)
+        assert core.Environment.meaning(.Key("a")) is .None
+        assert core.Environment.meaning(.Look) is .None
+        core.OverlaySvc.emit(.Turn(1u64))
+        let before = core.ClockSvc.now_ms()
+        core.ClockSvc.sleep_ms(5u64)
+        assert core.ClockSvc.now_ms() >= before + 5u64
+    }
+}

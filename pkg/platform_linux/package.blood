@@ -1,0 +1,17 @@
+Package {
+    name: "platform_linux"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "core", source: .Workspace },
+        Dep { name: "vision", source: .Workspace },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["ws_linux_*"]
+        linux: Link {
+            c_sources: ["shim/wingsuit_linux.c"]
+            include_dirs: ["shim"]
+            libs: ["X11", "Xtst", "Xext"]
+        }
+    }
+}

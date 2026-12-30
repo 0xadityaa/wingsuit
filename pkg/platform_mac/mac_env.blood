@@ -1,0 +1,498 @@
+/// Native macOS environment backed by Accessibility, ScreenCaptureKit, and CGEvent.
+namespace platform_mac
+
+@derive(std.Copy, std.Eq, std.Show)
+pub struct MacEnvConfig {
+    /// Work on this process. 0 follows whichever app is in front.
+    pub target_pid: i32 = 0i32,
+    /// Leave the keyboard and pointer to the person where possible: press and type straight into
+    /// the target, and hand focus back after a pointer action.
+    pub background: bool = false,
+    /// Longest edge of a screenshot, in pixels.
+    pub max_long_edge: u64 = 1280u64,
+    pub jpeg_quality: u32 = 70u32,
+    pub max_badges: u64 = 120u64,
+    /// Under `.Auto`, attach a screenshot when fewer controls than this were found.
+    pub sparse_threshold: u64 = 5u64,
+    /// Ring each point the agent acts on. Needs a visible overlay.
+    pub show_pings: bool = true,
+}
+
+/// What the last snapshot established. `perform` acts on this, never on an older one.
+priv struct MacState {
+    registry: core.IdRegistry = core.IdRegistry.new(),
+    slots: Map<u64, u64> = Map.new(),
+    pid: i32 = 0i32,
+    window_frame: Option<core.Rect> = .None,
+    secure_frames: Vec<core.Rect> = [],
+    fingerprint: u64 = 0u64,
+    /// Screen change count just before the latest action.
+    change_mark: i32 = 0i32,
+}
+
+/// A picture with its place on the screen. Password fields are already black.
+priv struct Shot {
+    img: image.Image,
+    origin_x: f64,
+    origin_y: f64,
+    /// Screen points per pixel.
+    scale: f64,
+}
+
+/// Start the screen stream that screenshots and settling use. The agent also works without it, on
+/// the accessibility tree alone, so treat a failure as a warning. A background target never uses
+/// the stream: the display shows whatever covers it.
+pub fn start_screen(cfg: MacEnvConfig) needs { MacShim } fails { core.WingsuitError } {
+    if cfg.background { return }
+    let code = MacShim.screen_start(to_c_int(cfg.max_long_edge))
+    match ShimStatus.from_code(code) {
+        .Ok => (),
+        .NoPermission => fail core.WingsuitError.new("Screen Recording permission is off; continuing without screenshots"),
+        other => fail core.WingsuitError.new("no screen stream (${other.explain()}); continuing without it"),
+    }
+}
+
+pub fn stop_screen() needs { MacShim } { MacShim.screen_stop() }
+
+/// Process ID of a running app by name or bundle identifier.
+pub fn find_app(name: str) -> Option<i32> needs { MacShim } {
+    let text: Option<Vec<u8>> = try c_text(name)
+    let .Some(c_name) = text else { return .None }
+    let pid = MacShim.find_app_pid(c_name)
+    if pid > 0i32 { .Some(pid) } else { .None }
+}
+
+priv const SNAPSHOT_BYTES: u64 = 1_048_576u64
+
+priv fn read_ax(pid: i32) -> AxSnapshot needs { MacShim } fails { core.WingsuitError } {
+    let buf: Vec<u8> = Vec.filled(SNAPSHOT_BYTES, 0u8)
+    let n = MacShim.ax_snapshot(pid, mut buf, to_c_int(SNAPSHOT_BYTES))
+    match ShimStatus.from_code(if n > 0i32 { 0i32 } else { n }) {
+        .Ok => parse_ax_json(text_from(buf, n)?)?,
+        .NoPermission => fail core.WingsuitError.new("Accessibility permission is off; allow it in System Settings > Privacy & Security > Accessibility"),
+        .NotFound => fail core.WingsuitError.new("the target app is not running"),
+        other => fail core.WingsuitError.new("could not read the screen: ${other.explain()}"),
+    }
+}
+
+/// Pixels the shim wrote, as an image.
+priv fn image_from(move pixels: Vec<u8>, written: i32, w: i32, h: i32) -> Option<image.Image> {
+    if written <= 0i32 || w <= 0i32 || h <= 0i32 { return .None }
+    if written.to_u64() != w.to_u64() * h.to_u64() * 4u64 || written.to_u64() > pixels.len() { return .None }
+    pixels.truncate(written.to_u64())
+    .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+}
+
+priv fn clamp_edge(edge: u64) -> u64 { std.num.clamp(edge, 320u64, 4096u64) }
+
+/// Whether two areas share any pixels.
+priv fn window_on(display_w: f64, display_h: f64, frame: core.Rect) -> bool {
+    core.Rect.new(0.0, 0.0, display_w, display_h).intersects(frame)
+}
+
+/// The part of a `img_w` x `img_h` picture of the main display that shows `frame`.
+pub fn window_crop(img_w: u32, img_h: u32, scale: f64, frame: core.Rect) -> Option<image.Rect> {
+    if scale <= 0.0 || !window_on(img_w.to_f64() * scale, img_h.to_f64() * scale, frame) { return .None }
+    let x0 = std.num.clamp((frame.x / scale).to_i64(), 0, img_w.to_i64())
+    let y0 = std.num.clamp((frame.y / scale).to_i64(), 0, img_h.to_i64())
+    let x1 = std.num.clamp(((frame.x + frame.w) / scale).to_i64(), 0, img_w.to_i64())
+    let y1 = std.num.clamp(((frame.y + frame.h) / scale).to_i64(), 0, img_h.to_i64())
+    if x1 - x0 < 8 || y1 - y0 < 8 { return .None }
+    .Some(image.Rect { x: x0.to_u32(), y: y0.to_u32(), w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32() })
+}
+
+/// The window from the running stream: no capture happens, so this takes a few milliseconds.
+priv fn shot_from_stream(cfg: MacEnvConfig, frame: Option<core.Rect>) -> Option<Shot> needs { MacShim } {
+    let scale = MacShim.screen_scale()
+    if scale <= 0.0 { return .None }
+    let edge = clamp_edge(cfg.max_long_edge)
+    let cap = edge * edge * 4u64
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let w = 0i32
+    let h = 0i32
+    let n = MacShim.screen_capture_rgba(mut buf, to_c_int(cap), mut w, mut h)
+    let .Some(full) = image_from(move buf, n, w, h) else { return .None }
+    let .Some(f) = frame else { return .Some(Shot { img: full, origin_x: 0.0, origin_y: 0.0, scale }) }
+    // A window on another display is not in this picture.
+    let .Some(rect) = window_crop(full.w, full.h, scale, f) else { return .None }
+    let cropped: Option<image.Image> = try image.crop(full, rect)
+    let .Some(img) = cropped else { return .None }
+    .Some(Shot { img, origin_x: rect.x.to_f64() * scale, origin_y: rect.y.to_f64() * scale, scale })
+}
+
+/// One capture of the window itself, which also works when it is covered or on another display.
+priv fn shot_of_window(cfg: MacEnvConfig, pid: i32, frame: core.Rect) -> Option<Shot> needs { MacShim } {
+    let edge = clamp_edge(cfg.max_long_edge)
+    let cap = edge * edge * 4u64
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let x = frame.x
+    let y = frame.y
+    let ww = frame.w
+    let wh = frame.h
+    let w = 0i32
+    let h = 0i32
+    let n = MacShim.window_capture_rgba(pid, mut x, mut y, mut ww, mut wh, to_c_int(edge), mut buf, to_c_int(cap), mut w, mut h)
+    let .Some(img) = image_from(move buf, n, w, h) else { return .None }
+    let scale = ww / img.w.to_f64()
+    .Some(Shot { img, origin_x: x, origin_y: y, scale })
+}
+
+/// A picture of the target window with every password field blacked out, or `.None` when macOS
+/// gives no picture.
+priv fn take_shot(cfg: MacEnvConfig, pid: i32, frame: Option<core.Rect>, secure: [core.Rect]) -> Option<Shot> needs { MacShim } {
+    let from_stream: Option<Shot> = if cfg.background { .None } else { shot_from_stream(cfg, frame) }
+    let found: Option<Shot> = match move from_stream {
+        .Some(s) => .Some(s),
+        .None => match frame {
+            .Some(f) => shot_of_window(cfg, pid, f),
+            .None => .None,
+        },
+    }
+    let .Some(shot) = found else { return .None }
+    vision.mask_rects_rgba(mut shot.img, secure, shot.scale, shot.origin_x, shot.origin_y)
+    .Some(shot)
+}
+
+priv fn ping(cfg: MacEnvConfig, x: f64, y: f64, label: str) needs { MacShim } {
+    if !cfg.show_pings { return }
+    if (try c_text(core.clip_text(label, 40u64))) is .Ok(text) { MacShim.overlay_ping(x, y, text) }
+}
+
+/// The real body: accessibility and screen capture for eyes, accessibility actions and tagged
+/// synthetic input for hands.
+pub layer MacEnvironment(cfg: MacEnvConfig): core.Environment needs { MacShim, core.ClockSvc } {
+    let cell: std.sync.Shared<std.sync.Mutex<MacState>> = std.sync.Shared.new_mutex(MacState {})
+
+    fn observe(policy: core.ImagePolicy, som: bool) -> core.Observation fails { core.WingsuitError } {
+        let snap = read_ax(cfg.target_pid)?
+        let now = core.ClockSvc.now_ms()
+        let reading = std.sync.Shared.with_mutex(cell) { st => remember(mut st, snap, now) }
+        let obs = reading.observation.clone()
+        let attach = match policy {
+            .Always => true,
+            .Never => false,
+            .Auto => obs.has_canvas || obs.interactive_count() < cfg.sparse_threshold,
+        }
+        if reading.window_frame is .Some(f) { MacShim.screen_focus(f.x, f.y, f.w, f.h) } else { MacShim.screen_focus(0.0, 0.0, 0.0, 0.0) }
+        // Points mean the same thing on every turn, whether or not a picture was taken.
+        let stream_scale = MacShim.screen_scale()
+        obs.image_scale = image_scale_for(cfg, stream_scale, reading.window_frame)
+        if !cfg.background && stream_scale > 0.0 {
+            // The stream shows the main display only, so a window hanging off its edge is cut there.
+            obs.image_origin_x = std.num.max(obs.image_origin_x, 0.0)
+            obs.image_origin_y = std.num.max(obs.image_origin_y, 0.0)
+        }
+        if !attach { return obs }
+        let .Some(shot) = take_shot(cfg, reading.pid, reading.window_frame, reading.secure_frames) else { return obs }
+        obs.image_scale = shot.scale
+        obs.image_origin_x = shot.origin_x
+        obs.image_origin_y = shot.origin_y
+        if som { vision.annotate_som(mut shot.img, obs, cfg.max_badges) } else { vision.mask_secure_elements(mut shot.img, obs) }
+        obs.image_width = shot.img.w.to_u64()
+        obs.image_height = shot.img.h.to_u64()
+        let jpeg: Option<Vec<u8>> = try image.jpeg_encode(shot.img, cfg.jpeg_quality)
+        obs.image_jpeg = jpeg
+        obs
+    }
+
+    fn perform(action: core.Action, obs: core.Observation) -> str fails { core.WingsuitError } {
+        let mark = MacShim.screen_change_count()
+        let (pid, slots, window) = std.sync.Shared.with_mutex(cell) { st =>
+            st.change_mark = mark
+            (st.pid, st.slots.clone(), st.window_frame)
+        }
+        perform_action(cfg, action, obs, Hands { pid, slots, window })?
+    }
+
+    fn settle(timeout_ms: u64, quick: bool) -> core.SettleResult {
+        let start = core.ClockSvc.now_ms()
+        if !cfg.background && MacShim.screen_scale() > 0.0 {
+            let mark = std.sync.Shared.with_mutex(cell) { st => st.change_mark }
+            return settle_by_screen(mark, start, SettlePace.for_screen(timeout_ms, quick))
+        }
+        let before = std.sync.Shared.with_mutex(cell) { st => st.fingerprint }
+        let pace = SettlePace.for_tree(timeout_ms, quick)
+        let current = before
+        let stable_since = start
+        loop {
+            let seen = before
+            if (try read_ax(cfg.target_pid)) is .Ok(snap) {
+                let now = core.ClockSvc.now_ms()
+                seen = std.sync.Shared.with_mutex(cell) { st =>
+                    let _ = remember(mut st, snap, now)
+                    st.fingerprint
+                }
+            } else {
+                seen = current
+            }
+            let now = core.ClockSvc.now_ms()
+            if seen != current { current = seen; stable_since = now }
+            let changed = current != before
+            if pace.is_settled(now - start, now - stable_since, changed) {
+                return core.SettleResult { changed, waited_ms: now - start }
+            }
+            core.ClockSvc.sleep_ms(25u64)
+        }
+    }
+
+    fn meaning(action: core.Action) -> Option<str> {
+        let .Key(raw) = action else { return .None }
+        let combo = normalize_mac_combo(raw)?
+        if !combo.contains("+") { return .None }
+        let pid = std.sync.Shared.with_mutex(cell) { st => st.pid }
+        let c_combo: Option<Vec<u8>> = try c_text(combo)
+        let buf: Vec<u8> = Vec.filled(512u64, 0u8)
+        let n = MacShim.menu_meaning(c_combo?, pid, mut buf, 512i32)
+        if n <= 0i32 { return .None }
+        try text_from(buf, n)
+    }
+
+    fn zoom(target: core.Target, obs: core.Observation) -> Option<Vec<u8>> {
+        // Fields may have moved since `obs`, so find the ones to black out again.
+        let fresh: Option<AxSnapshot> = try read_ax(cfg.target_pid)
+        let snap = fresh?
+        let now = core.ClockSvc.now_ms()
+        let reading = std.sync.Shared.with_mutex(cell) { st => remember(mut st, snap, now) }
+        let shot = take_shot(cfg, reading.pid, reading.window_frame, reading.secure_frames)?
+        // Grid labels must match the coordinates the model already has.
+        let same_place = close_to(shot.origin_x, obs.image_origin_x) && close_to(shot.origin_y, obs.image_origin_y)
+        if !same_place || !close_to(shot.scale * 100.0, obs.image_scale * 100.0) { return .None }
+        let point: Option<(f64, f64)> = try target_point(target, obs)
+        let (x, y) = point?
+        let cx = (x - shot.origin_x) / shot.scale
+        let cy = (y - shot.origin_y) / shot.scale
+        let out: Option<(Vec<u8>, vision.ZoomRegion)> = try vision.render_zoom_crop(shot.img, cx, cy, 320u32, 2u32, 80u32)
+        let (jpeg, _) = out?
+        .Some(jpeg)
+    }
+}
+
+priv fn close_to(a: f64, b: f64) -> bool { a - b < 1.5 && b - a < 1.5 }
+
+/// Points per pixel of the picture `take_shot` would return.
+priv fn image_scale_for(cfg: MacEnvConfig, stream_scale: f64, frame: Option<core.Rect>) -> f64 {
+    if !cfg.background && stream_scale > 0.0 { return stream_scale }
+    let .Some(f) = frame else { return 1.0 }
+    let longest = std.num.max(f.w, f.h)
+    let edge = clamp_edge(cfg.max_long_edge).to_f64()
+    if longest > edge { longest / edge } else { 1.0 }
+}
+
+priv fn remember(mut st: MacState, snap: AxSnapshot, now_ms: u64) -> AxReading {
+    let reading = reading_from_ax(snap, mut st.registry, now_ms)
+    st.slots = reading.slots.clone()
+    st.pid = reading.pid
+    st.window_frame = reading.window_frame
+    st.secure_frames = reading.secure_frames.clone()
+    st.fingerprint = reading.observation.fingerprint()
+    reading
+}
+
+/// How long to watch before calling the screen still.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct SettlePace {
+    /// Give a reaction this long to begin.
+    pub start_ms: u64,
+    /// Then wait for this much stillness.
+    pub quiet_ms: u64,
+    pub timeout_ms: u64,
+}
+
+pub fn SettlePace.for_screen(timeout_ms: u64, quick: bool) -> SettlePace {
+    if quick {
+        SettlePace { start_ms: 50u64, quiet_ms: 50u64, timeout_ms: std.num.min(timeout_ms, 600u64) }
+    } else {
+        SettlePace { start_ms: 120u64, quiet_ms: 120u64, timeout_ms }
+    }
+}
+
+/// Between two actions of a batch, one unchanged reading is enough: a reading queues behind
+/// whatever the app is doing, so it already reflects anything handled at once.
+pub fn SettlePace.for_tree(timeout_ms: u64, quick: bool) -> SettlePace {
+    if quick {
+        SettlePace { start_ms: 0u64, quiet_ms: 20u64, timeout_ms: std.num.min(timeout_ms, 600u64) }
+    } else {
+        SettlePace { start_ms: 200u64, quiet_ms: 90u64, timeout_ms }
+    }
+}
+
+pub fn SettlePace.is_settled(p: SettlePace, waited_ms: u64, still_ms: u64, changed: bool) -> bool {
+    if waited_ms >= p.timeout_ms { return true }
+    if changed { still_ms >= p.quiet_ms } else { waited_ms >= p.start_ms }
+}
+
+priv fn settle_by_screen(mark: i32, start: u64, pace: SettlePace) -> core.SettleResult needs { MacShim, core.ClockSvc } {
+    let last = mark
+    let still_since = start
+    loop {
+        let count = MacShim.screen_change_count()
+        let now = core.ClockSvc.now_ms()
+        if count != last { last = count; still_since = now }
+        let changed = count != mark
+        if pace.is_settled(now - start, now - still_since, changed) {
+            return core.SettleResult { changed, waited_ms: now - start }
+        }
+        core.ClockSvc.sleep_ms(12u64)
+    }
+}
+
+/// The live handles an action may use.
+priv struct Hands {
+    pid: i32,
+    slots: Map<u64, u64>,
+    window: Option<core.Rect>,
+}
+
+priv fn slot_of(hands: Hands, id: u64) -> i32 fails { core.WingsuitError } {
+    match hands.slots.get_cloned(id) {
+        .Some(slot) => slot.to_i32(),
+        .None => fail core.WingsuitError.new("element $id is no longer on screen"),
+    }
+}
+
+/// When following the front app, never pull back an app the person has left: the shim would bring
+/// it forward and take the keyboard with it.
+priv fn check_front(cfg: MacEnvConfig, hands: Hands) needs { MacShim } fails { core.WingsuitError } {
+    if hands.pid <= 0i32 { fail core.WingsuitError.new("observe the screen before acting on it") }
+    if cfg.background || cfg.target_pid > 0i32 { return }
+    if MacShim.frontmost_pid() != hands.pid {
+        fail core.WingsuitError.new("another app came to the front, so nothing was done")
+    }
+}
+
+/// Like `action_note`, and names the app in the way.
+priv fn pointer_note(code: i32, done: str, x: f64, y: f64) -> str needs { MacShim } fails { core.WingsuitError } {
+    if ShimStatus.from_code(code) == .Occluded {
+        let buf: Vec<u8> = Vec.filled(256u64, 0u8)
+        let n = MacShim.owner_name(x, y, mut buf, 256i32)
+        let named: Option<str> = try text_from(buf, n)
+        let who = named ?? ""
+        if who.is_empty() { fail core.WingsuitError.new("no window is at that point, so nothing was done") }
+        fail core.WingsuitError.new("a window of $who is on top at that point, so nothing was done; use an element number, a menu command, or a key instead")
+    }
+    action_note(code, done)?
+}
+
+priv fn perform_action(
+    cfg: MacEnvConfig,
+    action: core.Action,
+    obs: core.Observation,
+    hands: Hands,
+) -> str needs { MacShim, core.ClockSvc } fails { core.WingsuitError } {
+    let bg = if cfg.background { 1i32 } else { 0i32 }
+    match action {
+        .Click { target, button, count } => {
+            check_front(cfg, hands)?
+            let (x, y) = target_point(target, obs)?
+            if target is .Element(id) {
+                let slot = slot_of(hands, id)?
+                let .Some(elem) = obs.find_element(id) else { fail core.WingsuitError.new("element $id is not on screen") }
+                ping(cfg, x, y, elem.label)
+                // Fast route: tell the app the control was pressed. No pointer, nothing to miss.
+                let stepper = elem.label == "increase" || elem.label == "decrease"
+                if button == .Left && count == 1u64 && (elem.pressable || stepper) {
+                    let code = MacShim.ax_press(slot)
+                    // Only a refusal falls through to a click; retrying anything else could press twice.
+                    if ShimStatus.from_code(code) != .Failed { return action_note(code, "pressed")? }
+                }
+            } else {
+                ping(cfg, x, y, "")
+            }
+            let which = if button == .Right { 1i32 } else { 0i32 }
+            let code = MacShim.click(x, y, which, to_c_int(std.num.clamp(count, 1u64, 3u64)), hands.pid, bg)
+            pointer_note(code, "clicked", x, y)?
+        },
+        .Hover(target) => {
+            if cfg.background { fail core.WingsuitError.new("hovering moves the pointer the person is using") }
+            check_front(cfg, hands)?
+            let (x, y) = target_point(target, obs)?
+            action_note(MacShim.hover(x, y), "hovered")?
+        },
+        .Fill { id, text } => {
+            check_front(cfg, hands)?
+            let slot = slot_of(hands, id)?
+            let (x, y) = target_point(.Element(id), obs)?
+            ping(cfg, x, y, "")
+            let code = MacShim.fill_slot(slot, c_text(text)?, hands.pid, bg)
+            pointer_note(code, "typed", x, y)?
+        },
+        .Select { id, option } => {
+            check_front(cfg, hands)?
+            let slot = slot_of(hands, id)?
+            let (x, y) = target_point(.Element(id), obs)?
+            ping(cfg, x, y, "")
+            let code = MacShim.select_slot(slot, c_text(option)?)
+            if ShimStatus.from_code(code) == .NotFound {
+                fail core.WingsuitError.new("\"$option\" is not an option of element $id; click it to open it and pick from what appears")
+            }
+            action_note(code, "selected")?
+        },
+        .Type(text) => {
+            check_front(cfg, hands)?
+            action_note(MacShim.type_unicode(c_text(text)?, hands.pid, bg), "typed")?
+        },
+        .Key(raw) => {
+            let .Some(combo) = normalize_mac_combo(raw) else { fail core.WingsuitError.new("unknown key \"$raw\"") }
+            check_front(cfg, hands)?
+            let c_combo = c_text(combo)?
+            // An app in the background ignores posted shortcuts, but its menu command still works.
+            if cfg.background && combo.contains("+") {
+                let buf: Vec<u8> = Vec.filled(512u64, 0u8)
+                let n = MacShim.press_shortcut(c_combo, hands.pid, mut buf, 512i32)
+                if n > 0i32 { return "ran ${text_from(buf, n)?}" }
+                if ShimStatus.from_code(n) != .NotFound { return action_note(n, "pressed")? }
+            }
+            action_note(MacShim.key_combo(c_combo, hands.pid, bg), "pressed")?
+        },
+        .Menu(path) => {
+            check_front(cfg, hands)?
+            let code = MacShim.press_menu(c_text(path)?, hands.pid)
+            if ShimStatus.from_code(code) == .NotFound {
+                fail core.WingsuitError.new("no menu command \"$path\"; write the path as it appears in the menu bar, e.g. \"File > New Folder\"")
+            }
+            action_note(code, "chosen")?
+        },
+        .Scroll { target, dir, amount } => {
+            check_front(cfg, hands)?
+            let (dx, dy) = scroll_delta(dir, amount)
+            let (x, y) = match target {
+                .Some(t) => target_point(t, obs)?,
+                // With nothing named, scroll the middle of the window, not whatever is under the pointer.
+                .None => match hands.window {
+                    .Some(f) => (f.center_x(), f.center_y()),
+                    .None => fail core.WingsuitError.new("there is no window to scroll"),
+                },
+            }
+            pointer_note(MacShim.scroll(x, y, 1i32, dx, dy, hands.pid, bg), "scrolled", x, y)?
+        },
+        .Drag { from, to } => {
+            check_front(cfg, hands)?
+            let (x0, y0) = target_point(from, obs)?
+            let (x1, y1) = target_point(to, obs)?
+            ping(cfg, x0, y0, "")
+            let code = MacShim.drag(x0, y0, x1, y1, hands.pid, bg)
+            if ShimStatus.from_code(code) == .Occluded {
+                fail core.WingsuitError.new("another window covers one end of the drag, so nothing was dragged")
+            }
+            action_note(code, "dragged")?
+        },
+        .Open(name) => {
+            let code = MacShim.open_app(c_text(name)?, bg)
+            if ShimStatus.from_code(code) == .NotFound { fail core.WingsuitError.new("no app named \"$name\"") }
+            action_note(code, "opened")?
+        },
+        .Url(address) => {
+            let code = MacShim.open_url(c_text(address)?)
+            if ShimStatus.from_code(code) == .BadArgument {
+                fail core.WingsuitError.new("only http and https addresses can be opened")
+            }
+            action_note(code, "opened")?
+        },
+        .Wait(secs) => {
+            core.ClockSvc.sleep_ms((std.num.clamp(secs, 0.0, 10.0) * 1000.0).to_u64())
+            "waited"
+        },
+        // The pilot handles these itself.
+        .Zoom(_) | .Expect(_) | .Look | .Note(_) | .Say(_) | .Ask(_) | .Done(_) => "ok",
+    }
+}
