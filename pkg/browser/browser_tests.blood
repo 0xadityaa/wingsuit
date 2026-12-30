@@ -278,3 +278,38 @@ test "failed cached target is cleared before rediscovery" {
         }
     }
 }
+
+priv fn tab(id: str, kind: str, ws_url: str) -> CdpTarget {
+    CdpTarget { id:id.clone(),title:"",url:"https://example.org/",ws_url:ws_url.clone(),kind:kind.clone() }
+}
+
+test "only a new attachable page counts as an opened tab" {
+    let old = tab("a","page","ws://127.0.0.1:1/a")
+    let before = ["a"]
+    let same = [old.clone()]
+    assert pick_new_target(before,same) is .None
+    let worker = [old.clone(),tab("b","service_worker","ws://127.0.0.1:1/b")]
+    assert pick_new_target(before,worker) is .None
+    let taken = [old.clone(),tab("c","page","")]
+    assert pick_new_target(before,taken) is .None
+    // Chrome lists the newest tab first, but the order must not matter.
+    let opened = [old.clone(),tab("b","iframe","ws://127.0.0.1:1/b"),tab("c","page",""),tab("d","page","ws://127.0.0.1:1/d")]
+    let .Some(t) = pick_new_target(before,opened) else { assert false; return }
+    assert t.id=="d" && t.ws_url=="ws://127.0.0.1:1/d"
+}
+
+test "an unreadable tab list is not an empty one" {
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup } {
+        assert target_ids(BrowserConfig { cdp_port:0u16 }) is .None
+    }
+}
+
+test "settle waits through loading, blank and redirect pages" {
+    assert page_pending("loading https://www.apple.com/ [0]")
+    assert page_pending("complete about:blank [0]")
+    assert page_pending("interactive https://www.bing.com/ck/a?!&&p=1 [0]")
+    assert !page_pending("complete https://www.bing.com/search?q=apple [0]")
+    assert !page_pending("interactive https://www.apple.com/ [0]")
+    assert !page_pending("complete https://example.org/?u=https://www.bing.com/ck/a [0]")
+    assert settle_js().starts_with("document.readyState+' '+location.href+' '")
+}
