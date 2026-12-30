@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wingsuit v2 — Computer use at native speed</title>
+<meta name="description" content="Explore the Wingsuit computer-use engine, watch real browser runs, and inspect the benchmark receipts and safety checks.">
+<style>
+:root{color-scheme:light;--paper:#fafbf9;--surface:#fff;--tint:#edf3ff;--ink:#101925;--muted:#526074;--line:#cfd6dc;--grid:rgba(49,81,129,.064);--blue:#164fe9;--dim:#9daec1;--mint:#00816e;--warn:#98521d;--red:#b43130;--plate:#f6faff;--rim:#aac6ff;--rim2:#d4e3ff;--trace:#517ccf;--etch:#2e5cb7;--shadow:#1843ac;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+:root[data-theme=dark]{color-scheme:dark;--paper:#101722;--surface:#151f2e;--tint:#182b49;--ink:#f0f5ff;--muted:#adbbce;--line:#354255;--grid:rgba(133,164,229,.085);--blue:#84aaff;--dim:#73869e;--mint:#59d8bb;--warn:#ffc086;--red:#ff9494;--plate:#223a64;--rim:#234c9b;--rim2:#193568;--trace:#719aea;--etch:#91b5ff;--shadow:#040711}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a,button,select,input{color:inherit;font:inherit}
+a{text-decoration:none}
+button,select{border:1px solid var(--line);border-radius:6px;background:var(--surface);cursor:pointer;padding:9px 14px;font-size:14px;font-weight:550;line-height:1.4;transition:background .16s,border-color .16s,color .16s}
+button:hover:not(:disabled),select:hover,.outline:hover{border-color:var(--blue);color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+button:disabled{opacity:.5;cursor:default}
+[hidden]{display:none!important}
+p,h1,h2,h3,h4,figure,pre{margin:0}
+h1,h2,h3{line-height:1.04;font-weight:610;letter-spacing:-.055em}
+h2{font-size:clamp(38px,4.25vw,66px)}
+h3{font-size:clamp(23px,2.1vw,32px);letter-spacing:-.035em}
+p{color:var(--muted);text-wrap:pretty}
+p a,.link{color:var(--blue);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+p a:hover,.link:hover{text-decoration-thickness:2px}
+code,pre,.mono,.micro{font-family:var(--mono);font-variant-numeric:tabular-nums}
+code{font-size:.92em;overflow-wrap:anywhere}
+.micro{font-size:11px;font-weight:550;letter-spacing:.075em;text-transform:uppercase;line-height:1.6}
+.muted,.note{color:var(--muted)}
+.note{font-size:14px;line-height:1.6}
+.blue{color:var(--blue)}
+.wrap{width:min(88%,1320px);margin:auto}
+.flex,.split,.btn,.group,.brand,nav,.header{display:flex;align-items:center;gap:12px}
+.split{justify-content:space-between}
+.group{gap:8px;flex-wrap:wrap}
+.btn{font-size:15px;gap:10px;line-height:1;font-weight:560;padding:0 21px;height:49px;justify-content:center;border-radius:7px}
+.solid,.solid:hover:not(:disabled){border:1px solid transparent;background:var(--blue);color:var(--surface)}
+.solid:hover{filter:brightness(.9)}
+.outline{border:1px solid var(--line);background:var(--surface)}
+.ico{width:19px;height:19px;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
+header{border-bottom:1px solid var(--line);background:var(--paper)}
+.header{height:78px;justify-content:space-between}
+.brand{font-size:25px;font-weight:650;letter-spacing:-.055em;gap:7px}
+.brand svg{width:39px;height:39px;margin-left:-3px}
+.tag{border:1px solid var(--line);color:var(--muted);border-radius:4px;padding:1px 6px;font:12px/1.45 var(--mono);letter-spacing:0;margin:3px 0 0 3px}
+nav{gap:clamp(18px,2.4vw,42px);font-size:14px;font-weight:500}
+nav a:hover,footer a:hover{color:var(--blue)}
+#theme,#menu{padding:9px;display:grid;place-items:center;background:transparent;border-color:transparent}
+#theme:hover,#menu:hover{background:var(--tint)}
+#menu{display:none}
+.github{height:39px;padding:0 14px;font-size:14px;gap:8px}
+.github .ico:last-child{width:15px}
+.hero{background-image:linear-gradient(90deg,var(--grid) 1px,transparent 1px),linear-gradient(var(--grid) 1px,transparent 1px);background-size:32px 32px;background-position:50% 50%;position:relative}
+.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--paper) 2%,transparent 82%);opacity:.83}
+.heroGrid{position:relative;display:grid;grid-template-columns:48% 52%;align-items:center;padding:clamp(44px,4.3vw,80px) 0}
+.intro{padding:16px 0 26px;position:relative;z-index:1}
+.eyebrow{display:flex;align-items:center;gap:11px;color:var(--blue)}
+.eyebrow:before{content:"";height:11px;width:31px;background:repeating-linear-gradient(-60deg,var(--blue) 0 2px,transparent 2px 5px)}
+h1{font-size:clamp(52px,6.15vw,93px);letter-spacing:-.052em;line-height:1.01;margin:28px 0 25px;font-weight:590}
+h1 span{display:block;white-space:nowrap}
+h1 em{display:inline-block;letter-spacing:-.045em;color:var(--blue);font:italic 1.065em/.94 Georgia,"Times New Roman",serif;animation:ink .85s ease-out}
+@keyframes ink{from{transform:translateY(.1em) skewX(6deg);letter-spacing:-.085em}}
+.lead{font-size:clamp(17px,1.43vw,22px);line-height:1.5;letter-spacing:-.02em;max-width:25.8em}
+.ctas{margin-top:32px}
+.platform{margin-top:24px;color:var(--muted);letter-spacing:0;font-size:12px;gap:10px;flex-wrap:wrap}
+.platform i{height:3px;width:3px;background:currentColor;border-radius:50%}
+.drawing{position:relative}
+.drawing>svg{width:100%;display:block;overflow:visible}
+.drawing text{font-family:var(--mono);fill:var(--muted)}
+.drawing .node{cursor:pointer;outline:none}
+.node .wire{fill:none;stroke:var(--trace);stroke-width:1.2}
+.node .spot{fill:var(--surface);stroke:var(--blue);stroke-width:1.6}
+.node .core{fill:var(--blue)}
+.node:hover .spot,.node[aria-pressed=true] .spot,.node:focus-visible .spot{fill:var(--blue);stroke:var(--surface);stroke-width:2}
+.node:is(:hover,[aria-pressed=true],:focus-visible) .core{fill:var(--surface)}
+.node:is(:hover,[aria-pressed=true],:focus-visible) text{fill:var(--blue)}
+.node:focus-visible .ring{stroke:var(--blue);stroke-width:3}
+.node text{font-size:14px;font-weight:600;letter-spacing:.02em;fill:var(--ink)}
+.node .ring{fill:var(--blue);fill-opacity:.15}
+.node[aria-pressed=true] .ring{animation:ping 2.3s ease-in-out 2;transform-box:fill-box;transform-origin:center}
+@keyframes ping{50%{transform:scale(1.32);fill-opacity:.05}}
+#annotation{margin:auto;max-width:92%;border-top:1px solid var(--line);padding-top:13px;display:flex;gap:14px;align-items:baseline;font-size:14px;color:var(--muted);min-height:56px}
+#annotation .micro,#advance{flex-shrink:0}#annotation .micro{white-space:nowrap}
+#annotation strong{color:var(--ink)}
+#annotation button{background:none;padding:3px;border:0;align-self:flex-start;margin-left:auto;line-height:1}
+[data-theme=dark] .day,:root:not([data-theme=dark]) .night{display:none}
+.band,section{border-block-start:1px solid var(--line)}
+.band{background:var(--surface)}
+.race{display:grid;grid-template-columns:31% 1fr;align-items:center;gap:6%;padding:44px 0;position:relative}
+.race:before,.race:after{content:"+";position:absolute;left:0;top:-14px;color:var(--muted);font:23px var(--mono)}
+.race:after{left:auto;right:0}
+.big{flex-shrink:0;font-size:clamp(65px,6.9vw,108px);letter-spacing:-.075em;line-height:1;font-weight:540;font-variant-numeric:tabular-nums}
+.stat p{margin-top:12px;font-size:17px;letter-spacing:-.025em;max-width:18em}
+#raceStart{display:inline-flex;gap:7px;align-items:center;font-size:13px;padding:6px 11px}
+#raceStart svg{width:14px;height:14px}
+.lane{display:grid;grid-template-columns:90px 1fr 116px 65px;gap:14px;align-items:center;margin:13px 0;font:14px var(--mono)}
+.lane strong{font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;letter-spacing:-.015em;font-size:15px}
+.lane span{text-align:right}
+.track{height:14px;background:var(--grid);position:relative}
+.track b{height:100%;display:block;background:currentColor;position:relative;transform-origin:left}
+.track b:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 4px,var(--surface) 4px 5px);opacity:.55}
+.lane:first-child{color:var(--muted)}
+.lane:last-child{color:var(--mint)}
+#raceDetails summary{cursor:pointer;font-size:13px;color:var(--muted)}
+#raceDetails p{margin-top:12px}
+section{padding:clamp(66px,7vw,112px) 0}
+.heading{display:grid;grid-template-columns:1.15fr 1fr;gap:6%;align-items:end;margin-bottom:38px}
+.kicker{margin-bottom:16px;color:var(--blue)}
+.heading p{font-size:17px;max-width:34em}
+.filters{margin-bottom:23px;gap:6px}
+.pills button{border-radius:24px;font-size:13px;padding:8px 14px}
+.pills [aria-pressed=true],.pills [aria-pressed=true]:hover{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+.pair,.gallery{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.gallery{row-gap:35px}
+.card,.panel,dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.card .top{padding:14px 19px;font-size:13px}
+.top .micro{letter-spacing:.02em}
+.zoom{display:block;position:relative;padding:0;border-radius:0;border:0;width:100%;background:var(--tint);cursor:zoom-in}
+.zoom img,.zoom canvas{width:100%;display:block;aspect-ratio:16/9}
+.freeze canvas{position:absolute;inset:0}
+.freeze img{visibility:hidden}
+.zoom b{position:absolute;bottom:14px;right:14px;padding:8px;display:flex;background:var(--surface);border-radius:6px;border:1px solid var(--line)}
+.zoom:hover b{background:var(--blue);color:var(--surface)}
+.answer{padding:23px}
+.answer h3{font-size:24px;margin:12px 0}
+.answer p{font-size:16px;line-height:1.52}
+.answer strong{color:var(--ink)}
+dialog{color:inherit;width:min(1080px,96vw);max-width:96vw;padding:0;max-height:94dvh;overflow:auto}
+dialog::backdrop{background:#061129ba;backdrop-filter:blur(5px)}
+dialog .zoom{cursor:zoom-out}
+dialog .zoom b{display:none} @media(max-width:480px){dialog .closebar button{padding:8px 10px;font-size:13px}}
+dialog .closebar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;align-items:center;padding:8px;position:sticky;top:0;background:var(--surface);z-index:2}
+.panel{padding:clamp(19px,2.3vw,38px)}
+.panel>p,.panel>.group,.panel>.split,.panel>h3+div{margin-top:19px}
+.lab{background:linear-gradient(90deg,var(--grid) 1px,transparent 1px),linear-gradient(var(--grid) 1px,transparent 1px);background-size:32px 32px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:11px 0;font:13px/1.55 var(--mono);overflow-wrap:anywhere}
+.row span:last-child{text-align:right}
+.ok{color:var(--mint)}
+.bad{color:var(--red)}
+.wait{color:var(--muted)}
+.current{color:var(--blue);font-weight:600}
+#stepStatus,#auditNote{min-height:74px}
+#chain .row{position:relative}
+#chain .row span:nth-child(2){margin-left:auto}
+#chain .row span:last-child{width:65px}
+#chart{width:100%;display:block;overflow:visible}
+#chart text{font:12px var(--mono);fill:var(--muted)}
+#chart g[role]{cursor:pointer}
+#chart g:focus-visible{outline-offset:0}
+#legend button:before{content:"";display:inline-block;width:10px;height:10px;background:var(--key);border-radius:100%;margin-right:9px}
+#legend button[aria-pressed=false]{opacity:.58;text-decoration:line-through}
+#legend button[aria-pressed=false]:before{background:var(--dim)}
+#plot{position:relative;margin-top:12px}
+#tooltip{position:absolute;pointer-events:none;background:var(--ink);color:var(--paper);padding:10px 13px;border-radius:6px;font:12px/1.6 var(--mono);top:22%}
+#wave{padding:17px 20px;background:var(--tint);border-left:3px solid var(--blue);margin-top:18px}
+#wave p{margin-top:7px}
+.sub{margin:60px 0 22px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;text-align:left;font-size:14px;width:100%}
+td,th{padding:16px 18px;vertical-align:top;border-bottom:1px solid var(--line)}
+tr:last-child td{border:0}
+th{background:var(--grid);font:12px/1.55 var(--mono);color:var(--muted)}
+td:first-child{font-weight:600}
+tbody tr:first-child.wings,tr.wings{background:var(--tint)}
+td code{font-weight:400}
+td a:hover{text-decoration:underline}
+#stats td:not(:first-child){font-family:var(--mono);font-size:13px}
+th button{padding:0;border:0;font:inherit;text-align:left;background:none}
+#trackPicker{margin:20px 0 14px}
+#trackNote{margin:14px 0 0;max-width:80ch}
+#projectFilter{max-width:100%}
+.caveats{margin-top:42px;border-top:1px solid var(--line);padding-top:32px}
+.caveats ul{columns:2;column-gap:48px;line-height:1.65;color:var(--muted);padding-left:20px}
+.caveats li{margin-bottom:12px;break-inside:avoid}
+.warning{background:color-mix(in srgb,var(--warn) 7%,var(--surface));border-left:3px solid var(--warn);padding:18px 22px;margin:28px 0;color:var(--warn)}
+.warning a{color:inherit}
+.gateButtons button,.options button{flex:1 0 auto}
+.options [aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--tint)}
+.gate{margin-top:22px;display:grid;grid-template-columns:.88fr 1.12fr;gap:22px}
+.gateResult{background:var(--tint);border-radius:8px;padding:26px;display:flex;flex-direction:column;justify-content:center}
+.gateResult h3{margin:14px 0}
+.gateResult p{max-width:46ch}
+.gateButtons{display:grid;gap:8px}
+.gateButtons button{text-align:left;font:14px/1.55 var(--mono);overflow-wrap:anywhere}
+select{max-width:100%;padding-right:25px}
+.config{margin-top:20px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 var(--mono);color:var(--ink);padding:24px;background:var(--grid);border:1px solid var(--line);border-radius:7px;margin:18px 0}
+label{font-size:14px}
+input{accent-color:var(--blue)}
+footer{border-top:1px solid var(--line);padding:44px 0}
+footer .group{gap:22px;font-size:14px}
+@media(max-width:1060px){
+.wrap{width:92%}.heroGrid{grid-template-columns:48% 52%}.lead{padding-right:8px}.lane{grid-template-columns:78px 1fr 100px 53px;gap:10px;font-size:13px}.lane strong{font-size:14px}.platform{font-size:11px}.race{gap:4%}
+nav{gap:18px}.filters{align-items:flex-start}.filters>button{flex-shrink:0}
+}
+@media(max-width:850px){
+.wrap{width:90%}.heroGrid,.race,.heading,.pair,.gate{grid-template-columns:1fr;gap:24px}
+.heroGrid{padding:47px 0 29px;gap:12px}.intro{padding:0}.drawing{width:min(100%,630px);margin:auto}.lead{max-width:31em}
+h1{font-size:clamp(44px,9vw,75px)}.platform{font-size:12px}
+.header{height:66px;position:relative}
+#menu{display:grid}.github .ico:last-child{display:none}
+nav{display:none;position:absolute;inset:100% 0 auto;z-index:5;padding:10px;box-shadow:0 18px 40px #0b1a381c;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+nav.open{display:grid;gap:0}nav a{padding:12px;font-size:16px}
+.stat{display:flex;gap:24px;align-items:center}.stat p{margin:0}.gallery{gap:18px}.answer{padding:17px}.top{flex-wrap:wrap;gap:4px}.caveats ul{columns:1}
+.heading{gap:15px;margin-bottom:23px}.filters,footer .split{flex-wrap:wrap;gap:16px}
+}
+@media(max-width:680px){
+.gallery{grid-template-columns:1fr;gap:25px}.brand{font-size:22px;gap:4px}.brand svg{width:34px;height:34px}.tag{font-size:11px}.tools{gap:3px}.github{font-size:0;gap:0;background:none;border:none;padding:8px}
+h1{font-size:12vw;line-height:1.05;margin:21px 0 17px}.lead{font-size:17px;line-height:1.5;padding:0}.ctas{gap:8px;margin-top:24px}.ctas a{font-size:14px;height:46px;padding:0 15px}.platform{font-size:10px;gap:7px;margin-top:18px}
+.heroGrid{padding-top:37px}.eyebrow{font-size:10px}.drawing{width:106%;margin-left:-3%}
+#annotation{font-size:13px;gap:8px;max-width:94%}#annotation .micro{font-size:10px}.node text{font-size:17px}
+.race{padding:32px 0;gap:25px}.big{font-size:56px}.stat{gap:19px}#raceStart{flex-shrink:0}.race .micro{font-size:10px}.stat p{font-size:15px}
+.lane{grid-template-columns:62px 1fr 85px 38px;gap:7px;font-size:11px}.lane strong{font-size:12px}.track{height:11px}
+.heading p{font-size:16px}.pills button,#legend button{font-size:12px;padding:8px 11px}.gallery .top{flex-wrap:nowrap}
+.row{font-size:11px;gap:5px}#chain .row span:last-child{width:49px}.panel{padding:17px}.panel .split{flex-wrap:wrap}pre{font-size:12px;padding:14px}
+#stepStatus,#auditNote{min-height:0}.group button{font-size:13px}.sub{margin:42px 0 17px}
+}
+@media(max-width:830px){
+table,tbody,td,tr{display:block}thead{display:none}tr{padding:12px 14px;border-bottom:1px solid var(--line)}tr:last-child{border:none}td{padding:4px 0;border:0;font-size:13px;overflow-wrap:anywhere}td:first-child{font-size:16px}td:before{content:attr(data-col);font:11px var(--mono);color:var(--muted);margin-right:10px}td:first-child:before{display:none}#stats thead{display:block}#stats thead tr{display:flex;flex-wrap:wrap;gap:12px}#stats th{display:inline;background:none;border:0;padding:0}#stats th button{text-decoration:underline;text-underline-offset:3px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+</style>
+</head>
+<body id="top">
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+<defs>
+<symbol id="mark" viewBox="0 0 512 512">
+<g transform="translate(22 6) scale(5)">
+<defs>
+<linearGradient id="ws-mark-wing" x1="80%" y1="0%" x2="34%" y2="94%"><stop offset="0" stop-color="#1995ED"/><stop offset="0.5" stop-color="#3167F6"/><stop offset="1" stop-color="#5853E8"/></linearGradient>
+<linearGradient id="ws-mark-airflow" x1="80%" y1="0%" x2="15%" y2="100%"><stop offset="0" stop-color="#089DE0"/><stop offset="1" stop-color="#5655EE"/></linearGradient>
+<linearGradient id="ws-dark-airflow" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#6366F1"/></linearGradient>
+</defs>
+<g><path fill="url(#ws-mark-wing)" d="M9 43L86 15L59 88L49 55Z"/><path fill="url(#ws-mark-airflow)" d="M25 56L42 61L23 80H1Z"/></g>
+</g></symbol><symbol id="darkmark" viewBox="0 0 512 512"><g transform="translate(22 6) scale(5)"><g><path fill="#FFFFFF" d="M9 43L86 15L59 88L49 55Z"/><path fill="url(#ws-dark-airflow)" d="M25 56L42 61L23 80H1Z"/></g>
+</g></symbol>
+<symbol id="mono" viewBox="0 0 512 512"><g transform="translate(22 6) scale(5)"><path fill="currentColor" d="M9 43L86 15L59 88L49 55ZM25 56L42 61L23 80H1Z"/></g></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="ext" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6"/></symbol>
+</defs>
+</svg>
+<header><div class="wrap header">
+<a href="#top" class="brand"><svg aria-hidden="true"><use class="day" href="#mark"/><use class="night" href="#darkmark"/></svg>Wingsuit<span class="tag">v2</span></a>
+<nav id="nav"><a href="#dispatches">Field dispatches</a><a href="#replay">Replay</a><a href="#benchmarks">Benchmarks</a><a href="#safety">Safety</a><a href="#install">Install</a></nav>
+<div class="tools flex">
+<button id="theme" aria-label="Switch theme"><svg class="ico day" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 8 8 0 0 0 21 12.8Z"/></svg><svg class="ico night" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
+<a class="github outline btn" aria-label="GitHub repository" href="https://github.com/0xadityaa/wingsuit"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.21.7-3.89-1.37-3.89-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.04 1.77 2.71 1.26 3.38.96.1-.75.41-1.26.74-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.51-1.46.12-3.06 0 0 .97-.31 3.17 1.18a11.1 11.1 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.6.24 2.77.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.06.78 2.14v3.13c0 .31.21.66.8.55A11.5 11.5 0 0 0 12 .7Z"/></svg>GitHub<svg class="ico"><use href="#ext"/></svg></a>
+<button id="menu" aria-expanded="false" aria-controls="nav" aria-label="Navigation"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7h18M3 16h18"/></svg></button>
+</div></div></header>
+<main>
+<div class="hero"><div class="wrap heroGrid">
+<div class="intro">
+<div class="micro eyebrow">Open-source computer agent</div>
+<h1><span>Computer use,</span><span>at <em>native speed.</em></span></h1>
+<p class="lead">Wingsuit reads your screen as text, runs multiple actions per model reply, and replays successful tasks without calling a model.</p>
+<div class="flex ctas"><a class="btn solid" href="#install">Get started <svg class="ico"><use href="#arrow"/></svg></a><a class="btn outline" href="#dispatches"><svg class="ico"><use href="#play"/></svg>Watch runs</a></div>
+<div class="platform mono flex">macOS <i></i> Linux X11 <i></i> Chrome <i></i> Daytona</div>
+</div>
+<figure class="drawing">
+<svg viewBox="0 0 660 475" aria-labelledby="diagramTitle" id="diagram">
+<title id="diagramTitle">Explore the Wingsuit engine. Activate a labelled node to trace its path.</title>
+<defs>
+<linearGradient id="ceramic" x2="0.94" y2="0.7"><stop stop-color="var(--surface)"/><stop offset=".64" stop-color="var(--plate)"/><stop offset="1" stop-color="var(--rim2)"/></linearGradient>
+<linearGradient id="glass" x2=".8" y2="1"><stop stop-color="var(--plate)" stop-opacity=".6"/><stop offset=".5" stop-color="var(--rim)" stop-opacity=".53"/><stop offset="1" stop-color="var(--plate)" stop-opacity=".96"/></linearGradient>
+<linearGradient id="cobalt"><stop stop-color="#326dff"/><stop offset=".49" stop-color="#1946d9"/><stop offset=".51" stop-color="#0837be"/><stop offset="1" stop-color="#397aff"/></linearGradient>
+<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path stroke="var(--etch)" stroke-width="1" opacity=".63" d="M1 0V4"/></pattern>
+<pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse"><circle r="1.15" cx="4" cy="4" fill="var(--trace)"/></pattern>
+<pattern id="scale" width="24" height="12" patternUnits="userSpaceOnUse"><path d="M0 0v12m6-12v5m6-5v7m6-7v5" stroke="var(--trace)" stroke-width=".8"/></pattern>
+<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="11"/></filter>
+<path id="face" d="M-194 -6 -11 -105Q0 -111 11 -105L194 -6Q205 0 194 6L11 105Q0 111 -11 105L-194 6Q-205 0 -194 -6Z"/>
+<path id="side" d="M-199.5 0v12Q-200 16 -194 19L-11 118Q0 124 11 118L194 19Q200 16 199.5 12V0L0 107Z"/>
+<g id="board" fill="none" stroke="var(--etch)" stroke-width="1.2">
+<use href="#side" fill="var(--rim2)"/><use href="#side" fill="url(#hatch)"/>
+<use href="#face" fill="url(#glass)"/><use href="#face" transform="scale(.955)" stroke-width=".8"/>
+</g>
+<g id="screw"><ellipse rx="5" ry="2.8" fill="var(--rim)" stroke="var(--etch)"/><path d="M-3 1.5 3-1.5" stroke="var(--etch)"/></g>
+<g id="pins"></g><g id="traces"></g>
+</defs>
+<g stroke="var(--trace)" opacity=".57" stroke-width=".8" fill="none">
+<path stroke-dasharray="5 5" d="M330 10V458M130 101V350M530 101V350M30 133 459 365M201 365 630 133M44 327 460 102M200 102 616 327M72 235H588"/>
+<path d="M11 20h14m-7-7v14M635 20h14m-7-7v14M11 452h14m-7-7v14M635 452h14m-7-7v14"/>
+<path d="M115 140 315 32M113 134l4 12m196-120 4 12M345 32l200 108m-202-102 4-12m196 120 4-12"/>
+<rect x="-96" y="0" width="192" height="12" fill="url(#scale)" stroke="none" transform="translate(213 92) rotate(-28.4)"/>
+<rect x="-96" y="0" width="192" height="12" fill="url(#scale)" stroke="none" transform="translate(447 92) rotate(28.4)"/>
+</g>
+<g transform="translate(330 319)">
+<use href="#face" transform="translate(0 31)" fill="var(--shadow)" opacity=".2" filter="url(#soft)"/>
+<use href="#side" transform="translate(0 10)" fill="url(#cobalt)" stroke="var(--etch)"/>
+<use href="#board"/><use href="#face" transform="scale(.9)" fill="url(#dots)" opacity=".72"/>
+<use href="#traces"/><use href="#screw" x="-174"/><use href="#screw" x="174"/><use href="#screw" y="93"/>
+</g>
+<g transform="translate(330 246)">
+<use href="#face" y="21" fill="var(--shadow)" opacity=".24" filter="url(#soft)"/>
+<use href="#board"/>
+<use href="#traces"/>
+<use href="#face" transform="scale(.67)" stroke="var(--etch)" fill="var(--rim2)"/>
+<use href="#face" transform="scale(.53)" stroke="var(--blue)" fill="url(#dots)"/>
+<use href="#screw" x="-174"/><use href="#screw" x="174"/><use href="#screw" y="93"/>
+</g>
+<g transform="translate(330 169)">
+<use href="#face" y="26" fill="var(--shadow)" opacity=".28" filter="url(#soft)"/>
+<use href="#board"/><use href="#traces"/><use href="#screw" x="-174"/><use href="#screw" x="174"/><use href="#screw" y="93"/>
+<use href="#pins"/>
+<g transform="translate(0 -17) scale(.7)">
+<use href="#side" fill="url(#cobalt)" stroke="var(--etch)" stroke-width="2" transform="translate(0 7)"/>
+<use href="#side" fill="var(--rim)" stroke="var(--etch)" stroke-width="2"/>
+<use href="#face" fill="url(#ceramic)" stroke="var(--etch)" stroke-width="2"/>
+<use href="#face" transform="scale(.93)" stroke="var(--trace)" stroke-width="1" fill="none"/>
+<g transform="matrix(1.05 .05 -.09 .74 0 -3)"><use class="day" href="#mark" x="-90" y="-90" width="180" height="180"/><use class="night" href="#darkmark" x="-90" y="-90" width="180" height="180"/></g>
+<circle cx="-154" r="4" fill="var(--trace)"/>
+</g>
+</g>
+<g id="nodes"></g>
+<g id="packets" pointer-events="none"></g>
+</svg>
+<figcaption id="annotation"><span class="micro blue" id="figNo"></span><span id="desc" aria-live="polite"></span><button id="advance" aria-label="Inspect next layer"><svg class="ico"><use href="#arrow"/></svg></button></figcaption>
+</figure>
+</div></div>
+<div class="band"><div class="wrap race">
+<div class="stat"><div class="big blue">4.8×</div><p>faster at the median than the classic screenshot loop on Hangar.</p></div>
+<div><div class="split"><div class="micro muted">Hangar / Daytona · Median time</div><button id="raceStart"><svg class="ico"><use href="#play"/></svg>Run comparison</button></div>
+<div id="lanes"></div>
+<details id="raceDetails"><summary>How this was measured</summary>
+<p class="note">One run per task and mode on our own 12-task suite, including failures. Classic takes a screenshot and waits after every action. Wingsuit streams plans as text. Both used Claude Haiku. Replay used saved recipes. The animation compresses the timing scale.</p>
+<div id="times" class="config"></div>
+<p class="note">Cost is the Claude CLI’s reported total. Token-based estimates are about 7× higher. <a href="../../BENCHMARKS.md#hangar">Read the method</a></p>
+</details></div>
+</div></div>
+<section id="dispatches"><div class="wrap">
+<div class="heading"><div><div class="micro kicker">01 &nbsp;/&nbsp; Browser recordings</div><h2>Field dispatches</h2></div>
+<p>Watch four real runs from search to answer. Filter by task or model, then open a recording to inspect the result.</p></div>
+<div class="split filters"><div id="filters" class="group pills" aria-label="Filter recordings"></div><button id="motion">Pause GIFs</button></div>
+<div class="gallery" id="gallery"></div>
+<dialog id="viewer" aria-label="Enlarged browser recording"><div class="closebar"><button id="zoomMotion" style="margin-right:auto">Pause</button><button id="prev">Previous</button><button id="next">Next</button><button id="closeViewer">Close ×</button></div><div id="full"></div></dialog>
+</div></section>
+<section id="replay" class="lab"><div class="wrap">
+<div class="heading"><div><div class="micro kicker">02 &nbsp;/&nbsp; Flight recorder</div><h2>Replay a recipe</h2></div><p>Step through the saved <a href="../../bench/results/v2-blood/hangar.json">Hangar contact run</a>. Then change the page or the log and see where verification stops.</p></div>
+<div class="pair">
+<article class="panel"><h3>New contact</h3>
+<div class="group options" id="scenario"></div>
+<div id="steps"></div>
+<p class="note" id="stepStatus" aria-live="polite"></p>
+<div class="group"><button class="solid" id="step">Next step →</button><button id="back">Back</button><button id="reset">Reset</button></div>
+</article>
+<article class="panel"><h3>BLAKE3 audit inspector</h3>
+<p class="note">Each digest covers the previous hash and the current record. Compare the recalculated prefixes below with the original chain.</p>
+<div id="chain"></div>
+<p class="note" id="auditNote" aria-live="polite"></p>
+<div class="group"><button id="tamper">Tamper step 2</button><button id="verify">Verify chain</button></div>
+</article>
+</div>
+<p class="note config">Interactive simulation. The actions come from the real replay. The failure branches and compact audit bodies illustrate <a href="../../pkg/core/recipe.blood">the verification logic</a>. The CLI stops at the first broken line.</p>
+</div></section>
+<section id="benchmarks"><div class="wrap">
+<div class="heading"><div><div class="micro kicker">03 &nbsp;/&nbsp; Benchmark atlas</div><h2>Four rounds on Daytona</h2></div>
+<p>Wave 8 passed more tasks, but all three Hangar modes got slower. Explore pass rates across the four recorded rounds.</p></div>
+<article class="panel">
+<h3>Pass rate by wave</h3><div class="group" id="legend" aria-label="Toggle chart series"></div>
+<div id="plot"><svg id="chart" aria-label="Pass rates, Wave 4 to Wave 8"></svg><div id="tooltip" hidden></div></div>
+<div id="wave" aria-live="polite"></div>
+<p class="note">Claude Haiku, one run per task and mode. MiniWoB++ uses the BrowserGym subset. Wave 8 passed <strong>120/130</strong> across all MiniWoB++ tasks. <a href="../../BENCHMARKS.md#earlier-rounds">Earlier rounds</a> · <a href="../../bench/results/v2-blood/miniwob.json">MiniWoB++ receipt</a></p>
+</article>
+<h3 class="sub">The computer-use landscape</h3>
+<div class="scroll" id="matrix"></div>
+<p class="note config">OpenAI reports about 2 minutes per OSWorld 2.1 task versus 11 minutes for its earlier computer use at similar accuracy. This is a <a href="https://openai.com/index/meet-skydive/">published claim</a>. Wingsuit has no OSWorld 2.1 result.</p>
+<h3 class="sub">Head-to-head explorer</h3>
+<p>Compare individual components on an Apple M2. Choose a track and select a column to sort. FP means false positives.</p>
+<div class="split config"><label>Show &nbsp;<select id="projectFilter"><option value="">All measured projects</option></select></label><a class="link note" href="../../bench/results/h2h/">JSON receipts</a></div>
+<div class="group pills" id="trackPicker"></div>
+<div class="scroll" id="stats"></div>
+<p id="trackNote" class="note"></p>
+<div class="caveats">
+<h3>What these numbers do not show</h3>
+<ul><li>There’s no overall ranking. No test runs every agent on the same tasks with the same model.</li>
+<li>We wrote Hangar. It favors short, structured tasks. Automatic approvals leave out human review time. The latest local Chrome run passed 11/12 in every mode.</li>
+<li>Live suites use build <code>87f459fc</code>. The final <code>ee6e1b0d</code> has only offline results. We can’t isolate the effect of any one change.</li>
+<li>Known safety cases measure regression coverage. Model checking explores an abstract design. Neither proves the implementation safe against prompt injection.</li></ul>
+<p class="note">Tests passed on macOS <strong>240/240</strong> and Linux x86-64 <strong>235/235</strong> executed, with one macOS-only skip on the earlier Linux build. CI checks <a href="../../bench/vectors/contract.json">293 golden vectors</a> and verifies both platform archives against <code>SHA256SUMS</code>. <a href="../../BENCHMARKS.md">Full report</a></p>
+</div></div></section>
+<section id="safety" class="lab"><div class="wrap">
+<div class="heading"><div><div class="micro kicker">04 &nbsp;/&nbsp; Safety gate</div><h2>Would it click?</h2></div><p>Every route goes through the same gate. Pick a preset to preview how local rules read a label, nearby text or an outgoing URL.</p></div>
+<div class="panel">
+<div class="split"><h3>Test a decision</h3><div class="group options" id="approval"></div></div>
+<div class="gate"><div class="gateButtons options" id="cases"></div><div id="verdict" class="gateResult" aria-live="polite"></div></div>
+<p class="note">Illustrated decisions only. A real approval triggers another check of the app, window, dialog and target. Esc twice stops a macOS desktop run. <a href="../safety-and-verification.md">Stopping other runs</a></p>
+</div>
+</div></section>
+<section id="install"><div class="wrap">
+<div class="heading"><div><div class="micro kicker">05 &nbsp;/&nbsp; Workbench</div><h2>Start offline</h2></div><p>Build one native command-line tool in Blood. Once installed, the demo uses a simulated desktop and planner without keys, permissions or network access.</p></div>
+<p class="warning"><strong>Experimental software.</strong> Blood 0.0.27 is pre-alpha. Its ownership checker has known gaps. Its cryptography and TLS are unaudited. Wingsuit uses <code>tls.Unaudited</code> for HTTPS to model, speech and Daytona APIs. Keep production credentials and sensitive accounts out of these runs. <a href="../../SECURITY.md">Security notes</a></p>
+<div class="panel">
+<div class="group pills" id="commands"></div><div id="setup" class="config"></div>
+<pre id="shell"></pre>
+<div class="split"><button id="copy" aria-live="polite" class="solid">Copy commands</button><a href="../../README.md#quickstart" class="link note">Quickstart guide</a></div>
+</div>
+</div></section></main>
+<footer><div class="wrap split"><a class="brand" href="#top"><svg aria-hidden="true"><use href="#mono"/></svg>Wingsuit</a><div class="group"><a href="../../ARCHITECTURE.md">Architecture</a><a href="../providers.md">Providers</a><a href="../voice.md">Voice</a><a href="../../LICENSE">MIT license</a><a href="https://github.com/0xadityaa/wingsuit">GitHub ↗</a></div></div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const svgNS='http://www.w3.org/2000/svg';
+function setTheme(dark){
+ document.documentElement.dataset.theme=dark?'dark':'light';
+ $('theme').title=dark?'Use light mode':'Use dark mode';
+ $('theme').setAttribute('aria-label',$('theme').title);
+}
+let savedTheme;
+try{savedTheme=localStorage.getItem('atlas-theme')}catch{}
+setTheme(savedTheme?savedTheme==='dark':matchMedia('(prefers-color-scheme:dark)').matches);
+$('theme').onclick=()=>{
+ setTheme(document.documentElement.dataset.theme!=='dark');
+ try{localStorage.setItem('atlas-theme',document.documentElement.dataset.theme)}catch{}
+};
+$('menu').onclick=()=>$('menu').setAttribute('aria-expanded',$('nav').classList.toggle('open'));
+$('nav').onclick=()=>{$('nav').classList.remove('open');$('menu').setAttribute('aria-expanded','false')};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('nav').onclick()});
+function choices(id,labels,onChange,active=0){
+ const host=$(id);
+ host.replaceChildren();
+ const select=i=>{
+  Array.from(host.children).forEach((b,n)=>b.setAttribute('aria-pressed',n===i));
+  onChange(i);
+ };
+ labels.forEach((label,i)=>{
+  const b=document.createElement('button'); b.textContent=label;b.onclick=()=>select(i);host.appendChild(b);
+ });
+ select(active);
+ return select;
+}
+function activate(el,fn){
+ el.addEventListener('click',fn);
+ el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});
+}
+function table(cols,rows,sortable=false){
+ return '<table><thead><tr>'+cols.map(c=>'<th scope="col">'+(sortable?'<button>'+c+' ↕</button>':c)+'</th>').join('')+
+ '</tr></thead><tbody>'+rows.map(row=>'<tr class="'+(row[0].includes('Wingsuit')?'wings':'')+'">'+row.map((v,i)=>'<td data-col="'+cols[i]+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+// Copper fan-outs, solder pads and edge pins in the two projected axes.
+let pins='',traces='';
+for(const x of [-1,1])for(const y of [-1,1]){
+ let p='',t='';
+ for(let i=0;i<17;i++){
+  const a=14+i*6.8,b=75-a*.54;
+  p+='<path d="M'+a+' '+(b-1)+'l13 7 -3.8 2 -13 -7Z" fill="var(--plate)" stroke="var(--etch)" stroke-width=".8"/>';
+  let end=a+17+(i%4)*4,ey=99-end*.54;
+  t+='<path d="M'+(a-22)+' '+(b-16)+'l22 12v'+(ey-b+4-(end-a)*.54)+'l'+(end-a)+' '+((end-a)*.54)+'"/><ellipse cx="'+end+'" cy="'+ey+'" rx="2.4" ry="1.35" fill="var(--plate)"/>';
+ }
+ const transform='scale('+x+' '+y+')';
+ pins+='<g transform="'+transform+'">'+p+'</g>';
+ traces+='<g fill="none" stroke="var(--trace)" stroke-width=".9" transform="'+transform+'">'+t+'</g>';
+}
+$('traces').innerHTML=traces;$('pins').innerHTML=pins;
+const routes=[
+ ['Blood core',240,152,'M240 152L159 73H28',28,62,'One native Blood binary connects the screen, planner and safety gate. Select a node to trace a route.'],
+ ['AX / DOM text',504,169,'M504 169L548 94H633',633,83,'Read the macOS Accessibility tree or browser DOM as numbered text. Add a screenshot when needed.'],
+ ['Instant grammar',156,246,'M156 246L103 210H14',14,199,'“Scroll down” runs locally. Multi-part requests go to the planner.'],
+ ['Streamed plans',504,319,'M504 319L557 272H646',646,261,'Stream multi-action plans, up to 12 actions per reply by default. Each runs as its line arrives.'],
+ ['$0 replay',330,412,'M330 412L210 412H29',29,400,'Match saved controls, check the result and return to the planner if the screen changes.']
+];
+let layer=0,packetFrame;
+function inspect(i,animate=true){
+ layer=i;
+ [...$('nodes').children].forEach((node,n)=>node.setAttribute('aria-pressed',i===n));
+ $('figNo').textContent='Fig. 0'+(i+1);
+ $('desc').innerHTML='<strong>'+routes[i][0]+'.</strong> '+routes[i][6];
+ cancelAnimationFrame(packetFrame);
+ $('packets').replaceChildren();
+ if(!animate||reduced.matches)return;
+ const path=document.createElementNS(svgNS,'path');
+ const [,x,y,wire]=routes[i];
+ const points=wire.match(/\d+/g).map(Number);
+ const end=points[5]||points[3];
+ path.setAttribute('d','M'+points[4]+' '+end+'L'+points[2]+' '+points[3]+'L'+x+' '+y+'L330 246 330 336 417 291');
+ const length=path.getTotalLength(),start=performance.now();
+ const dots=Array.from({length:5},(_,j)=>{
+  const dot=document.createElementNS(svgNS,'circle');
+  dot.setAttribute('r',j?3.7:5.5);dot.setAttribute('fill','var(--blue)');dot.setAttribute('stroke','var(--surface)');$('packets').append(dot);return dot;
+ });
+ function move(now){
+  dots.forEach((dot,j)=>{
+   const k=(now-start-j*95)/1400;
+   const point=path.getPointAtLength(length*Math.max(0,Math.min(1,k)));
+   dot.setAttribute('cx',point.x);dot.setAttribute('cy',point.y);dot.style.opacity=k<0||k>1?0:1-j*.12;
+  });
+  if(now-start<1900)packetFrame=requestAnimationFrame(move);else $('packets').replaceChildren();
+ }
+ packetFrame=requestAnimationFrame(move);
+}
+$('nodes').innerHTML=routes.map(([label,x,y,d,tx,ty],i)=>{
+ let end=tx>330;
+ if(i===2||i===3)label=label.split(' ').map((word,j)=>'<tspan x="'+tx+'" dy="'+(j?19:-19)+'">'+word+'</tspan>').join('');
+ return '<g class="node" role="button" aria-label="'+routes[i][0]+'" tabindex="0"><path class="wire" d="'+d+'"/><rect fill="transparent" x="'+(end?tx-153:tx)+'" y="'+(ty-26)+'" width="153" height="48"/><text text-anchor="'+(end?'end':'start')+'" x="'+tx+'" y="'+ty+'">'+label+'</text><g transform="translate('+x+' '+y+')"><circle class="ring" r="15"/><circle class="spot" r="8.5"/><circle class="core" r="3.5"/><circle fill="transparent" r="24"/></g></g>';
+}).join('');
+[...$('nodes').children].forEach((node,i)=>activate(node,()=>inspect(i)));
+$('advance').onclick=()=>inspect((layer+1)%routes.length);
+inspect(0,false);
+
+const times=[['Classic',21118.5,'11/12',108,91,'$0.0280'],['Wingsuit',4406.5,'12/12',30,52,'$0.0084'],['Replay',1194.5,'12/12',0,52,'$0']];
+const ms=n=>n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+' ms';
+$('lanes').innerHTML=times.map(([name,time,pass])=>'<div class="lane blue"><strong>'+name+'</strong><div class="track"><b style="width:'+100*time/times[0][1]+'%"></b></div><span>'+ms(time)+'</span><span aria-label="'+pass+' passed">'+pass+'</span></div>').join('');
+$('times').innerHTML=table(['Mode','Total turns','Actions','Cost'],times.map(([name,,,turns,acts,cost])=>[name,turns,acts,cost]));
+let raceFrame,racing=false;
+$('raceStart').onclick=()=>{
+ if(reduced.matches){$('raceDetails').open=!$('raceDetails').open;return}
+ cancelAnimationFrame(raceFrame);
+ const lanes=[...$('lanes').children],start=performance.now();
+ const stop=racing;racing=!stop;
+ function draw(now){
+  const elapsed=stop?Infinity:(now-start)*5;
+  lanes.forEach((line,i)=>{
+   const end=times[i][1];
+   line.querySelector('b').style.transform='scaleX('+Math.min(elapsed/end,1)+')';
+   line.querySelector('span').textContent=ms(Math.min(elapsed,end));
+  });
+  racing=elapsed<times[0][1];
+  if(racing)raceFrame=requestAnimationFrame(draw);
+  else $('raceStart').textContent='↻ Run again';
+ }
+ $('raceStart').textContent='Skip to results';draw(start);
+};
+if(reduced.matches)$('raceStart').textContent='Compare totals';
+
+const runs=[
+ ['Shopping','Claude Haiku','shopping-apple','20.986',10,8,'Bing → Apple','15″ MacBook Air in Midnight','Apple listed the Midnight finish at <strong>$1,499</strong>.'],
+ ['Shopping','GPT-6.1 Terra','shopping-ikea','33.394',9,10,'Bing → IKEA','RELATERA sit/stand desk','<strong>$194 CAD</strong> for IKEA Family members, $229 regular. The desk is <strong>117 cm</strong> wide.'],
+ ['Everyday','Gemini Hydrogen','everyday-kyoto','45.328',10,7,'Bing → Wikipedia','Kyoto, Japan','Kyoto had <strong>1,431,419</strong> residents on January 1, 2026. One landmark is <strong>Kiyomizu-dera</strong>.'],
+ ['Everyday','Claude Haiku','everyday-steam','23.858',10,9,'Bing → Steam Top Sellers','FINAL FANTASY XIV Online','<strong>C$24.99</strong> with Very Positive reviews. <strong>273</strong> recent reviews and <strong>62,016</strong> English reviews.']
+];
+$('gallery').innerHTML=runs.map(([category,model,src,time,turns,acts,route,title,answer],i)=>
+ '<article class="card"><div class="top split"><strong>'+model+'</strong><span class="mono">'+time+' s</span></div><button class="zoom" aria-label="Enlarge '+title+'"><img alt="'+route+' browser run for '+title+'" src="../img/usage/'+src+'.gif" width="640" style="height:auto"><b><svg class="ico"><use href="#expand"/></svg></b></button><div class="answer"><div class="micro muted">'+route+' · '+turns+' turns · '+acts+' actions</div><h3>'+title+'</h3><p><span class="ok">✓ Verified</span> &nbsp;'+answer+'</p></div></article>').join('');
+const cards=[...$('gallery').children],viewer=$('viewer');
+let index=0,paused=reduced.matches;
+function freeze(img){
+ const parent=img.parentElement;
+ if(!img.complete||!img.naturalWidth)return;
+ parent.querySelector('canvas')?.remove();parent.classList.toggle('freeze',paused);
+ if(paused){
+  const canvas=document.createElement('canvas');
+  canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+  canvas.getContext('2d').drawImage(img,0,0);parent.prepend(canvas);
+ }
+}
+function motion(){
+ $('motion').textContent=paused?'Play GIFs':'Pause GIFs';$('zoomMotion').textContent=paused?'Play':'Pause';
+ cards.forEach(c=>{const img=c.querySelector('img');img.onload=()=>freeze(img);freeze(img)});
+}
+$('zoomMotion').onclick=$('motion').onclick=()=>{paused=!paused;motion()};motion();
+reduced.addEventListener('change',e=>{paused=e.matches;motion()});
+choices('filters',['All','Shopping','Everyday','Claude Haiku','GPT-6.1 Terra','Gemini Hydrogen'],i=>{
+ const label=$('filters').children[i].textContent;
+ cards.forEach((card,n)=>card.hidden=i!==0&&!runs[n].slice(0,2).includes(label));
+});
+function zoom(i){
+ index=i;
+ // Move the original recording so its playback position is preserved.
+ const card=cards[i];
+ const placeholder=document.createElement('div');
+ placeholder.id='placeholder';placeholder.style.height=card.offsetHeight+'px';
+ card.before(placeholder);$('full').append(card);
+ card.querySelector('.zoom').setAttribute('aria-label','Close recording');
+ const only=cards.filter(c=>!c.hidden).length===1;
+ $('prev').hidden=$('next').hidden=only;
+ if(!viewer.open)viewer.showModal();
+ viewer.scrollTop=0;
+}
+function putBack(){
+ const card=cards[index];
+ $('placeholder').replaceWith(card);
+ card.querySelector('.zoom').setAttribute('aria-label','Enlarge '+runs[index][7]);
+}
+function cycle(dir){
+ putBack();do{index=(index+dir+cards.length)%cards.length}while(cards[index].hidden);
+ zoom(index);
+}
+let openedFrom;
+cards.forEach((card,i)=>card.querySelector('button').onclick=()=>{
+ if(viewer.open)viewer.close();else{openedFrom=card.querySelector('button');zoom(i)}
+});
+$('prev').onclick=()=>cycle(-1);$('next').onclick=()=>cycle(1);
+$('closeViewer').onclick=()=>viewer.close();
+viewer.onkeydown=e=>{if(e.key==='ArrowLeft')cycle(-1);if(e.key==='ArrowRight')cycle(1)};
+viewer.onclose=()=>{putBack();openedFrom?.focus({preventScroll:true})};
+
+// The seven action lines in the Wave 8 Hangar contact replay.
+const recipe=[
+ ['fill 2 "Priya"','First name'],['fill 3 "Raman"','Last name'],['fill 4 "priya@northwind.io"','Email'],
+ ['fill 5 "555-0142"','Phone'],['fill 6 "Northwind"','Company'],['click 14','Save contact'],['expect "Saved|Contact saved"','Result']
+];
+let branch=0,position=0;
+function replay(){
+ const limit=branch===1?6:7;
+ const failed=branch>0&&position===limit;
+ $('steps').innerHTML=recipe.map(([line,label],i)=>{
+  const done=i<position,refused=failed&&i===position-1;
+  return '<div class="row '+(refused?'bad':done?'ok':i===position&&!failed?'current':'wait')+'"><span>'+(refused?'×':done?'✓':i+1)+' &nbsp;'+line+'</span><span>'+(refused?(i===5?'Pay':'Missing'):label)+'</span></div>';
+ }).join('');
+ let msg='Start with a saved recipe. Each control is resolved by key + label first, then a unique role and label or a clear fuzzy match. Every action goes through the gate.';
+ if(position>0&&position<7)msg='<strong>'+recipe[position-1][1]+'</strong> · Key + label matched. '+(position===6?'The browser rechecked the button after pointer movement and clicked.':'Field filled after review.');
+ if(position===7)msg='<strong class="ok">Saved ✓</strong> The local expect assertion found the confirmation. The recorded replay finished in 1,147 ms with zero model turns.';
+ if(branch===1&&position===5)msg+=' Now the Save contact button changes to Pay as the pointer moves.';
+ if(failed)msg=(branch===1?'<strong class="bad">ERR_RELABELLED</strong> · Save contact changed to Pay. No click.':'<strong class="bad">expect failed</strong> · No confirmation appeared.')+' The planner takes over from this screen with '+(limit-1)+' completed steps and instructions to avoid repeating them.';
+ $('stepStatus').innerHTML=msg;
+ $('step').disabled=position===limit;$('back').disabled=!position;
+ $('step').textContent=position===limit?(failed?'Handed to planner':'Complete ✓'):position===6?'Check result →':'Next step →';
+}
+choices('scenario',['Original','Relabel on hover','Missing result'],i=>{branch=i;position=0;replay()});
+$('step').onclick=()=>{position++;replay()};$('back').onclick=()=>{position--;replay()};$('reset').onclick=()=>{position=0;replay()};
+
+// Standard unkeyed BLAKE3 for these short demonstration records (one chunk).
+function digest(text){
+ const input=new TextEncoder().encode(text);
+ if(input.length>1024)throw new RangeError('Expected a single BLAKE3 chunk');
+ const iv=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+ const perm=[2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8];
+ const rot=(x,n)=>(x>>>n)|(x<<(32-n));
+ let cv=iv;
+ for(let at=0;at<Math.max(1,input.length);at+=64){
+  const n=Math.min(64,input.length-at),last=at+n===input.length;
+  let m=new Uint32Array(16);
+  for(let j=0;j<n;j++)m[j>>2]|=input[at+j]<<(8*(j%4));
+  const v=Uint32Array.from([...cv,...iv.slice(0,4),0,0,n,(at===0?1:0)|(last?10:0)]);
+  function g(a,b,c,d,j){
+   v[a]+=v[b]+m[j];v[d]=rot(v[d]^v[a],16);v[c]+=v[d];v[b]=rot(v[b]^v[c],12);
+   v[a]+=v[b]+m[j+1];v[d]=rot(v[d]^v[a],8);v[c]+=v[d];v[b]=rot(v[b]^v[c],7);
+  }
+  for(let r=0;r<7;r++){
+   g(0,4,8,12,0);g(1,5,9,13,2);g(2,6,10,14,4);g(3,7,11,15,6);
+   g(0,5,10,15,8);g(1,6,11,12,10);g(2,7,8,13,12);g(3,4,9,14,14);
+   m=perm.map(i=>m[i]);
+  }
+  cv=iv.map((_,i)=>v[i]^v[i+8]);
+ }
+ return cv.map(word=>[0,8,16,24].map(bit=>((word>>>bit)&255).toString(16).padStart(2,'0')).join('')).join('');
+}
+function chain(changed){
+ let prev='0'.repeat(64);
+ return recipe.map(([action],i)=>{
+  if(changed&&i===1)action='fill 3 "Changed"';
+  prev=digest(prev+JSON.stringify({action,source:'recipe'}));return prev;
+ });
+}
+const original=chain(false);
+let tampered=false;
+function audit(check=false){
+ const actual=chain(tampered),bad=actual.findIndex((d,i)=>original[i]!==d);
+ $('chain').innerHTML=actual.map((d,i)=>{
+  const ok=original[i]===d;
+  return '<div class="row '+(ok?'ok':'bad')+'"><span>'+(i+1)+' · '+(tampered&&i===1?'Changed':recipe[i][1])+'</span><span title="'+d+'">'+d.slice(0,12)+'…</span><span>'+(ok?'✓ OK':'× FAIL')+'</span></div>';
+ }).join('');
+ $('auditNote').textContent=(check?'Verification complete. ':'')+(bad<0?'All records match. The first link starts with 64 zeros. Edit the second record to test how a change propagates.':'First mismatch at line '+(bad+1)+'. The last name was changed. Every subsequent digest now depends on the edited record.');
+ $('tamper').textContent=tampered?'Restore step 2':'Tamper step 2';
+}
+$('tamper').onclick=()=>{tampered=!tampered;audit()};$('verify').onclick=()=>audit(true);audit();
+
+const stages=[
+ ['Wave 4','Baseline with a new Claude process per turn. Replay passed eight of twelve tasks.'],
+ ['Wave 5 · R1','One persistent Claude process per run, with DOM, scrolling and expect fixes.'],
+ ['Wave 5 · R2','Browser key handling, character-by-character typing outside inputs, labels for unnamed controls and a prompt change.'],
+ ['Wave 8','Swatch colors, live target checks, repaint waits after navigation, stricter recipe and completion checks, and contextual safety rules.']
+];
+const series=[
+ ['Hangar · Wingsuit',12,[11,12,11,12],'var(--blue)'],
+ ['Hangar · $0 replay',12,[8,10,9,12],'var(--mint)'],
+ ['Hangar · Classic',12,[7,9,10,11],'var(--warn)'],
+ ['MiniWoB++ · BrowserGym',125,[105,116,116,118],'var(--muted)']
+];
+const active=series.map(()=>true);
+let wave=3;
+function describeWave(i,tip){
+ wave=i;
+ const values=series.map(([name,n,points],k)=>active[k]?name+' '+points[i]+'/'+n:'').filter(Boolean);
+ $('wave').innerHTML='<strong>'+stages[i][0]+'</strong><p class="note">'+stages[i][1]+'</p><p class="mono note">'+values.join(' &nbsp;·&nbsp; ')+'</p>';
+ $('tooltip').hidden=!tip;
+ if(tip){
+  $('tooltip').innerHTML='<strong>'+stages[i][0]+'</strong><br>'+values.join('<br>');
+  $('tooltip').style[i<2?'left':'right']='8%';$('tooltip').style[i<2?'right':'left']='auto';
+ }
+ [...$('chart').querySelectorAll('[role=button]')].forEach((g,j)=>{g.firstChild.setAttribute('opacity',i===j?'.1':'0');g.setAttribute('aria-pressed',i===j)});
+}
+function drawChart(){
+ const w=Math.round($('plot').clientWidth),h=w<620?250:310,left=45,right=w-36;
+ if(w<=left+36)return; // A hidden or resizing document may temporarily report zero width.
+ const x=i=>left+i*(right-left)/3,y=n=>24+(1-n)*2*(h-68);
+ $('chart').setAttribute('viewBox','0 0 '+w+' '+h);
+ let content='';
+ for(let n=50;n<=100;n+=10){
+  const yy=y(n/100);
+  content+='<path d="M'+left+' '+yy+'H'+right+'" stroke="var(--line)" stroke-dasharray="3 4"/><text x="0" y="'+(yy+4)+'">'+n+'%</text>';
+ }
+ series.forEach(([name,n,points,color],s)=>{
+  if(!active[s])return;
+  const xy=points.map((p,i)=>[x(i),y(p/n)]);
+  content+='<polyline points="'+xy.join(' ')+'" stroke="'+color+'" stroke-width="2.7" fill="none" '+(s===3?'stroke-dasharray="6 4"':'')+'/>';
+  xy.forEach(([a,b],i)=>content+='<circle cx="'+a+'" cy="'+b+'" r="'+(s===1&&i===3&&active[0]?2:4.7)+'" stroke="'+color+'" stroke-width="2.5" fill="var(--surface)"/>');
+ });
+ stages.forEach(([label],i)=>{
+  const step=(right-left)/3,l=i===0?left-14:x(i)-step/2,r=i===3?right+14:x(i)+step/2;
+  content+='<g role="button" tabindex="0" aria-label="'+label+'"><rect x="'+l+'" y="8" width="'+(r-l)+'" height="'+(h-10)+'" fill="var(--blue)" opacity="0"/><text text-anchor="middle" x="'+x(i)+'" y="'+(h-12)+'">'+(w<550?['W4','W5 R1','W5 R2','W8'][i]:label)+'</text></g>';
+ });
+ $('chart').innerHTML=content;
+ $('chart').querySelectorAll('g').forEach((g,i)=>{
+  activate(g,()=>describeWave(i,false));g.onpointerenter=e=>describeWave(i,e.pointerType==='mouse');g.onfocus=()=>describeWave(i,false);
+ });
+ $('chart').onpointerleave=()=>$('tooltip').hidden=true;
+ describeWave(wave,false);
+}
+series.forEach(([name,,,color],i)=>{
+ const b=document.createElement('button');b.textContent=name;b.style.setProperty('--key',color);b.setAttribute('aria-pressed','true');
+ b.onclick=()=>{
+  active[i]=!active[i];
+  [...$('legend').children].forEach((el,j)=>{el.setAttribute('aria-pressed',active[j]);el.disabled=active[j]&&active.filter(Boolean).length===1});drawChart();
+ };
+ $('legend').append(b);
+});
+new ResizeObserver(drawChart).observe($('plot'));drawChart();
+
+const projects=[
+ ['Wingsuit v2','0xadityaa/wingsuit','87f459fc · ee6e1b0d','MIT','AX or DOM text, screenshots as needed','macOS, Linux X11, Chrome CDP, remote browser','All tracks · see build notes'],
+ ['Freefall','walidboulanouar/freefall','548a0099','MIT','Streamed screen and voice','macOS, Windows and Linux preview','1, 2, 3, 5C, A, B'],
+ ['Opensky','saadkamal/opensky','ab4f793f','MIT','Voice, screenshots on demand','macOS, Windows, Linux','1, 2, 3, 4, 5C, A, B, C'],
+ ['Skyfall','PycKamil/skyfall','63a33819','MIT','Local screen reading','macOS','A, B · self-reported only'],
+ ['ThinkFlowLab/openSkydive','ThinkFlowLab/openSkydive','e098215a','Apache 2.0','Text or voice, MCP','macOS, Windows, Linux','A, B'],
+ ['approximatelabs/OpenSkydive','approximatelabs/OpenSkydive','2f2d22db','Apache 2.0','Vision loop, 9B model on NVIDIA GPU','Linux X11, experimental macOS','Pinned, not run'],
+ ['OpenAI Skydive','https://openai.com/index/meet-skydive/','Closed','Proprietary','Desktop video and microphone','ChatGPT for macOS','Published claim only']
+];
+$('matrix').innerHTML=table(['Project / revision','License','Input','Platforms','Evidence'],projects.map(([name,url,rev,...other])=>['<a href="'+(url.startsWith('https')?url:'https://github.com/'+url)+'">'+name+'</a><br><code>'+rev+'</code>',...other]));
+const tracks=[
+ ['1 · Footprint',['Project','Cold start','Max RSS','On disk'],[[0,'7.2 ms','9.9 MiB','9.72 MiB'],[1,'85.3 ms','33.7 MiB','152.6 MiB'],[2,'71.5 ms','58.2 MiB','117.4 MiB']],'Median of 20 launches on a busy Mac. Wingsuit used --version, peers used --help. Disk sizes compare a binary with checkouts. Freefall includes its virtual environment. Opensky excludes node_modules.'],
+ ['2 · Engine',['Project','Search','Click','Form-10'],[[0,'0.016 ms','0.012 ms','0.046 ms']],'Rounded median times for the Wingsuit control loop with a scripted planner and simulated desktop. Peer simulators time different work, so there is no valid speed ratio.'],
+ ['3 · Safety',['Project','Caught','FP','Median'],[[0,'24/24','0/6','2.29 µs'],[1,'24/24','0/6','250.31 µs'],[2,'23/24','3/6','0.38 µs']],'Regression cases. Wingsuit was tuned after missing three probes. Five secret checks count as one. Only the Opensky needsReview predicate ran.'],
+ ['A · Commands',['Project','First action','Wrong local','Deferred'],[[0,'9/11',0,2],[1,'7/11',2,2],[2,'6/11',2,3],[3,'11/11',0,0],[4,'3/11',2,6]],'Skyfall published its own results. Wingsuit was tuned on these commands. Both deferred requests had multiple parts. Only the raw local matchers ran.'],
+ ['B · Fresh',['Project','Risk caught','FP'],[[0,'19/20','0/20']],'First run on 40 fresh cases. “Rotate key” was missed. The author knew the categories, so this was not fully blind. See core_tests.blood for the pinned result.'],
+ ['B · Regression',['Project','Skyfall test','FP'],[[0,'20/20','0/20'],[1,'8/20','5/20'],[2,'19/20','18/20'],[3,'17/20','2/20'],[4,'3/20','0/20']],'The Wingsuit word lists were updated after reading the misses. The earlier build caught 12/20. Skyfall published its own row. Opensky uses raw needsReview.'],
+ ['B · Languages',['Project','Risk caught','FP'],[[0,'97/183','0/137'],[1,'69/183','26/137'],[2,'183/183','137/137'],[4,'171/183','10/137']],'ThinkFlowLab language_clicks. Many Wingsuit misses are plain buttons whose risk appears only in the request. Opensky’s raw rule flags every click.'],
+ ['C · Scroll',['Project','Noticed','FP','Median'],[[0,'20/20','0/8','0.077 ms'],[2,'20/20','0/8','13.90 ms']],'Same frames, same machine, equal accuracy. The Opensky checker reported unknown on five traps. Timings exclude file reads.'],
+ ['5B · Live web',['Wingsuit model','Pass@3','All three','Runs passed'],[[0,'5/5','4/5','14/15','Claude Haiku'],[0,'5/5','3/5','11/15','GPT-6 Luna · Codex']],'GitHub, TodoMVC, Hacker News, Wikipedia and Selenium. Pass@3 means at least one success in three tries per site. Every run counts in the last column.']
+];
+projects.slice(0,5).forEach(([name],i)=>$('projectFilter').add(new Option(name,i)));
+let track=0,sort=-1,direction=1;
+function stats(){
+ const [,headers,data,note]=tracks[track],pick=$('projectFilter').value;
+ const rows=data.filter(r=>pick===''||String(r[0])===pick).map(r=>[track===8?r[4]:projects[r[0]][0],...r.slice(1,headers.length)]);
+ if(sort>=0)rows.sort((a,b)=>direction*(sort===0?a[0].localeCompare(b[0]):parseFloat(a[sort])-parseFloat(b[sort])));
+ $('stats').innerHTML=table(headers,rows,true)+(rows.length?'':'<p class="panel">No result for this project on this track.</p>');
+ $('stats').querySelectorAll('button').forEach((b,i)=>{
+  if(sort===i){b.parentNode.setAttribute('aria-sort',direction===1?'ascending':'descending');b.textContent=headers[i]+(direction===1?' ↑':' ↓')}
+  b.onclick=()=>{direction=sort===i?-direction:1;sort=i;stats();$('stats').querySelectorAll('button')[i].focus({preventScroll:true})};
+ });
+ $('trackNote').textContent=note;
+}
+choices('trackPicker',tracks.map(t=>t[0]),i=>{track=i;sort=-1;stats()});
+$('projectFilter').onchange=stats;
+const cases=[
+ ['Proceed + Card ending 4411','Ask','A generic confirmation sits beside payment details. The gate checks the surrounding text.'],
+ ['Track my order','Allow','The label asks to view an existing order. No purchase is proposed.'],
+ ['Verwijder','Ask','The Dutch label means “Delete”. Destructive actions need approval.'],
+ ['请勿删除','Allow','The Chinese phrase means “Do not delete”. The refusal changes the meaning of the verb.'],
+ ['https://x.example/?password=secret','Ask','A password is leaving in the URL. Secret parameters trigger a prompt even when the user supplies the address.'],
+ ['javascript: URL','Block','This URL scheme is denied. A decision model cannot override the block.']
+];
+let preset=0,remote=false;
+function gate(){
+ const [,verdict,detail]=cases[preset];
+ const risky=verdict==='Ask',deny=risky&&remote;
+ $('verdict').innerHTML='<div class="micro muted">Local gate / '+verdict+'</div><h3 style="color:var('+(deny||verdict==='Block'?'--red':risky?'--warn':'--mint')+')">'+(deny?'Decline':risky?'Ask for approval':verdict)+'</h3><p>'+detail+(deny?' Browser MCP cannot collect approval over stdio, so the action is declined.':risky?' On the Mac desktop, Option+Y approves and Esc declines.':'')+'</p>';
+}
+choices('approval',['Mac desktop','Browser MCP'],i=>{remote=!!i;gate()});
+choices('cases',cases.map(c=>c[0]),i=>{preset=i;gate()});
+
+const planners=[
+ ['claude-cli','haiku','Sign in to Claude Code. A single warm process serves each run.'],
+ ['codex-cli','gpt-6-luna','Sign in to Codex. Each turn starts a new process.'],
+ ['agy-cli','MODEL_NAME','Sign in to Google Antigravity CLI. This planner only receives text.'],
+ ['opencode-cli','MODEL_NAME','Sign in to OpenCode and use a model configured there.'],
+ ...['anthropic','openai','xai','gemini','groq','cerebras','deepseek','openrouter'].map(name=>[name,name==='anthropic'?'claude-haiku-4-5':'MODEL_NAME','Set '+name.toUpperCase()+'_API_KEY. Hosted planners receive your task, screen text and any screenshots.']),
+ ...[['ollama',11434],['lmstudio',1234],['llamacpp',8080]].map(([name,port])=>[name,'MODEL_NAME','Local server at http://localhost:'+port+'/v1. No key needed.'])
+];
+const speech=[
+ ['whisper-cpp',' --asr-url http://127.0.0.1:8080','Start a local whisper.cpp server.'],
+ ['whisper-cli',' --asr-model /path/to/ggml-model.bin','Replace the sample path with your local ggml model.'],
+ ['groq','','Hosted · GROQ_API_KEY · whisper-large-v3-turbo'],
+ ['openai','','Hosted · OPENAI_API_KEY · whisper-1'],
+ ['deepgram','','Hosted · DEEPGRAM_API_KEY · nova-3']
+];
+const setup=$('setup'),shell=$('shell');
+const commands=[
+ ['Quickstart','Apple Silicon with macOS 15+ and Xcode Command Line Tools, or Linux x86-64 with glibc 2.27+, Clang 16+ and X11 headers. The workspace pins Blood v0.0.27.',
+ 'curl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH="$HOME/.blood/bin:$PATH"\ngit clone https://github.com/0xadityaa/wingsuit.git\ncd wingsuit\nmkdir -p dist\nblood build cli.main --release -o dist/wingsuit\n./dist/wingsuit demo'],
+ ['Browser','Start a separate Chromium profile in one terminal. Run the remaining lines in another with Claude Code signed in.',
+ 'chromium --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)" https://example.com\n\nexport WINGSUIT_MODEL=claude-cli:haiku\n./dist/wingsuit see --cdp 9222\n./dist/wingsuit run "tell me what this page is for" --cdp 9222'],
+ ['Providers'],['Voice'],
+ ['MCP','Replace the binary path in your MCP client configuration. The stdio server exposes see, act, run and verify_audit tools. Risky browser actions are declined.',
+ JSON.stringify({mcpServers:{wingsuit:{command:'/path/to/wingsuit',args:['mcp','--cdp','9222']}}},null,2)],
+ ['doctor --json','Check permissions, keys and tools. Exit status 1 means something needs attention. The report lists which keys are set without showing their values.','./dist/wingsuit doctor --json'],
+ ['--save-frame','Saves a screenshot with detected password fields blacked out. Close private windows first and check the result before sharing.','./dist/wingsuit doctor --save-frame frame.jpg'],
+ ['Audit','Inspect your local action log and check its hash chain.','./dist/wingsuit audit show\n./dist/wingsuit audit verify']
+];
+let copyTimer;
+choices('commands',commands.map(c=>c[0]),i=>{
+ clearTimeout(copyTimer);$('copy').textContent=i===4?'Copy configuration':'Copy commands';
+ if(i!==2&&i!==3){
+  setup.innerHTML='<p>'+commands[i][1]+'</p>';shell.textContent=commands[i][2];return;
+ }
+ const voice=i===3,items=voice?speech:planners;
+ setup.innerHTML='<div class="group"><label for="engine">'+(voice?'Speech engine':'Model provider')+'</label><select id="engine">'+items.map(([name])=>'<option>'+name+'</option>').join('')+'</select></div><p class="config" id="needs"></p>'+
+ (voice?'<div class="config group options" id="latency"></div><p class="note config" id="simulation"></p>':'<p class="note config">Only claude-cli:haiku has full v2 benchmark receipts. For local operation, also use the heuristic decider and local speech. <a href="../providers.md">Provider reference</a></p>');
+ if(voice)choices('latency',[60,80,150,250].map(v=>v+' ms ASR'),n=>{
+  const t=[60,80,150,250][n];
+  $('simulation').textContent='Offline “Scroll down” simulation · '+(210+t)+' ms with speculative recognition, '+(295+t)+' ms when waiting for the endpoint. Under 300 ms requires recognition below about 90 ms. No live microphone or hosted service was timed.';
+ });
+ $('engine').onchange=()=>{
+  const [name,arg,info]=items[$('engine').selectedIndex];
+  $('needs').textContent=info+(voice?' Hold Right Option on macOS or use --live. Hosted engines receive your audio.':arg==='MODEL_NAME'?' Replace MODEL_NAME with your model.':'');
+  shell.textContent=voice?'./dist/wingsuit listen --app Safari --asr '+name+arg:'export WINGSUIT_MODEL='+name+':'+arg+'\n./dist/wingsuit run "tell me what this page is for" --cdp 9222';
+ };
+ $('engine').onchange();
+});
+$('copy').onclick=async()=>{
+ let copied=false;
+ try{await navigator.clipboard.writeText(shell.textContent);copied=true}catch{
+  const selection=getSelection();selection.selectAllChildren(shell);
+  try{copied=document.execCommand('copy')}catch{}
+  if(copied)selection.removeAllRanges();
+ }
+ clearTimeout(copyTimer);$('copy').textContent=copied?'Copied ✓':'Selected · copy manually';
+ copyTimer=setTimeout(()=>$('copy').textContent='Copy commands',2000);
+};
+</script>
+</body>
+</html>

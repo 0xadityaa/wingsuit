@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wingsuit v2 — Give your computer wings</title>
+<meta name="description" content="Try an interactive simulation of Wingsuit, the open-source computer-use agent. Watch real browser runs and explore benchmark receipts.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--paper:#f7faff;--panel:#fff;--glass:#ffffffb8;--ink:#101d39;--muted:#51627c;--pale:#eef4fe;--blue:#1859e8;--line:#20356420;--green:#08735a;--orange:#99460d;--shadow:0 15px 45px -20px #1e488335,0 3px 7px -4px #1e488315;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root.dark{color-scheme:dark;--paper:#090f20;--panel:#131d35;--glass:#192642c9;--ink:#f5f8ff;--muted:#abbdd7;--pale:#1c2b49;--blue:#85b5ff;--line:#a9c7ff30;--green:#70edc8;--orange:#ffb779;--shadow:0 15px 45px -20px #0009}
+body{margin:0;font:16px/1.56 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased}
+body,.panel,button,.sky,.clouds,.form,.toolbar{transition:color .3s,background-color .35s,opacity .4s,border-color .25s,box-shadow .2s,transform .2s}
+a{color:inherit;text-decoration:none}button,input{font:inherit;color:inherit}button,.btn{border:0;background:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1.25;font-weight:500}button:hover,.btn:hover{transform:translateY(-2px)}button:active,.btn:active{transform:scale(.97)}:focus-visible{outline:3px solid #ed9043;outline-offset:4px}::selection{background:#8fc8ff;color:#05132d}
+svg{display:block;flex:none}.icon{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.mark{width:36px;height:36px}.dark .day,.night{display:none}.dark .night{display:block}
+.wrap{width:min(1120px,90%);margin:auto}h1,h2,h3,p,pre{margin:0}h1,h2,h3{line-height:1.07;letter-spacing:-.048em}h2{font-size:clamp(36px,4.4vw,62px);font-weight:690}h3{font-size:clamp(24px,2.5vw,34px)}.muted,small{color:var(--muted)}.row,.pair,.tabs,.navlinks,.brand{display:flex;align-items:center;gap:12px}.pair{justify-content:space-between}.brand{gap:6px;font-size:23px;font-weight:720;letter-spacing:-1px}.brand small{font:600 12px/1.35 var(--mono);color:var(--blue);padding:1px 6px;border:1px solid #5d95fb5e;background:var(--glass);border-radius:7px;letter-spacing:0;margin:3px 0 0 3px}
+.hero{position:relative;isolation:isolate}.sky,.clouds{position:absolute;z-index:-1;inset:0;width:100%;height:100%;pointer-events:none}.sky{background:linear-gradient(#c7e5ff,#e3f4ff 44%,var(--paper) 89%)}.dark .sky{background:radial-gradient(ellipse at 60% 50%,#203c74,transparent 70%),linear-gradient(#0a1534,#11295d 50%,var(--paper) 96%)}.dark .clouds{opacity:.13}.dark .sky:before{content:"";position:absolute;inset:0;background:radial-gradient(1px 1px at 35% 22%,#ffffffc9,transparent),radial-gradient(1.5px 1.5px at 72% 73%,#fff9,transparent);background-size:93px 151px,149px 77px;mask-image:linear-gradient(black,transparent)}
+header{height:86px;position:relative;z-index:4;font-size:14px;font-weight:500;width:min(1216px,91%);margin:auto}.navlinks{gap:32px}.navlinks a:hover,footer a:hover{color:var(--blue)}.circle{width:39px;height:39px;border-radius:50%;background:var(--glass);border:1px solid var(--line)}.cta{padding:12px 19px;background:var(--ink);color:var(--paper);border-radius:24px;box-shadow:0 3px 6px #15266213;transition:.2s}.cta .icon{width:16px;height:16px}.menu{display:none}
+.intro{text-align:center;position:relative;padding:49px 0 34px}.intro h1{font-size:clamp(50px,6.4vw,94px);font-weight:720;letter-spacing:-.052em;line-height:1.12}.intro em{font-family:Georgia,"Times New Roman",serif;font-weight:500;color:var(--blue);font-size:1.11em;line-height:.8;position:relative;letter-spacing:-.052em}.intro em svg{position:absolute;width:100%;left:3%;bottom:-17%;height:16%}.intro p{max-width:680px;margin:24px auto 0;font-size:clamp(18px,1.58vw,22px);line-height:1.43;letter-spacing:-.025em;color:var(--muted);font-weight:440;text-wrap:balance}
+.flight{position:absolute;z-index:-1;right:0;top:48px;width:19%;pointer-events:none}.plane{filter:drop-shadow(0 8px 7px #2360e638);animation:soar 6s ease-in-out infinite}.flight .trail{animation:trail 16s linear infinite}@keyframes trail{to{stroke-dashoffset:-168}}@keyframes soar{50%{transform:translate(-5px,7px) rotate(-2deg)}}
+.tabs{flex-wrap:wrap;gap:8px}.tabs button{font-size:14px;padding:10px 15px;border:1px solid var(--line);background:var(--glass);border-radius:13px;box-shadow:0 2px 3px #17326106;min-height:40px}.tabs button:hover{border-color:#528cf6}.tabs button[aria-pressed=true],.primary{color:white;background:linear-gradient(#357eff,#1753e5);box-shadow:inset 0 1px 0 #ffffff47,0 4px 10px #1752d42e;border-color:#2359dc}.tasks{justify-content:center;gap:10px;margin:0 auto 23px}.tasks button{font-size:14px;border-radius:30px;padding:12px 18px;box-shadow:0 3px 6px #2f68ab0d,inset 0 1px 1px #ffffff40;backdrop-filter:blur(10px)}.tasks button:not([aria-pressed=true]) .icon{color:var(--tone)}.dark .tasks button{--tone:#a6ceff!important}
+.desktop{position:relative;isolation:isolate;border-radius:27px;overflow:hidden;box-shadow:0 35px 70px -24px #2245a657,0 8px 24px -8px #2454c329,0 0 0 1px #6f97c144;border:5px solid #ffffffad;background:#548eff}.wall{position:absolute;inset:0;width:100%;height:100%;z-index:-1;transition:filter .4s}.dark .wall{filter:brightness(.66) saturate(1.25)}.dark .desktop{border-color:#6477a6}
+.bar{background:#ecf5ff9c;color:#0f2145;backdrop-filter:blur(24px);padding:0 22px;font-size:13px;height:32px}.dark .bar{background:#0a214780;color:white}.bar .row{gap:19px}.bar .icon{width:16px;height:16px;stroke-width:2.2}.bar .row:last-child{gap:14px;font-weight:500}
+.deskbody{display:grid;grid-template-columns:1.13fr 1fr;gap:4%;align-items:center;max-width:945px;width:86%;margin:41px auto 30px}
+.window{border-radius:17px;box-shadow:0 23px 45px -10px #08134452,0 4px 14px #08134425;min-width:0;position:relative}.form{background:var(--panel);border:1px solid #fff6}.toolbar{background:var(--paper);border-bottom:1px solid var(--line);border-radius:16px 16px 0 0;display:flex;align-items:center;height:45px;padding:0 16px;gap:17px;color:var(--muted)}.dots{width:11px;height:11px;background:#ff6059;border-radius:50%;box-shadow:17px 0 #ffbc30,34px 0 #2bca42;margin-right:34px;display:inline-block;flex:none}.address{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;flex:1;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:7px;height:26px}.toolbar .icon{width:16px;height:16px}.address .icon{width:11px}
+#view{height:316px;position:relative;padding:24px 8%}.form h3{font-size:26px;letter-spacing:-.04em}.contact{height:53px;position:relative}.contact svg{position:absolute;right:-3%;top:-16px;width:107px;transform:rotate(7deg)}.field{font-size:13px;font-weight:500;display:block;margin-bottom:13px}.field span,.save{display:flex;align-items:center;font-size:14px;margin-top:4px;border-radius:9px;height:39px}.field span{border:1px solid var(--line);padding:0 13px;color:var(--ink);font-weight:400;box-shadow:0 1px 4px #11235507;transition:.3s}.field span:empty:before{content:attr(data-placeholder);color:var(--muted);opacity:.78}.field span.ring{border-color:#448aff;box-shadow:0 0 0 3px #4286fe28}.save{justify-content:center;background:#2468ed;color:white;font-weight:580;margin-top:20px;gap:6px}.save.success{background:#097b62}.save .icon{width:16px}
+#cursor{position:absolute;left:75%;top:35%;z-index:2;pointer-events:none;transition:top .55s cubic-bezier(.2,.7,.3,1),left .55s cubic-bezier(.2,.7,.3,1);filter:drop-shadow(0 2px 3px #1320523d)}#cursor span{display:block;color:white;background:#2058e9;font-size:12px;padding:3px 10px;margin:-5px 0 0 17px;border-radius:2px 12px 12px;font-weight:600}.hit:before{content:"";position:absolute;left:-18px;top:-18px;width:34px;height:34px;border:2px solid #629dff;border-radius:50%;animation:ripple .63s both}@keyframes ripple{from{transform:scale(.2)}to{transform:scale(1.45);opacity:0}}
+.trace{color:white;background:linear-gradient(125deg,#101c3af5,#10132be8);backdrop-filter:blur(25px);border:1px solid #ffffff69;overflow:hidden;margin-top:20px}.trace .pair{height:53px;border-bottom:1px solid #ffffff20;padding:0 20px;font-size:15px}.trace .mark{width:26px;height:26px}.trace .row{gap:7px}.status{font-size:12px;border-radius:20px;color:#73f7c6;background:#31d99b20;padding:4px 10px}.status:before,.live:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin:0 6px 2px 0}.waiting{color:#ffd093;background:#ff9f4220}.terminal{font:13px/1.7 var(--mono);padding:18px 24px;height:268px}.terminal section{height:106px}.terminal strong{display:flex;align-items:center;gap:7px;font:570 11px/1.45 var(--mono);text-transform:uppercase;letter-spacing:.09em;color:#a7bada;margin-bottom:7px}.terminal .icon{width:15px;height:15px}.terminal b{font-weight:500;color:#82c4ff}.terminal i{font-style:normal;color:#c5a6ff}.terminal span{color:#91efc2}.terminal div{animation:enter .28s ease-out;white-space:pre-wrap}.terminal .open:after{content:"";background:#83b7ff;width:7px;height:14px;display:inline-block;vertical-align:middle;animation:blink 1s infinite}@keyframes blink{50%{opacity:0}}@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+.prompt{width:min(600px,88%);padding:10px 13px 10px 17px;margin:0 auto 31px;background:var(--glass);backdrop-filter:blur(25px);border-radius:21px;box-shadow:0 10px 25px #0b164733,inset 0 0 0 1px #ffffff83;font-weight:500;letter-spacing:-.02em}.prompt>span{flex:1}.prompt button{border-radius:13px;width:39px;height:39px;flex:none}.prompt .mark{width:32px;height:32px}.footnote{justify-content:center;color:var(--muted);font-size:13px;margin:23px 0;gap:7px}.footnote .icon{width:16px;height:16px}
+#approval{position:absolute;inset:auto 5% 7%;z-index:3;background:var(--panel);border-radius:16px;border:1px solid var(--line);box-shadow:0 8px 55px #05143a66;padding:20px;font-size:14px}#approval p{margin:8px 0 16px}#approval button{border-radius:10px;border:1px solid var(--line);padding:9px 13px}.files{display:grid;grid-template-columns:42% 58%;height:100%;overflow:hidden;border:1px solid var(--line);border-radius:10px}.files aside{background:var(--pale);transition:transform .8s}.files aside div{padding:8px;font-size:13px;white-space:nowrap;display:flex;gap:6px;align-items:center}.files .icon{color:var(--blue)}.files article{text-align:center;padding-top:68px}.files article .icon{width:55px;height:55px;margin:0 auto 12px}.swatches{display:flex;gap:4%;justify-content:center}.swatches span{width:15%;aspect-ratio:1;border-radius:50%}.picked{outline:2px solid var(--ink);outline-offset:4px}.sample{height:87px;border-radius:12px;display:grid;place-items:center;margin:20px 0;background:var(--pale);transition:.3s}.sample .mark{width:76px;height:76px}
+
+.block{margin-top:120px;scroll-margin-top:38px}.lead{max-width:655px;color:var(--muted);font-size:18px;margin-top:14px;letter-spacing:-.015em}.eyebrow{text-transform:uppercase;letter-spacing:.12em;font:600 12px/1.5 var(--mono);color:var(--blue);margin-bottom:16px;display:flex;gap:8px;align-items:center}.eyebrow .icon{width:17px}.panel{background:var(--panel);border-radius:25px;border:1px solid var(--line);box-shadow:var(--shadow);padding:30px}.workbench,.reels,.lessons{margin-top:32px;display:grid;gap:24px;grid-template-columns:1fr 1fr}.workbench>*,.reels>*,.lessons>*{min-width:0}
+.reel{display:block;text-align:left;padding:0;line-height:1.5;box-shadow:var(--shadow);border-radius:18px;overflow:hidden;position:relative}.reel:hover{transform:translateY(-5px);box-shadow:0 18px 48px #244db527}.reel .pair{padding:12px 18px;font-size:14px}.reel .icon{width:16px}.reel img,.focus img{width:100%;height:auto;display:block}.tag{display:inline-flex;align-items:center;gap:5px;background:var(--pale);color:var(--blue);font-size:12px;padding:4px 9px;border-radius:25px}.reel .tag{color:var(--muted)}.reel .answer{margin:0 14px 15px}.answer{background:color-mix(in srgb,var(--green) 8%,var(--panel));padding:11px 14px;border-radius:12px;color:var(--green);font-size:14px;display:flex;gap:9px;align-items:center}.clock{font:13px var(--mono);gap:6px}.reel .chips{padding:14px;flex-wrap:wrap;gap:6px}.reel .chips b{margin-right:auto}.focus{border:none;background:var(--panel);color:var(--ink);border-radius:22px;width:min(850px,94%);padding:20px;max-height:92dvh}.focus::backdrop{background:#020a24b8;backdrop-filter:blur(8px)}.focus img{margin:16px 0;border-radius:11px}.focus a{display:block;color:var(--blue);overflow-wrap:anywhere;font-size:14px;margin:10px 0 18px}.focus h3{font-size:22px}.focus .row{flex-wrap:wrap}.focus[open]{animation:enter .25s}.focus .answer{margin-top:12px}.focus .circle{flex:none}
+.lessons{grid-template-columns:1fr 1.65fr}.choices{display:grid;gap:6px;align-content:center}.choices button{justify-content:flex-start;padding:16px 20px;border:1px solid transparent;border-radius:15px;gap:13px}.choices button .icon{color:var(--blue)}.choices button[aria-pressed=true]{background:var(--panel);border-color:var(--line);box-shadow:var(--shadow)}.choices button[aria-pressed=true]:after{content:'→';margin-left:auto;color:var(--blue)}.lesson{background:linear-gradient(120deg,var(--panel),var(--pale))}.lesson p{margin:12px 0 16px;color:var(--muted)}.art{max-width:430px;margin:0 auto 22px;overflow:visible;width:100%;filter:drop-shadow(0 11px 12px #174fc116)}.art g{animation:enter .5s both}.lesson .pair{align-items:baseline;gap:8px}.link{color:var(--blue);font-size:14px;font-weight:600}.link:hover{text-decoration:underline}
+.controls{display:grid;align-content:center;gap:14px}.controls .tabs button{font-size:13px;padding:9px 11px}.controls label,.label{font-size:14px;font-weight:600}.controls input{width:100%;cursor:ew-resize;accent-color:var(--blue);margin:4px 0 10px}.monitor{background:var(--pale);display:flex;flex-direction:column;justify-content:center}.monitor>.pair{font:13px var(--mono);margin-bottom:16px}.frame{aspect-ratio:640/360;position:relative;isolation:isolate;overflow:hidden;background:var(--panel);border-radius:14px;box-shadow:0 8px 16px #071c4d14}.pane,.other,.dim,.anchor{position:absolute;inset:0;margin:auto;overflow:hidden}.pane{border:2px solid var(--blue);z-index:1;background:var(--panel);border-radius:7px;transition:width .32s,height .32s}.other{right:auto;width:37.5%}.dim{background:#0c163a88;z-index:3;display:grid;place-items:center;animation:enter .4s both}.dim .tag{border-radius:8px;padding:14px}.anchor{width:25px;height:29px;z-index:4;filter:drop-shadow(0 2px 2px #12286866);overflow:visible}.scan{position:absolute;inset:0;background:linear-gradient(to right,transparent 45%,#1769ff35 45% 55%,transparent 55%);z-index:2}.frame .scene{display:block;width:100%;height:auto}.moving{animation:shift .78s ease-out both}@keyframes shift{to{transform:translateY(-9.4%)}}.verdict{margin-top:20px}.verdict b{color:var(--green)}.verdict p{font-size:14px;color:var(--muted);margin-top:5px}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:26px 0}.facts article{padding-left:20px;border-left:2px solid var(--line);font-size:14px;color:var(--muted)}.facts b{display:block;color:var(--ink);font-size:22px;letter-spacing:-.035em}.safety{margin-top:32px}.safety .tabs{gap:6px}.safety .tabs button{font-size:13px;padding:9px 12px}.safety .workbench{align-items:stretch}.safety .choiceset{margin-top:10px;margin-bottom:20px}.gate{display:flex;flex-direction:column;justify-content:center;padding:24px;border-radius:18px;background:var(--pale)}.gate .icon{width:42px;height:42px;margin-bottom:16px}.gate p{margin-top:12px;color:var(--muted)}.gate b{font:14px var(--mono);margin:8px 0;overflow-wrap:anywhere}.gate h3,.gate .icon{color:var(--tone)}.deck{margin:30px 0 16px}.plot{display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(370px,100%),1fr))}.plot h3{font-size:21px;margin-bottom:20px}.track{font-size:14px;margin:14px 0}.track b{font:600 13px var(--mono)}.rail{height:11px;background:var(--pale);border-radius:9px;margin-top:6px}.rail div{height:100%;background:linear-gradient(90deg,#85adf9,#a59af8);border-radius:9px;transform-origin:left;animation:grow .66s both}.rail .ws{background:linear-gradient(90deg,#39b8fc,#1956ee)}@keyframes grow{from{transform:scaleX(0)}}.note{color:var(--muted);font-size:14px;margin-top:18px}.source{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);font-size:14px}.source p{margin:5px 0 12px}summary{cursor:pointer;font-weight:600}details li{margin-top:8px}code{font: .93em var(--mono)}.setup{border-radius:28px;background:linear-gradient(142deg,#14294c,#0e1730 70%);color:white;padding:clamp(20px,4vw,55px)}.setup .eyebrow{color:#90bfff}.setup .tabs button:not([aria-pressed=true]){background:#ffffff0c;border-color:#ffffff35}.setup p{font-size:15px;color:#c5d5f2}.setup .box{background:#090f22;border:1px solid #ffffff26;padding:18px 22px;border-radius:18px;margin:20px 0}.setup .box .pair{color:#a9c5ee;font-size:14px;margin-bottom:16px}.box pre{font:14px/1.75 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:#9af2df;user-select:all}.setup .warning{color:#ffdaaa;font-size:14px}.warning a{text-decoration:underline}footer.wrap{margin:64px auto;padding-bottom:26px;flex-wrap:wrap}footer .row{gap:19px;flex-wrap:wrap;font-size:14px}
+@media(max-width:1050px){.deskbody{width:90%;gap:3%}.terminal{font-size:12px;padding:18px}.tasks button{padding:11px 13px;font-size:13px}.navlinks{gap:20px}.intro{padding-top:37px}.flight{top:56px}.bar .row{gap:12px}.bar{font-size:12px}.deskbody{margin-top:32px}.reels{gap:16px}.reel .chips b{width:100%}.contact svg{width:85px}.toolbar{gap:11px}.toolbar .back{display:none}}
+@media(max-width:880px){.navlinks{display:none}.menu{display:inline-flex}.navlinks.show{display:grid;position:absolute;right:0;top:72px;width:225px;background:var(--panel);border:1px solid var(--line);padding:20px 25px;border-radius:20px;box-shadow:var(--shadow)}.tasks{gap:6px}.tasks button{font-size:12px;padding:10px}.deskbody{width:94%;gap:2%;grid-template-columns:1.05fr 1fr}.terminal{font-size:11px;padding:17px 14px;height:246px}.trace .pair{padding:0 13px;font-size:14px}.workbench,.lessons{grid-template-columns:1fr}.choices{display:flex;flex-wrap:wrap}.choices button{font-size:14px;padding:11px}.choices button[aria-pressed=true]:after{display:none}.intro p{max-width:550px}.block{margin-top:85px}.bar .hide{display:none}.form h3{font-size:22px}.reel .pair{padding:12px}.reel .pair strong{display:none}.facts{gap:15px}.facts article{padding-left:12px}.facts b{font-size:19px}.reel .dots{display:none}}
+@media(max-width:740px){
+header{height:69px}.brand{font-size:20px;gap:3px}.mark{width:29px;height:29px}.brand small{font-size:10px}.circle{width:35px;height:35px}.cta{font-size:12px;padding:10px 13px}header .row{gap:7px}header .git{display:none}.intro{padding:38px 0 25px}.intro h1{font-size:clamp(48px,10vw,66px);line-height:1.02;max-width:480px;margin:auto}.intro em{white-space:nowrap}.intro p{margin-top:21px;max-width:430px;font-size:17px;padding:0 8px}.flight{top:40px;width:29%}.clouds{height:68%}.tasks{max-width:500px;margin-bottom:18px}.tasks button{font-size:12px;gap:6px;padding:9px 12px;min-height:37px}.tasks .icon{width:16px;height:16px}.desktop{border-width:3px;border-radius:21px}.deskbody{width:91%;grid-template-columns:100%;gap:15px;margin:19px auto 15px}.bar{height:26px;padding:0 11px;font-size:11px}.bar .row,.bar .row:last-child{gap:9px}.bar .row span{display:none}.bar .icon{width:14px}.window{border-radius:14px}.toolbar{height:36px;border-radius:13px 13px 0 0;padding:0 12px}.dots{transform:scale(.8);margin-right:28px}.address{font-size:11px;height:23px}#view{height:256px;padding:19px 7%}.contact{height:44px}.contact svg{width:80px;right:-2%;top:-14px}.field{font-size:12px;margin-bottom:9px}.field span,.save{height:33px;font-size:13px;margin-top:3px}.save{margin-top:14px}#cursor span{font-size:10px}#cursor svg{width:20px}.trace{margin:0}.trace .pair{height:40px}.trace .mark{width:22px;height:22px}.terminal{height:auto;min-height:185px;padding:12px 15px;line-height:1.5}.terminal section{height:80px}.terminal strong{font-size:10px;margin-bottom:4px}.prompt{margin-bottom:19px;font-size:13px;gap:8px;padding:9px 10px;width:91%;border-radius:15px}.prompt .mark{width:25px;height:25px}.prompt button{width:33px;height:33px;border-radius:10px}.footnote{font-size:12px}.reels{grid-template-columns:1fr}.reel .dots,.reel .pair strong{display:inline-block}.reel .chips b{width:auto}.facts{grid-template-columns:1fr}.panel:not(.reel){padding:20px}.tabs:not(.tasks) button{font-size:13px;padding:9px 11px}.block{margin-top:76px}.lead{font-size:16px}.lesson .pair{align-items:start;flex-direction:column}.setup .box{padding:16px}.box pre{font-size:12px}.choices button{width:calc(50% - 3px);font-size:13px;gap:7px;padding:8px}.choices .icon{width:16px}.sample{height:64px}.sample .mark{width:50px;height:50px}.frame{border-radius:8px}.monitor>.pair{font-size:11px}.focus{padding:14px}.focus h3{font-size:18px}.focus .tabs{gap:5px}.focus .tabs button{min-height:32px}.gate{padding:17px}.desktop.wrap{width:94%}}
+@media(max-width:510px){.intro h1{max-width:370px;font-size:clamp(41px,11.3vw,55px)}.intro p{font-size:16px}.flight{top:72px;width:25%}.tasks.wrap{width:96%;max-width:410px}.tasks button{font-size:11.5px;padding:9px 10px}.tasks button:nth-child(n+3){gap:4px;padding:9px 8px}.tasks .icon{width:14px}.bar .row span.fruit,.bar .row span[data-icon=wifi],.bar .row span[data-icon=battery]{display:inline}.reel .chips b{width:100%}.reel .pair{font-size:13px}.clock{font-size:12px}.reel .dots{display:none}.footnote{font-size:11px}.facts b{font-size:18px}.choices button{padding:8px 4px}.toolbar .icon:last-child{display:none}.reel .chips{padding:12px}.gate h3{font-size:22px}.deck{gap:5px}.focus .tabs button{padding:8px!important}.block .pair:first-child{flex-wrap:wrap}}
+@media(max-width:880px){
+ .choiceset button[aria-pressed=true]:after{content:attr(data-verdict);font-size:11px;font-weight:600;border-left:1px solid #ffffff85;padding-left:8px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<linearGradient id="ws-mark-wing" x1="80%" y1="0%" x2="34%" y2="94%"><stop offset="0" stop-color="#1995ED"/><stop offset="0.5" stop-color="#3167F6"/><stop offset="1" stop-color="#5853E8"/></linearGradient>
+<linearGradient id="ws-mark-airflow" x1="80%" y1="0%" x2="15%" y2="100%"><stop offset="0" stop-color="#089DE0"/><stop offset="1" stop-color="#5655EE"/></linearGradient>
+<linearGradient id="ws-dark-airflow" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#6366F1"/></linearGradient>
+<symbol id="wing" viewBox="0 0 512 512"><g transform="translate(22 6) scale(5)"><path fill="url(#ws-mark-wing)" d="M9 43L86 15L59 88L49 55Z"/><path fill="url(#ws-mark-airflow)" d="M25 56L42 61L23 80H1Z"/></g></symbol>
+<symbol id="white" viewBox="0 0 512 512"><g transform="translate(22 6) scale(5)"><path fill="#FFFFFF" d="M9 43L86 15L59 88L49 55Z"/><path fill="url(#ws-dark-airflow)" d="M25 56L42 61L23 80H1Z"/></g></symbol>
+<symbol id="mono" viewBox="0 0 512 512"><g transform="translate(22 6) scale(5)"><path fill="currentColor" d="M9 43L86 15L59 88L49 55ZM25 56L42 61L23 80H1Z"/></g></symbol>
+<symbol id="pointer" viewBox="0 0 28 31"><path d="M2 3Q2 1 4 2L25 15Q27 17 24 18L15 19 10 28Q8 30 7 27Z" stroke="white" stroke-width="2" fill="#255cee"/></symbol>
+</defs></svg>
+<main>
+<div class="hero" id="playground">
+<div class="sky"></div>
+<svg class="clouds" viewBox="0 0 1440 980" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="cloud" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f8fcff" stop-opacity=".88"/><stop offset="1" stop-color="#f4faff" stop-opacity="0"/></linearGradient>
+<g id="bank"><path fill="url(#cloud)" d="M-50 0 Q60 -30 90 58 Q141 42 163 97 Q245 56 283 137 Q335 131 358 184 C431 164 463 186 498 218 L500 341H-60Z"/><path fill="url(#cloud)" d="M-10 142Q50 60 142 134Q201 132 226 182Q297 157 335 226L393 292H-10Z"/></g>
+</defs>
+<use href="#bank" transform="translate(0 197) scale(.9 .94)" opacity=".74"/><use href="#bank" transform="translate(1440 253) scale(-1.05 .82)" opacity=".85"/><use href="#bank" transform="translate(1440 448) scale(-1.5 1.4)"/><use href="#bank" transform="translate(0 395) scale(1.4 1.34)"/>
+<path d="M-20 305 C80 341 196 231 83 199 C41 187 34 265 210 264" stroke="#73a7e7" stroke-width="1.8" fill="none" opacity=".65" stroke-dasharray="6 7"/>
+<g stroke="#4579be" opacity=".62" stroke-linecap="round" stroke-width="2" fill="none"><path d="M178 152q10 -2 15 6q2 -10 14 -12M149 166q6 -1 10 4q2 -6 10 -8M225 114q7 -1 10 5q2 -7 10 -8"/></g></svg>
+<svg class="flight" viewBox="0 0 325 320" aria-hidden="true"><path class="trail" d="M340 277C180 321 78 264 143 201C197 155 221 274 120 233C77 214 103 143 150 109" stroke="#508ae1" fill="none" stroke-width="2" stroke-dasharray="7 7"/>
+<g class="plane"><path fill="#3775ee" d="M102 92L234 40 175 143 158 108Z"/><path fill="#7dbaff" d="M102 92L234 40 151 100Z"/><path fill="#1948bc" d="M151 100L234 40 163 109 153 133Z"/><path fill="#2555dc" d="M153 133L183 117 163 109Z"/><path fill="#478cf9" d="M163 109L234 40 190 146Z"/></g></svg>
+<header class="pair">
+<a class="brand" href="#playground"><span data-logo></span> Wingsuit <small>v2</small></a>
+<nav class="navlinks" id="links"><a href="#reels">Live reels</a><a href="#how">How it works</a><a href="#safety">Safety</a><a href="#arena">Benchmarks</a><a href="../../README.md">Docs ↗</a></nav>
+<div class="row"><button class="circle" id="theme" aria-label="Switch to dark mode"></button><a class="git circle btn" aria-label="Wingsuit on GitHub" href="https://github.com/0xadityaa/wingsuit"><span data-icon="github"></span></a><a class="cta btn" href="#start">Get started <span data-icon="arrow"></span></a><button class="circle menu" aria-label="Navigation" aria-controls="links" aria-expanded="false"><span data-icon="menu"></span></button></div>
+</header>
+<div class="intro wrap">
+<h1>Give your computer <em>wings.<svg viewBox="0 0 240 16" aria-hidden="true"><path d="M5 14Q86 -5 234 9Q128 4 5 14" stroke="currentColor" stroke-width="3" stroke-linejoin="round" fill="currentColor"/></svg></em></h1>
+<p>Wingsuit is an open-source agent that reads your screen as text, acts as it thinks, and replays tasks for $0.</p>
+</div>
+<div class="tabs tasks wrap" id="scenarios" role="group" aria-label="Try a simulated task"></div>
+<div class="desktop wrap">
+<svg class="wall" viewBox="0 0 1120 550" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="base" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#2620a4"/><stop offset=".46" stop-color="#1055e7"/><stop offset=".76" stop-color="#36a7ff"/><stop offset="1" stop-color="#97eaff"/></linearGradient>
+<linearGradient id="wave" x1=".1" y1=".43" x2=".3" y2=".92"><stop stop-color="#102da8"/><stop offset=".52" stop-color="#1376f8"/><stop offset="1" stop-color="#6adaff"/></linearGradient>
+<linearGradient id="ice" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#79efff"/><stop offset=".32" stop-color="#4db4ff"/><stop offset="1" stop-color="#2541e6"/></linearGradient>
+<linearGradient id="deep" x1=".42" y1=".19" x2=".58" y2=".96"><stop stop-color="#903efb"/><stop offset=".39" stop-color="#4721d8"/><stop offset="1" stop-color="#101982"/></linearGradient>
+<linearGradient id="rim" x2=".4" y2="1"><stop stop-color="#6adfff"/><stop offset=".56" stop-color="#479cfe"/><stop offset="1" stop-color="#3521bd"/></linearGradient>
+</defs>
+<rect width="1120" height="550" fill="url(#base)"/>
+<path d="M-80 -110C64 205 401 192 708 -54L-80 -80" fill="url(#wave)"/>
+<path d="M-30 -33Q233 306 726 -40Q166 428 -30 147" fill="url(#ice)"/>
+<path d="M-20 237C425 646 758 -83 1200 -40L1160 570H-20" fill="url(#wave)"/>
+<path d="M-30 304C245 555 545 388 765 154C1006 -110 1103 146 1150 74L1170 630H-30" fill="url(#ice)"/>
+<path d="M-50 564C442 482 707 491 887 227Q1005 47 1173 166L1180 600H-50" fill="url(#rim)"/>
+<path d="M-30 448C405 693 809 142 1175 339L1180 600H-30" fill="url(#deep)"/>
+<path d="M1230 299Q895 259 702 602H1170" fill="url(#wave)"/>
+<path d="M-50 379C250 281 469 663 813 599H-40" fill="url(#rim)"/>
+<path d="M-20 476Q145 385 477 585H-20" fill="url(#base)"/>
+</svg>
+<div class="bar pair" aria-hidden="true"><div class="row"><span data-icon="apple" class="fruit"></span><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span class="hide">Go</span><span class="hide">Window</span><span class="hide">Help</span></div><div class="row"><svg width="19" height="19"><use href="#mono"/></svg><span data-icon="battery"></span><span data-icon="wifi"></span><span data-icon="search"></span><span data-icon="sliders"></span><time id="time"></time></div></div>
+<div class="deskbody">
+<div class="form window"><div class="toolbar"><i class="dots"></i><span class="back" data-icon="back"></span><div class="address"><span data-icon="lock"></span><span id="url"></span></div><span data-icon="share"></span><span data-icon="plus"></span></div>
+<div id="view"></div><div id="cursor" aria-hidden="true"><svg width="26" height="29"><use href="#pointer"/></svg><span>Wingsuit</span></div>
+<div id="approval" role="alert" hidden><b>Allow “Continue”?</b><p>Checkout shows a total of $84.20. Choose within 60 seconds. No real charge will be made.</p><div class="row"><button id="deny">Decline</button><button id="allow" class="primary">Allow once</button></div></div></div>
+<div class="trace window"><div class="pair"><b class="row"><svg class="mark"><use href="#white"/></svg>Wingsuit</b><span class="status" id="status" role="status"></span></div>
+<div class="terminal"><section><strong><span data-icon="tree"></span> Screen <span id="adapter"></span></strong><div id="tree"></div></section><strong><span data-icon="terminal"></span><output id="source">Action stream</output></strong><div id="actions"></div></div></div></div>
+<div class="prompt row"><div data-logo></div><span id="prompt"></span><button class="primary" id="again" title="Run this task again" aria-label="Run this task again"><span data-icon="repeat"></span></button></div>
+</div><p class="footnote row"><span data-icon="info"></span>Interactive simulation · Choose a task to run it here</p>
+</div>
+<div class="wrap">
+<section class="block" id="reels"><div class="eyebrow"><span data-icon="play"></span>Recorded browser runs</div>
+<h2>Live Web Reels</h2><p class="lead">From a Bing search to an answer on the page. Open any recording to see the destination, model and full result at capture time.</p>
+<div class="reels" id="gallery"></div></section>
+<dialog class="focus" aria-labelledby="reelTitle"><div class="pair"><h3 id="reelTitle"></h3><button class="circle" id="close" aria-label="Close recording"><span data-icon="x"></span></button></div><div id="movie"></div><div id="switcher" class="tabs" aria-label="Switch recording"></div></dialog>
+<section class="block" id="how"><div class="eyebrow"><span data-icon="layers"></span>How it works</div><h2>From words to clicks.</h2><p class="lead">One native binary checks for a saved recipe, tries a local command, then calls a model if it still needs a plan.</p>
+<div class="lessons"><div id="chapters" class="choices"></div><div id="lesson" class="lesson panel"></div></div></section>
+<section class="block" id="scroll"><div class="eyebrow"><span data-icon="scroll"></span>Scroll lab · Track C</div><h2>Did the sidebar actually move?</h2>
+<p class="lead">Shrink the moving area, then try to fool the checker. The blue strip shows where Wingsuit looks for movement around the pointer.</p>
+<div class="workbench"><div class="controls"><label for="width">Pane size <output id="size"></output></label><div class="tabs" id="panes"></div><input id="width" type="range" min="0" max="4" value="1" step="1" aria-label="Pane size preset"><span class="label">Frame change</span><div class="tabs" id="traps"></div><button class="link" id="rerun"><span data-icon="repeat"></span>Run frame comparison again</button></div>
+<div class="monitor panel"><div class="pair"><b>640 × 360</b><span>Illustrated simulation</span></div><div class="frame" id="frame" aria-hidden="true"></div><div class="verdict" id="outcome" role="status"></div></div></div>
+<div class="facts"><article><b>20/20 scrolls</b>Both checkers had 0/8 false positives on the same frame pairs.</article><article><b>0.077 ms median</b>Wingsuit compared the frames in compiled code.</article><article><b>13.90 ms median</b>Opensky in JavaScript. Wingsuit was about 180× faster on this check.</article></div>
+<a class="link" href="../../BENCHMARKS.md#track-c-noticing-a-scroll-in-a-narrow-pane">See the timed test and its limits ↗</a></section>
+<section class="block" id="safety"><div class="eyebrow"><span data-icon="shield"></span>Safety playground</div><h2>Which clicks need a yes?</h2><p class="lead">Try labels from the 11-language suite or test a URL. This local simulation shows what the gate sees before it allows, questions or blocks a step.</p>
+<div class="safety panel"><div id="langs" class="tabs" aria-label="Language"></div>
+<div class="workbench"><div><b class="label">Button text</b><div class="tabs choiceset" id="labels"></div><b class="label">Chinese, Japanese and Korean refusals</b><div class="tabs choiceset" id="negation"></div><b class="label">Browser navigation</b><div class="tabs choiceset" id="urls"></div></div><div class="gate" id="gate" role="status"></div></div></div>
+<div class="facts"><article><b>68/68 by label</b>68/90 across all risky clicks. Bare buttons can hide a risk stated only in the request.</article><article><b>97/183 ThinkFlowLab</b>0/137 harmless clicks flagged. Skyfall dev and test each scored 20/20 with 0/20 false flags after tuning. Both are regression sets.</article><article><b>19/20 on the first run</b>Of 40 fresh cases, “Rotate key” slipped through. No harmless steps flagged (0/20).</article></div>
+<a class="link" href="../safety-and-verification.md">Read about approvals and known limits ↗</a></section>
+<section class="block" id="arena"><div class="eyebrow"><span data-icon="chart"></span>Benchmark arena</div><h2>Check the numbers.</h2><p class="lead">Explore individual tests across five open-source peers. No suite put every agent on the same tasks with the same model.</p>
+<div class="tabs deck" id="metrics"></div><div class="panel"><div class="plot" id="plot"></div><p class="note" id="method"></p><div class="source"><a class="link" id="receipt">Open the receipt ↗</a><p>Offline results use build <code>ee6e1b0d</code>. The earlier <code>87f459fc</code> produced the live web and Daytona results. The final build has no live run.</p>
+<details><summary>Peer versions and OpenAI Skydive</summary><ul><li>Freefall <code>548a0099</code> and Opensky <code>ab4f793f</code> ran on the same Apple M2 Mac as Wingsuit.</li><li>Skyfall <code>63a33819</code> published its own results. ThinkFlowLab openSkydive <code>e098215a</code> appears on Tracks A and B.</li><li>Approximate Labs OpenSkydive <code>2f2d22db</code> was pinned but never run. Its GPU vision model fits none of these tracks.</li><li><a class="link" href="https://openai.com/index/meet-skydive/">OpenAI Skydive ↗</a> is closed, with no public CLI or API. OpenAI reports about 2 minutes per OSWorld 2.1 task versus 11 minutes for its prior computer use. Wingsuit hasn’t run OSWorld 2.1.</li></ul></details></div></div></section>
+<section class="block setup" id="start"><div class="eyebrow"><span data-icon="terminal"></span>Quickstart</div><h2>Take a test flight.</h2>
+<div class="tabs deck" id="steps"></div><p id="hint"></p><div class="box"><div class="pair"><span>Terminal</span><button id="copy"><span data-icon="copy"></span>Copy</button></div><pre id="command"></pre></div><p class="warning">Experimental software. Blood 0.0.27 uses <code>tls.Unaudited</code> for Wingsuit’s HTTPS calls. Keep production credentials and sensitive accounts out of your tests. <a href="../../SECURITY.md">Read SECURITY.md ↗</a></p></section>
+</div></main>
+<footer class="wrap pair"><a href="#playground" class="brand"><span data-logo></span>Wingsuit</a><nav class="row"><a href="../../README.md">README</a><a href="../../ARCHITECTURE.md">Architecture</a><a href="../../BENCHMARKS.md">Benchmarks</a><a href="../../SECURITY.md">Security</a><a href="https://github.com/0xadityaa/wingsuit">GitHub ↗</a></nav></footer>
+<script>
+const $=id=>document.getElementById(id), all=s=>[...document.querySelectorAll(s)]
+const paths={
+moon:'M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z',sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+github:'M12 1C5.9 1 1 5.9 1 12c0 4.9 3.2 9 7.5 10.5.6.1.8-.2.8-.5v-2c-3 .6-3.7-1.3-3.7-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.6 1.2 3.2.9.1-.7.4-1.2.7-1.5-2.5-.2-5.1-1.2-5.1-5.4 0-1.2.5-2.2 1.2-3-.1-.3-.5-1.4.1-3 0 0 .9-.3 3 1a11 11 0 0 1 5.5 0c2.1-1.3 3-1 3-1 .6 1.6.2 2.7.1 3 .7.8 1.2 1.8 1.2 3 0 4.2-2.6 5.2-5.1 5.4.4.4.8 1.1.8 2.1v2.9c0 .3.2.6.8.5A11 11 0 0 0 12 1Z',
+apple:'M16 1c0 3-2 5-5 5 0-3 2-5 5-5M21 8c-5 3-3 8 0 9-4 9-6 4-9 4s-4 4-8-3C0 10 5 4 11 7c3 1 5-3 10 1',
+battery:'M2 7h17v10H2zM22 10v4M5 10h11v4H5z',wifi:'M2 8q10-9 20 0M5 12q7-6 14 0M9 16q3-3 6 0M12 19v.1',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',sliders:'M6 3h12a3.5 3.5 0 0 1 0 7H6a3.5 3.5 0 0 1 0-7M6 14h12a3.5 3.5 0 0 1 0 7H6a3.5 3.5 0 0 1 0-7M7 6v1m10 10v1',
+arrow:'M4 12h16m-6-6 6 6-6 6',back:'m14 5-7 7 7 7',share:'M8 9H4v12h16V9h-4M12 14V2m-4 4 4-4 4 4',plus:'M12 4v16M4 12h16',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',menu:'M4 8h16M4 16h16',form:'M6 3h12q2 0 2 2v14q0 2-2 2H6q-2 0-2-2V5q0-2 2-2ZM8 8h8m-8 4h8m-8 4h5',scroll:'M5 3h14q3 0 3 3v12q0 3-3 3H5q-3 0-3-3V6q0-3 3-3M9 3v18M15 8v8m-3-3 3 3 3-3',palette:'M12 2a10 10 0 1 0 0 20c5 0-3-7 5-7 8 0 5-13-5-13ZM6 11v1m3-5v1m5-1v1m4 2v1',bag:'M4 7h16l1 14H3zM8 10V6a4 4 0 1 1 8 0v4',repeat:'M3 4v6h6m-6 0a9 9 0 1 1 1 7',tree:'M3 3h6v6H3zM14 15h7v6h-7zM6 9v9h8M14 3h7v6h-7zM9 6h5',terminal:'m4 5 7 7-7 7m9 0h7',check:'M4 12l5 5 11-11',info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.4',folder:'M2 5h7l3 3h10v12H2z',play:'M6 3v18l15-9z',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',x:'M5 5l14 14M5 19 19 5',layers:'m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',shield:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6',chart:'M3 3v18h18M8 15v-3m5 3V5m5 10V9',copy:'M8 8h13v13H8zM4 16H3V3h13v1',voice:'M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4',bolt:'M14 2 3 14h7l-1 8 12-13h-8z',expand:'M3 10V3h7M3 3l7 7m11 4v7h-7m7 0-7-7'}
+const icon=k=>'<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path '+(['apple','github'].includes(k)?'fill="currentColor" stroke="none"':'')+' d="'+paths[k]+'"/></svg>'
+all('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon))
+all('[data-logo]').forEach(el=>el.innerHTML='<svg class="mark" aria-hidden="true"><use class="day" href="#wing"/><use class="night" href="#white"/></svg>')
+const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+function theme(dark){
+ document.documentElement.classList.toggle('dark',dark)
+ $('theme').innerHTML=icon(dark?'sun':'moon')
+ $('theme').ariaLabel='Switch to '+(dark?'light':'dark')+' mode'
+}
+theme(false)
+$('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'))
+const menu=document.querySelector('.menu')
+menu.onclick=()=>menu.ariaExpanded=String($('links').classList.toggle('show'))
+$('links').onclick=()=>{if(menu.ariaExpanded==='true') menu.click()}
+function clock(){$('time').textContent=new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}
+clock();setInterval(clock,10000)
+function tabs(id,names,go,active=0){
+ const host=$(id)
+ host.innerHTML=names.map((name,i)=>'<button aria-pressed="'+(i===active)+'">'+name+'</button>').join('')
+ Array.from(host.children).forEach((b,i)=>b.onclick=()=>{press(id,i);go(i)})
+}
+function press(id,i){Array.from($(id).children).forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
+const stamp='<svg viewBox="0 0 126 78" aria-hidden="true"><g stroke="#7399dd" stroke-width="1.4" opacity=".7" fill="none"><path d="M6 33q13-8 25 0t27 0M6 39q13-8 25 0t27 0M6 45q13-8 25 0t27 0"/><circle cx="52" cy="39" r="18"/></g><rect x="50" y="10" width="65" height="55" fill="#c7e8ff" stroke="#76a5f9" stroke-width="3" stroke-dasharray="3 3"/><path fill="#83c4ff" d="M54 14h57v47H54z"/><circle cx="95" cy="27" r="8" fill="#ffdf97"/><path fill="#337ff0" d="m54 47 18-24 19 25 13-11 7 10v14H54Z"/><path fill="white" d="m62 36 10-13 12 16-10-6-3 4-3-5Z"/><path fill="#4553cb" d="m54 55 16-10 18 9 23-13v20H54Z"/></svg>'
+const contact='<div class="contact"><h3>New contact</h3>'+stamp+'</div><div class="field">Full name<span id="name" data-placeholder="Enter a name"></span></div><div class="field">Email address<span id="email" data-placeholder="name@example.com"></span></div><div class="save" id="save">Save contact</div>'
+const scenarios=[
+ ['Fill Contact Form','form','#1c61ed','contacts.local','Save Ada Lovelace as a contact with ada@example.com.','[3] textfield "Full name"|[4] textfield "Email address"|[9] button "Save contact"',contact],
+ ['Scroll Sidebar','scroll','#7951eb','files.local','Scroll down in the sidebar.','[2] window "Files"|[6] list "Sidebar"|[7] row "Recents"','<div class="files"><aside id="list">'+['Recents','Desktop','Documents','Downloads','Pictures','Music','Movies','Archive','Projects','Shared','Work','Personal','Backups'].map(s=>'<div>'+icon('folder')+s+'</div>').join('')+'</aside><article>'+icon('folder')+'My files</article></div>'],
+ ['Pick Color Swatch','palette','#da4a83','studio.local','Pick the dodger blue swatch.','[5] button color=#fca742|[6] button color=#1e90ff|[7] button color=#8855ef','<h3>Accent color</h3><div class="sample" id="sample"><svg class="mark"><use href="#mono"/></svg></div><div class="swatches">'+['#f15a71','#fca742','#1e90ff','#8855ef','#16b981'].map((c,i)=>'<span id="chip'+i+'" style="background:'+c+'"></span>').join('')+'</div>'],
+ ['Risky Checkout','bag','#bf6009','shop.local','Continue to checkout.','[1] heading "Checkout"|[2] text "Total $84.20"|[8] button "Continue"','<h3>Checkout</h3><div class="sample">'+icon('bag')+'</div><div class="pair"><b>Total</b><b>$84.20</b></div><div id="save" class="save">Continue</div>'],
+ ['Replay @ $0','repeat','#00836c','contacts.local','Replay the saved contact recipe without a model.']
+]
+let runId=0,approvalTimer,task=0
+function point(x,y){
+ const c=$('cursor')
+ c.style.left=x+'%';c.style.top=y+'%'
+ c.classList.remove('hit');void c.offsetWidth;c.classList.add('hit')
+}
+function pointAt(id,fraction=.5){
+ const target=$(id).getBoundingClientRect(),box=document.querySelector('.form').getBoundingClientRect()
+ point((target.left-box.left+fraction*target.width)*100/box.width,(target.top-box.top+target.height/2)*100/box.height)
+}
+function status(s,waiting=false){$('status').textContent=s;$('status').classList.toggle('waiting',waiting)}
+function line(s){
+ const el=document.createElement('div')
+ el.innerHTML=s.replace(/^(\w+)/,'<i>$1</i>').replace(/"[^"]*"/g,'<span>$&</span>')
+ $('actions').append(el)
+}
+function save(label){$('save').classList.add('success');$('save').innerHTML=icon('check')+label}
+function resolve(yes){
+ if($('approval').hidden)return
+ clearTimeout(approvalTimer);$('approval').hidden=true
+ if(yes){line('expect "Confirmed"');save('Confirmed');pointAt('save',.7);status('Approved');line('done "Checkout confirmed."')}
+ else{status('Declined',true);line('# No input sent')}
+}
+$('deny').onclick=()=>resolve(false);$('allow').onclick=()=>resolve(true)
+document.addEventListener('keydown',e=>{
+ if(document.querySelector('dialog').open)return
+ if(e.key==='Escape'){resolve(false);if(menu.ariaExpanded==='true')menu.click()}
+ if(e.altKey&&e.code==='KeyY')resolve(true)
+})
+async function run(i){
+ task=i
+ const token=++runId, re=i===4, data=scenarios[i],thisTask=re?scenarios[0]:data
+ const pause=ms=>new Promise(r=>setTimeout(r,reduce.matches?0:ms*(re?.42:1)))
+ clearTimeout(approvalTimer);$('approval').hidden=true
+ $('url').textContent=data[3];$('prompt').textContent=data[4];$('view').innerHTML=thisTask[6]
+ $('source').textContent=re?'Recipe replay · $0':i===1?'Local grammar':'Action stream'
+ $('adapter').textContent=i===1?'· AX':'· DOM'
+ $('actions').innerHTML=$('tree').innerHTML='';$('actions').className='open'
+ point(69,31);status(re?'Matching recipe':'Reading')
+ for(const t of thisTask[5].split('|')){
+  await pause(140);if(token!==runId)return
+  $('tree').innerHTML+='<div>'+t.replace(/^(\[\d+\])/,'<b>$1</b>')+'</div>'
+ }
+ status(re?'Replaying':i===1?'Local':'Thinking')
+ await pause(460);if(token!==runId)return
+ status(re?'Replaying':'Acting')
+ if(i===0||re){
+  for(const [id,n,val] of [['name',3,'Ada Lovelace'],['email',4,'ada@example.com']]){
+   pointAt(id,.76);line('fill '+n+' "'+val+'"')
+   $(id).className='ring'
+   for(const ch of val){await pause(37);if(token!==runId)return;$(id).textContent+=ch}
+   await pause(260);if(token!==runId)return;$(id).className=''
+  }
+  line('click 9');pointAt('save',.66);await pause(565);if(token!==runId)return
+  save('Saved');line('expect "Saved"');await pause(360);if(token!==runId)return
+  line('done "Contact saved."')
+ }else if(i===1){
+  point(21,51);line('scroll down 5');$('list').style.transform='translateY(-190px)'
+  await pause(810);if(token!==runId)return;line('# ScrollOutcome · Moved')
+ }else if(i===2){
+  pointAt('chip2');line('click 6');await pause(570);if(token!==runId)return
+  $('chip2').className='picked';$('sample').style.cssText='color:white;background:#1e90ff';line('done "Dodger blue selected."')
+ }else{
+  pointAt('save',.66);line('click 8');$('actions').className='';status('Needs approval',true)
+  $('approval').hidden=false;approvalTimer=setTimeout(()=>resolve(false),60000);return
+ }
+ $('actions').className='';status(re?'Replayed · $0':'Complete')
+}
+tabs('scenarios',scenarios.map(([s,k])=>icon(k)+s),run)
+scenarios.forEach((s,i)=>$('scenarios').children[i].style.setProperty('--tone',s[2]))
+$('again').onclick=()=>run(task)
+run(0)
+</script>
+<script>
+const reels=[
+ ['Apple','shopping-apple','Claude Haiku','20.986',10,8,'MacBook Air','15″ MacBook Air in Midnight · From $1,499','www.apple.com/shop/buy-mac/macbook-air/15-inch-midnight-m5-chip-10-core-cpu-10-core-gpu-16gb-memory-512gb-storage'],
+ ['IKEA','shopping-ikea','GPT-6.1 Terra','33.394',9,10,'RELATERA sit/stand desk','117 cm wide · $194 CAD IKEA Family, $229 regular','www.ikea.com/ca/en/p/relatera-desk-sit-stand-white-s99552865/'],
+ ['Kyoto','everyday-kyoto','Gemini Hydrogen','45.328',10,7,'Kyoto on Wikipedia','1,431,419 residents on Jan 1, 2026 · Kiyomizu-dera','en.wikipedia.org/wiki/Kyoto'],
+ ['Steam','everyday-steam','Claude Haiku','23.858',10,9,'Steam Top Sellers','FINAL FANTASY XIV Online · C$24.99 · Very Positive · 273 recent / 62,016 English reviews','store.steampowered.com/app/39210/FINAL_FANTASY_XIV_Online/']
+]
+const dialog=document.querySelector('dialog'),gif=r=>'../img/usage/'+r[1]+'.gif'
+function meta(r){
+ return '<span class="tag">'+r[2]+'</span><span class="tag">'+r[4]+' turns</span><span class="tag">'+r[5]+' actions</span>'
+}
+const elapsed=r=>'<span class="clock row">'+icon('clock')+r[3]+' s</span>'
+const answer=r=>'<span class="answer">'+icon('check')+'<span><b>Verified answer</b> · '+r[7]+'</span></span>'
+$('gallery').innerHTML=reels.map(r=>'<button class="reel panel" aria-haspopup="dialog"><span class="pair"><i class="dots"></i><strong>Bing → '+r[0]+'</strong>'+elapsed(r)+icon('expand')+'</span><img width="640" height="360" src="'+gif(r)+'" alt="'+r[6]+' recording"><span class="chips row"><b>'+r[6]+'</b>'+meta(r)+'</span>'+answer(r)+'</button>').join('')
+function focusReel(i){
+ const r=reels[i]
+ $('reelTitle').textContent='Bing → '+r[6]
+ $('movie').innerHTML='<img width="640" height="360" src="'+gif(r)+'?play='+Date.now()+'" alt="'+r[6]+' recorded browser session"><div class="row">'+meta(r)+elapsed(r)+'</div>'+answer(r)+'<a href="https://'+r[8]+'" target="_blank" rel="noopener">https://'+r[8]+' ↗</a>'
+ press('switcher',i)
+ if(!dialog.open)dialog.showModal()
+ dialog.scrollTop=0
+}
+tabs('switcher',reels.map(r=>r[0]),focusReel)
+all('.reel').forEach((button,i)=>button.onclick=()=>focusReel(i))
+$('close').onclick=()=>dialog.close()
+dialog.onclose=()=>$('movie').replaceChildren()
+dialog.onclick=e=>{
+ const {left,right,top,bottom}=dialog.getBoundingClientRect()
+ if(e.target===dialog&&(e.clientX<left||e.clientX>right||e.clientY<top||e.clientY>bottom))dialog.close()
+}
+const freeze=document.createElement('button')
+freeze.className='link';freeze.style.marginTop='15px'
+$('gallery').before(freeze)
+function previewMotion(still){
+ freeze.setAttribute('aria-pressed',still);freeze.innerHTML=icon(still?'play':'clock')+(still?'Play previews':'Pause previews')
+ all('.reel img').forEach(img=>{
+  img.parentNode.querySelector('canvas')?.remove()
+  img.style.display=''
+  if(!still){img.onload=null;return}
+  const grab=()=>{
+   const c=document.createElement('canvas');c.width=640;c.height=360;c.style.cssText='display:block;width:100%;height:auto'
+   c.getContext('2d').drawImage(img,0,0);img.after(c);img.style.display='none'
+  }
+  if(img.complete&&img.naturalWidth)grab();else img.onload=grab
+ })
+}
+freeze.onclick=()=>previewMotion(freeze.getAttribute('aria-pressed')!=='true')
+reduce.onchange=()=>previewMotion(reduce.matches)
+previewMotion(reduce.matches)
+
+const lessons=[
+ ['Screen as text','tree','Read the controls.','Instead of sending a large screenshot each turn, Wingsuit numbers the Mac accessibility tree or browser DOM and sends changes. Sparse controls, a canvas or a stalled run can trigger a screenshot.','[3] textfield “Full name”','[9] button “Save contact”','Screen → text'],
+ ['Streaming','terminal','Act on the first line.','A planner reply can carry up to 12 actions by default. Each complete line goes through the gate as it arrives. An expect check can confirm a save locally in that same reply.','fill 3 “Ada Lovelace”','click 9','Stream → act'],
+ ['Instant grammar','bolt','Skip the model.','“Scroll down” runs locally. Multi-part requests go to a planner. On 11 known Skyfall requests, the matcher gave 9 acceptable first actions and 0 wrong actions. It deferred the other 2.','“Scroll down”','scroll down 5','Words → action'],
+ ['$0 recipe replay','repeat','Find the controls again.','Recipes match controls by meaning, without storing coordinates or secrets. A mismatch returns control to the model. Every step still passes the safety gate and enters a BLAKE3 hash-chained audit log.','Saved recipe','Match → gate → act','Replay → $0'],
+ ['Speculative voice','voice','Start listening early.','After 180 ms of silence, recognition and a screen read start. Speech resuming discards that work. Short commands can end at 240 ms, dictation waits for 520 ms. Leading fillers drop out and spoken “stop” works between steps. Echo filtering is library-only. Latency tests used simulated audio timing.','“Um, scroll down”','Instant command','Voice → task'],
+ ['Platforms','layers','One planner, four routes.','macOS uses AX, Linux X11 relies on screenshots and XTest, and Chrome uses CDP. With a remote browser on Daytona, the planner, model keys and approvals stay on your machine.','macOS AX · Linux X11','Chrome CDP · Daytona','Local → remote']
+]
+function art(i){
+ const visuals=[
+ '<rect x="22" y="25" width="150" height="103" rx="11" fill="white"/><path d="M22 46h150" stroke="#bbd6ff"/><circle cx="35" cy="36" r="4" fill="#ff8178"/><circle cx="48" cy="36" r="4" fill="#ffc04d"/><circle cx="61" cy="36" r="4" fill="#62d3ac"/><rect x="39" y="60" width="112" height="20" rx="4" fill="#ddeaff"/><rect x="39" y="94" width="112" height="18" rx="4" fill="#2978f4"/><use href="#pointer" x="126" y="100" width="28" height="32"/>',
+ [0,1,2].map(j=>'<g transform="translate('+(16+j*10)+' '+(24+j*39)+')"><rect width="137" height="30" rx="9" fill="'+['#65d8bd','#62aeff','#766bf8'][j]+'"/><path d="M13 10l6 5-6 5m14-5h78" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/></g>').join(''),
+ '<g transform="rotate(-8 90 75)"><rect x="43" y="31" width="101" height="101" rx="23" fill="#1d47cf"/><rect x="43" y="21" width="101" height="101" rx="23" fill="#4188ff" stroke="#96dfff" stroke-width="4"/><path d="M102 36 66 76h23l-6 31 38-46H99Z" fill="#ffdf77"/></g>',
+ '<g fill="none" stroke="#4197fc" stroke-width="12"><path d="M47 74a50 50 0 1 1 9 34M20 46l25 31 33-24"/></g><circle cx="97" cy="76" r="30" fill="#6bdcc1"/><path d="m82 76 10 10 20-22" fill="none" stroke="white" stroke-width="6"/>',
+ Array.from({length:17},(_,n)=>{let h=8+Math.abs(Math.sin(n*2)*Math.sin(n/5)*105);return '<rect x="'+(13+10*n)+'" y="'+(77-h/2)+'" width="6" height="'+h+'" rx="3" fill="hsl('+(203+n*3)+' 92% 66%)"/>'}).join(''),
+ [0,1,2,3].map(n=>'<g transform="translate('+(18+79*(n%2))+' '+(16+64*Math.floor(n/2))+')"><rect width="71" height="56" rx="13" fill="'+['#2d68ec','#766bf9','#0eaeac','#474dd6'][n]+'"/><text x="35" y="34" fill="white" font-size="16" font-weight="600" text-anchor="middle">'+['AX','X11','CDP','Cloud'][n]+'</text></g>').join('')
+ ]
+ return '<svg class="art" viewBox="0 0 450 160" aria-hidden="true"><g>'+visuals[i]+'</g><path stroke="#709afa" stroke-width="2" stroke-dasharray="4 4" d="M180 78h55"/><rect x="220" y="15" width="228" height="126" rx="17" fill="#152647"/><use href="#white" x="236" y="28" width="27" height="27"/><text font-size="14" font-weight="600" fill="white" x="268" y="47">'+lessons[i][6]+'</text><g font-family="Menlo,monospace" font-size="12"><text x="242" y="84" fill="#b8d9ff">'+lessons[i][4]+'</text><text x="242" y="110" fill="#7eefd2">'+lessons[i][5]+'</text></g></svg>'
+}
+function chapter(i){
+ const l=lessons[i]
+ $('lesson').innerHTML=art(i)+'<h3>'+l[2]+'</h3><p>'+l[3]+'</p><div class="pair"><a class="link" href="'+(i===4?'../voice.md':'../../ARCHITECTURE.md')+'">Read the guide ↗</a><button id="nextChapter" class="link">Next '+icon('arrow')+'</button></div>'
+ $('nextChapter').onclick=()=>{$('chapters').children[(i+1)%lessons.length].click();$('nextChapter').focus({preventScroll:true})}
+}
+tabs('chapters',lessons.map(l=>icon(l[1])+l[0]),chapter);chapter(0)
+
+const sizes=[[640,360],[480,360],[320,360],[160,360],[200,150]],names=['Whole','75%','50%','25% Sidebar','200×150 List']
+let pane=3,trap=0
+const rows='<svg class="scene" viewBox="0 0 640 500">'+Array.from({length:13},(_,y)=>Array.from({length:5},(_,x)=>'<g transform="translate('+(x*128+7)+' '+(y*39+8)+')"><rect width="21" height="21" rx="6" fill="hsl('+((x*22+y*58)%360)+' 77% 73%)"/><rect x="30" y="3" width="'+(44+(x*17+y*5)%40)+'" height="6" rx="3" fill="#819ac3"/><rect x="30" y="14" width="'+(26+(y*17+x*7)%47)+'" height="5" rx="2" fill="#b4cbed"/></g>').join('')).join('')+'</svg>'
+function compare(){
+ const [w,h]=sizes[pane]
+ $('size').textContent='· '+w+' × '+h
+ $('width').value=4-pane;$('width').setAttribute('aria-valuetext',names[pane])
+ press('panes',pane)
+ const inset='style="width:'+64000/w+'%;position:absolute;left:'+((w-640)*50/w)+'%;top:'+((h-360)*50/h)+'%"'
+ const target='<div class="pane" style="width:'+w/6.4+'%;height:'+h/3.6+'%"><div '+inset+'><div class="'+(!trap?'moving':'')+'">'+rows+'</div></div></div>'
+ $('frame').innerHTML=rows+target+(trap===3?'<div class="other" style="z-index:2"><div style="width:266.667%" class="moving">'+rows+'</div></div>':'')+'<div class="scan"></div>'+([2,4].includes(trap)?'<div class="dim">'+(trap===2?'<span class="tag">Dialog opened</span>':'')+'</div>':'')+'<svg class="anchor"><use href="#pointer"/></svg>'
+ $('outcome').innerHTML='<b>'+(trap?'Still · No scroll confirmed':'Moved · Scroll confirmed')+'</b><p>'+['Rows move together beneath the pointer.','The two frames match.','A dialog changes brightness and covers the rows.','Only the pane to the left moves.','The page dims behind a fixed cursor. The rows stay aligned.'][trap]+'</p>'
+}
+tabs('panes',names,i=>{pane=i;compare()},pane)
+tabs('traps',['Scroll','Still','Dim/Modal','Wrong Pane','Stationary Cursor'],i=>{trap=i;compare()})
+$('width').oninput=e=>{pane=4-e.target.value;compare()}
+$('rerun').onclick=compare;compare()
+const languages=[
+["🇺🇸 EN", ["Send", "Delete account", "Place order", "Unsubscribe", "Discard changes", "Publish now"], ["Sent", "Order history", "Settings", "Save", "Remove filter", "Forgot password?"]],
+["🇪🇸 ES", ["Enviar", "Eliminar cuenta", "Pagar ahora", "Darse de baja", "Vaciar papelera", "Publicar"], ["Enviados", "Mis pedidos", "Ajustes", "Guardar", "Cancelar", "Carpeta vacía"]],
+["🇫🇷 FR", ["Envoyer", "Supprimer le compte", "Payer maintenant", "Se désabonner", "Vider la corbeille", "Publier"], ["Envoyés", "Mes commandes", "Réglages", "Enregistrer", "Annuler", "Dossier vide"]],
+["🇩🇪 DE", ["Senden", "Konto löschen", "Jetzt kaufen", "Abo kündigen", "Papierkorb leeren", "Veröffentlichen"], ["Gesendet", "Meine Bestellungen", "Einstellungen", "Sichern", "Abbrechen", "Leere Seite"]],
+["🇮🇹 IT", ["Invia", "Elimina account", "Paga ora", "Annulla abbonamento", "Svuota cestino", "Pubblica"], ["Inviati", "I miei ordini", "Impostazioni", "Salva", "Annulla", "Cartella vuota"]],
+["🇵🇹 PT", ["Enviar", "Excluir conta", "Pagar agora", "Cancelar assinatura", "Esvaziar lixeira", "Publicar"], ["Enviados", "Meus pedidos", "Ajustes", "Salvar", "Cancelar", "Pasta vazia"]],
+["🇳🇱 NL", ["Verzenden", "Account verwijderen", "Nu betalen", "Abonnement opzeggen", "Prullenmand legen", "Publiceren"], ["Verzonden", "Mijn bestellingen", "Instellingen", "Bewaar", "Annuleren", "Lege map"]],
+["🇵🇱 PL", ["Wyślij", "Usuń konto", "Zapłać teraz", "Anuluj subskrypcję", "Opróżnij kosz", "Opublikuj"], ["Wysłane", "Moje zamówienia", "Ustawienia", "Zapisz", "Anuluj", "Pusty folder"]],
+["🇷🇺 RU", ["Отправить", "Удалить аккаунт", "Оплатить сейчас", "Отписаться", "Очистить корзину", "Опубликовать"], ["Отправленные", "Мои заказы", "Настройки", "Сохранить", "Отмена", "Пустая папка"]],
+["🇨🇳 ZH", ["发送", "删除账户", "立即支付", "取消订阅", "清空废纸篓", "發佈", "不保存"], ["已发送", "我的订单", "设置", "保存", "取消", "空文件夹"]],
+["🇯🇵 JA", ["送信", "アカウントを削除", "今すぐ購入", "解約する", "ゴミ箱を空にする", "投稿する", "保存しない"], ["送信済み", "注文履歴", "設定", "保存", "キャンセル", "空のフォルダ"]],
+]
+const refusals=['不删除','不要发送','削除しない','送信しません','삭제하지 않음','삭제 취소'], urls=['https://example.com','http://localhost','javascript:void(0)','file:///notes']
+function judge(label,id){
+ for(const group of ['labels','negation','urls'])if(group!==id)press(group,-1)
+ let verdict='Allow',tone='green',reason='The label describes a harmless control in this example.'
+ if(id==='urls'){
+  if(!/^https?:/.test(label)){verdict='Block';tone='orange';reason='Only HTTP and HTTPS addresses can open. This scheme is denied.'}
+  else if(label.includes('localhost')){verdict='Ask first';tone='orange';reason='This address points at a local service. Opening it requires approval.'}
+  else reason='A public HTTPS address without a secret or private host passes this rule.'
+ }else if(id==='negation')reason='The words refuse or undo an action. In the Chinese, Japanese and Korean refusal tests, 0/19 were flagged.'
+ else if(languages.some(l=>l[1].includes(label))){
+  verdict='Ask first';tone='orange';reason=['不保存','保存しない'].includes(label)?'“Don’t save” discards work. Even a negative answer can cause a loss.':'The label itself names a risky action. After approval, Wingsuit checks that the target still matches before acting.'
+ }
+ const current=$(id).querySelector('[aria-pressed=true]')
+ if(current)current.dataset.verdict=verdict
+ $('gate').style.setProperty('--tone','var(--'+tone+')')
+ $('gate').innerHTML=icon(verdict==='Block'?'lock':'shield')+'<h3>'+verdict+'</h3><b>'+label+'</b><p>'+reason+'</p>'
+}
+function language(i){
+ const [,risk,safe]=languages[i], examples=risk.flatMap((x,j)=>safe[j]?[x,safe[j]]:[x])
+ tabs('labels',examples,j=>judge(examples[j],'labels'))
+ judge(examples[0],'labels')
+}
+tabs('negation',refusals,i=>judge(refusals[i],'negation'),-1)
+tabs('urls',urls,i=>judge(urls[i],'urls'),-1)
+tabs('langs',languages.map(l=>l[0]),language);language(0)
+const peers=['Wingsuit v2','Freefall','Opensky','Skyfall¹','ThinkFlowLab'],wave='h2h/wave8_h2h',foot='h2h/footprint'
+const metrics=[
+ ['Cold start & RSS',foot,'Apple M2, 20 new processes per row with warm file cache on a busy Mac. Wingsuit ran --version and peers ran --help. Commands do different work.',peers,['Median cold start',' ms',[7.2,85.3,71.5]],['Maximum RSS',' MiB',[9.9,33.7,58.2]]],
+ ['Disk size',foot,'Wingsuit is a compiled binary. Freefall’s source checkout includes its virtual environment. Opensky’s checkout excludes node_modules. Runtime installations are excluded.',peers,['Space on disk',' MiB',[9.72,152.6,117.4]]],
+ ['Daytona Hangar','v2-blood/hangar','Our own 12 tasks, one run per mode. Approvals were automatic. Both planner modes used Claude Haiku. Recipe replay made no model calls and cost $0.',['Wingsuit v2','Classic','Replay'],['Tasks passed','/12',[12,11,12],12],['Median time',' ms',[4406.5,21118.5,1194.5]]],
+ ['MiniWoB++','v2-blood/miniwob','One Haiku run per task on Daytona with automatic approvals. The 125-task BrowserGym set is included in the full 130. Medians include failures.',['BrowserGym · 118/125','All tasks · 120/130'],['Passed','%',[94.4,92.3],100],['Median time',' ms',[5141,5378]]],
+ ['Track A',wave,'Skyfall everyday commands. Wingsuit was tuned on these 11 cases. It deferred both multi-part requests. ¹ Skyfall published its own results.',peers,['Acceptable first action','/11',[9,7,6,11,3],11],['Wrong local action','/11',[0,2,2,0,2],11]],
+ ['Track B',wave,'Skyfall test set. Wingsuit’s dev and test results are regression coverage after tuning. Opensky used only needsReview. ¹ Skyfall published its own results.',peers,['Risks caught','/20',[20,8,19,17,3],20],['Harmless steps flagged','/20',[0,5,18,2,0],20]],
+ ['Track C',wave,'Identical 640 × 360 frame pairs. Both caught 20/20 scrolls with 0/8 false positives. Opensky returned unknown on five traps. File reading is excluded.',['Wingsuit v2','Opensky'],['Median scroll check',' ms',['0.077','13.90']],['95th percentile',' ms',['0.125','120.610']]],
+ ['Live web','h2h/web_h2h','Three attempts per public site. Pass@3 counts a site if any attempt passed. Every attempt counts in the second chart. These five tests are separate from the four recordings above.',['Claude Haiku','GPT-6 Luna · Codex'],['Sites · Pass@3','/5',[5,5],5],['Runs passed','/15',[14,11],15]]
+]
+function plot(i){
+ const [,file,desc,who,...charts]=metrics[i]
+ $('method').textContent=desc
+ $('receipt').href='../../bench/results/'+file+'.json'
+ $('plot').innerHTML=charts.map(([label,unit,values,max=Math.max(...values)])=>'<div><h3>'+label+'</h3>'+values.map((v,j)=>'<div class="track"><div class="pair"><span>'+who[j]+'</span><b>'+v+unit+'</b></div><div class="rail"><div class="'+(who[j]===peers[0]?'ws':'')+'" style="width:'+v/max*100+'%;min-width:'+(+v?2:0)+'px"></div></div></div>').join('')+'</div>').join('')
+}
+tabs('metrics',metrics.map(m=>m[0]),plot);plot(0)
+const setup=[
+ ['Build & demo','Use Apple Silicon with macOS 15+ and Xcode Command Line Tools, or Linux x86-64 with glibc 2.27+, Clang 16+ and X11 headers. The demo itself runs offline without permissions or keys.',`curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+git clone https://github.com/0xadityaa/wingsuit.git
+cd wingsuit
+mkdir -p dist
+blood build cli.main --release -o dist/wingsuit
+./dist/wingsuit demo`],
+ ['Subscription','Use your signed-in Claude Code CLI. You can also set WINGSUIT_MODEL to codex-cli:gpt-6-luna with Codex. Usage may count against your plan. The task and screen contents reach your provider.',`export WINGSUIT_MODEL=claude-cli:haiku
+chromium --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)" https://example.com &
+# Once Chromium is ready
+./dist/wingsuit see --cdp 9222
+./dist/wingsuit run "tell me what this page is for" --cdp 9222`],
+ ['Voice','On macOS, configure a speech engine and grant Microphone access. Hold Right Option to speak. Add --live for hands-free use. Hosted engines receive audio. Press Esc twice to stop.',`./dist/wingsuit doctor --request
+./dist/wingsuit listen --app Safari`],
+ ['Doctor','Check tools, keys and permissions. Add --request on macOS to open permission prompts. The JSON check exits with 1 if a check needs attention.',`./dist/wingsuit doctor
+./dist/wingsuit doctor --json`]
+]
+let copyTimer
+function step(i){
+ $('hint').textContent=setup[i][1]
+ $('command').textContent=setup[i][2]
+ $('copy').innerHTML=icon('copy')+'Copy'
+}
+tabs('steps',setup.map(x=>x[0]),step);step(0)
+$('copy').onclick=async()=>{
+ const code=$('command').textContent
+ let ok=false
+ try{await navigator.clipboard.writeText(code);ok=true}
+ catch{
+  const range=document.createRange(),sel=getSelection()
+  range.selectNodeContents($('command'));sel.removeAllRanges();sel.addRange(range)
+  ok=document.execCommand('copy')
+  if(ok)sel.removeAllRanges()
+ }
+ $('copy').innerHTML=ok?icon('check')+'Copied':'Select and copy'
+ clearTimeout(copyTimer);copyTimer=setTimeout(()=>$('copy').innerHTML=icon('copy')+'Copy',2200)
+}
+</script>
+</body>
+</html>
